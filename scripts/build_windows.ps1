@@ -26,11 +26,12 @@ if (Test-Path $CargoBin) {
   $env:Path = "$CargoBin;$env:Path"
 }
 
-# Keep Vite public docs in sync with canonical docs/user
+# Keep Vite public docs (pages + screenshots in img\) in sync with canonical docs/user
 $DocsSrc = Join-Path $Root "docs\user"
 $DocsDst = Join-Path $Root "web\public\docs\user"
-New-Item -ItemType Directory -Force -Path $DocsDst | Out-Null
-Copy-Item -Force (Join-Path $DocsSrc "*.md") $DocsDst
+if (Test-Path $DocsDst) { Remove-Item -Recurse -Force $DocsDst }
+New-Item -ItemType Directory -Force -Path (Split-Path $DocsDst) | Out-Null
+Copy-Item -Recurse -Force $DocsSrc $DocsDst
 
 npm run build
 

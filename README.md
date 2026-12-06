@@ -90,12 +90,14 @@ There is no PyQt / PyInstaller app path anymore.
 
 ## How it works
 
-1. **Opener** — Single / Batch / **Import**. Set target size with ratio + resolution presets (or manual W×H) → **Start**. Header theme toggle switches light/dark (also follows system when preference is “system”).
-2. **Original** — click/drag focal; wheel resizes crop; **Enter** saves+advances; **X** / **Shift+middle-click** discards; **D** / action-bar Duplicate (right-aligned). Stage uses a theme-aware checkerboard. Videos: scrubber for work / in / out; **Shift+click** adds a keyframe; marker click sets ease; **Del** clears all keyframes.
-3. **Preview** — pan/zoom fine-tune; Flip X / Flip Y; Overlay prev/clear/next (screen-centered); Compare (**C**) + Commit (**Enter**); Wrap for looping ←→. Videos: **Play** / **Space**; **Keyframes** popover shows `selected/total` and picks by ordinal.
-4. **Arrange** — Original/Aligned thumbs; Reverse; slots **0–6**; AutoArrange Color / Depth / Lead / Faces on the action bar; drag to reorder (video thumbs show ▶).
-5. **E** / Export writes `{idx:04d}.jpg` for images and `{idx:04d}.mp4` for videos (ffmpeg); focals stay in `<input>/focal_points.json`.
-6. **Esc** returns to the opener (batch → next folder).
+1. **Sets** (start screen) — choose a **working directory**; it holds every export and all focal data (`<workdir>/.fpa/sets/<set>/`), and **originals are never changed**. **Add folders** from anywhere (multi-select, "Subfolders as sets", drag-drop in the desktop app), **Add from URLs** (downloads into the working directory), **Tools** (Merge sets, Fix extensions). Open a set, or **Work through** the unfinished ones.
+2. **Original** — click/drag the focal point; wheel resizes the crop; **Enter** saves+advances; **X** / **Shift+middle-click** discards; **D** duplicates; **T** tags (Montage `montage.json`). Videos: timeline with work / in / out; **Shift+click** adds a keyframe; click a marker for its ease; **Del** clears all keyframes.
+3. **Preview** — the exported result: pan/zoom fine-tune; Flip X / Flip Y; overlay the previous/next picture; Compare (**C**) + Commit (**Enter**). Videos: **Play** / **Space**, Keyframes popover.
+4. **Arrange** — Original/Aligned thumbnails; Reverse; slots **0–6**; AutoArrange Color / Depth / Lead / Faces; drag to reorder; restore discarded pictures.
+5. **Framing** per picture (set default too; **F** toggles): **Fill** covers the frame (JPEG / MP4); **Place** keeps the whole picture anywhere on a transparent canvas, with Fit / Fill size / 1:1 / Center, snapping and **Trim** (**K**) (PNG / HAP Alpha `.mov`).
+6. **E** / Export writes `{idx:04d}.jpg|png|mp4|mov` into `<workdir>/<set>_aligned` in Arrange order (ffmpeg for video). **Esc** / Done returns to the sets (or the next set when working through).
+
+**Help** (header button / Help menu): plain-language guide with annotated screenshots, **Check setup** (`GET /diagnostics`) on the troubleshooting page, help levels (High explains every button on hover, Medium = normal tooltips, Low = name only after a pause) and an on-screen tour of each screen.
 
 Supported stills: `.jpg` `.jpeg` `.png` `.bmp` `.webp` `.tiff`. Videos: `.mp4` `.mov` `.m4v` `.webm` `.hap`.
 
@@ -108,6 +110,9 @@ Supported stills: `.jpg` `.jpeg` `.png` `.bmp` `.webp` `.tiff`. Videos: `.mp4` `
 | ← → | Navigate (Preview can Wrap) |
 | X / Shift+middle click | Discard |
 | D | Duplicate (Original) |
+| T | Tag input (Original) / Tags popover (Arrange) |
+| F | Fill ↔ Place (Original, Preview) |
+| K | Trim tool (Original, Place) |
 | Del | Clear focal (images) / clear all keyframes (videos) |
 | H / G / I | Home / Grid / Mask |
 | C | Compare (Preview) |
@@ -118,11 +123,12 @@ Supported stills: `.jpg` `.jpeg` `.png` `.bmp` `.webp` `.tiff`. Videos: `.mp4` `
 
 Hotkeys are tab-scoped. Discard / Del / Reset are marked as destructive in the hotkey bar.
 
-## Batch, import, merge
+## Working directory, downloads, tools
 
-- **Batch** walks subfolders; done when `<sub>_aligned` already has media.
-- **Import** downloads pasted URLs, a `.txt` list, or a folder of lists, then continues as Batch. List filenames are parsed with a user-defined pattern (default `image_urls--{name}` → folder `name/`); prefix/suffix around `{name}` are editable in the Opener and stored as `import_name_pattern` in prefs.
-- **Merge** / **Move aligned** as before.
+- **Working directory** — sets are its media subfolders plus folders added from elsewhere (`fpa_project.json`); state in `.fpa/sets/<set>/`, exports in `<set>_aligned/`. A set is done when its `_aligned` folder has media.
+- **Add from URLs** downloads pasted URLs, a `.txt` list, or a folder of lists into the working directory as new sets. List file names follow a pattern (default `image_urls--{name}` → set `name`); the folder template takes `{name}`, `{n}`, `{nn}`, `{stem}`. Saved file types come from the file contents.
+- **Merge sets** copies sets into one new set (nothing deleted). **Fix extensions** renames mismatched files in sets inside the working directory and keeps their focal points and tags.
+- The legacy `/batch*` API and the CLI still work on plain folders.
 
 ## CLI
 
@@ -150,15 +156,20 @@ Windows: `venv\Scripts\python cli.py init --input C:\path\to\images --output C:\
 | `scripts/release.ps1` | Local unsigned Windows NSIS copy into `releases/` |
 | `build_macos.sh` | Unsigned Tauri macOS build |
 | `scripts/build_windows.ps1` | Unsigned Tauri Windows NSIS build |
-| `docs/user/` | End-user Help guides (bundled with the app) |
+| `docs/user/` | End-user Help guides + screenshots in `img/` (bundled with the app) |
+| `scripts/make_help_demo.py` / `scripts/capture_help_screens.mjs` | Demo working directory + Help screenshots |
 | `api/app.py` | FastAPI |
 | `web/` | React UI |
-| `web/src/Help.jsx` | In-app Help viewer |
+| `web/src/Help.jsx` | In-app Help viewer (Guide / Developer, Check setup) |
+| `web/src/HelpTips.jsx` / `web/src/Tour.jsx` | Help-level tooltips / on-screen tour |
+| `web/src/Opener.jsx` / `web/src/Aligner.jsx` | Sets screen / Original · Preview · Arrange |
 | `web/src/theme.js` | Light / dark / system theme preference |
 | `aligner_core.py` | Crop / state / export / video keyframes |
 | `arrange_auto.py` | AutoArrange |
 | `import_download.py` | URL download + list naming patterns |
 | `batch.py` | Batch / merge / move |
+| `project.py` | Working directory and sets |
+| `tags.py` | Montage tags (`montage.json`) |
 | `cli.py` | CLI |
 | `src-tauri/` | Tauri 2 shell (macOS + Windows) |
 

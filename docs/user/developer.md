@@ -26,6 +26,11 @@ React (Vite) front end, FastAPI back end (`api/app.py`, port **8765**), optional
 | `FPA_PREFS` | Prefs JSON instead of `config.json` |
 | `FPA_API_PORT` / `FPA_WEB_PORT` | Run a second dev copy beside `npm run dev` |
 | `FPA_MONTAGE_INDEX` | Montage library index for tag suggestions (empty disables) |
+| `FPA_PARENT_PID` | Set by the desktop shell: the API exits when that process ends |
+
+## Desktop engine
+
+The desktop app starts the API (`python -m api.app`) and passes its own process id in `FPA_PARENT_PID`; the API exits as soon as the app is gone, even after a crash or force quit, and the app also stops it on quit. At start, if port 8765 is held by an engine from this same checkout (`GET /health` reports `pid` and `root`), that leftover engine is stopped first. Anything else on the port is left alone.
 
 ## Command line
 
@@ -36,6 +41,19 @@ React (Vite) front end, FastAPI back end (`api/app.py`, port **8765**), optional
 ```bash
 ./venv/bin/python -m pytest tests/ -v
 ```
+
+## Help pages and screenshots
+
+The Guide pages live in `docs/user/` and are copied to `web/public/docs/user` by the build scripts. Screenshots (`docs/user/img/*.webp`) are made from generated demo pictures:
+
+```bash
+./venv/bin/python scripts/make_help_demo.py /tmp/fpa-demo
+FPA_PREFS=/tmp/fpa-demo/prefs.json FPA_API_PORT=8775 ./venv/bin/python -m api.app
+FPA_API_PORT=8775 FPA_WEB_PORT=5183 npm --prefix web run dev
+node scripts/capture_help_screens.mjs http://localhost:5183 docs/user/img /tmp/fpa-demo
+```
+
+Run the two servers in their own terminals. The capture script drives headless Chrome and draws the numbered markers; each page explains the numbers under its picture, so keep both in step.
 
 ## Diagnostics
 
