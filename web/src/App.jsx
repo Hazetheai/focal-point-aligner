@@ -48,7 +48,7 @@ export default function App() {
   async function finish() {
     if (batchMode) {
       try {
-        const nxt = await api.batchNext()
+        const nxt = await api.workdirNext(false)
         if (!nxt.done && nxt.session) {
           setSession(nxt.session)
           setScreen('aligner')

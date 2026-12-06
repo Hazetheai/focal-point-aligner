@@ -7,6 +7,7 @@ UI-free; used by the FastAPI backend and CLI.
 import json
 import logging
 import math
+import os
 import shutil
 import subprocess
 import threading
@@ -45,6 +46,11 @@ DEFAULT_KEYFRAME_EASE = 'ease-in-out'
 MIN_CROP_SCALE = 0.05   # zoom in vs base framing (~20×)
 ARRANGEMENT_SLOT_MAX = 6  # numeric presets 1…6 (plus original)
 MAX_CROP_SCALE = 8.0    # zoom out (clamped by image bounds)
+# Place framing: the image may shrink well below cover (thumbnail on a big canvas).
+MAX_PLACE_SCALE = 64.0
+FRAMINGS = ('fill', 'place')
+DEFAULT_FRAMING = 'fill'
+PLACE_RANGE = (-1.0, 2.0)   # focal position on the canvas; outside 0..1 = partly off-canvas
 
 
 def is_video_path(path) -> bool:
@@ -251,6 +257,181 @@ def render_aligned(img, focal, target_w, target_h, max_zoom=DEFAULT_MAX_ZOOM,
     region = img[y:y + ch, x:x + cw]
     aligned = cv2.resize(region, (target_w, target_h), interpolation=cv2.INTER_LANCZOS4)
     return aligned, False
+
+
+# ---------------------------------------------------------------- Place framing
+#
+# Fill (above) keeps the focal at the canvas center and never leaves the image.
+# Place treats the focal as an anchor point: it lands at (place_x, place_y) of the
+# canvas, the image is scaled by s around it, an optional trim box masks the
+# image, and canvas pixels the image does not cover are transparent.
+# Same scale convention as Fill: s = s0 / crop_scale with s0 = max(1, cover).
+
+def normalize_framing(value) -> str:
+    return 'place' if str(value or '').strip().lower() == 'place' else 'fill'
+
+
+def clamp_place_scale(crop_scale):
+    try:
+        value = float(crop_scale)
+    except (TypeError, ValueError):
+        value = DEFAULT_CROP_SCALE
+    if not math.isfinite(value):
+        value = DEFAULT_CROP_SCALE
+    return max(MIN_CROP_SCALE, min(value, MAX_PLACE_SCALE))
+
+
+def clamp_place(value, default=0.5):
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(v):
+        return default
+    return max(PLACE_RANGE[0], min(v, PLACE_RANGE[1]))
+
+
+def normalize_trim(trim, orig_w=None, orig_h=None):
+    """[x, y, w, h] in oriented source pixels, clamped to the image; None = whole image."""
+    if not trim or not isinstance(trim, (list, tuple)) or len(trim) != 4:
+        return None
+    try:
+        x, y, w, h = (float(v) for v in trim)
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in (x, y, w, h)):
+        return None
+    if w < 0:
+        x, w = x + w, -w
+    if h < 0:
+        y, h = y + h, -h
+    if orig_w and orig_h:
+        x0, y0 = max(0.0, x), max(0.0, y)
+        x1, y1 = min(float(orig_w), x + w), min(float(orig_h), y + h)
+        x, y, w, h = x0, y0, x1 - x0, y1 - y0
+        if w >= orig_w - 0.5 and h >= orig_h - 0.5:
+            return None
+    if w < 2 or h < 2:
+        return None
+    return [round(x, 2), round(y, 2), round(w, 2), round(h, 2)]
+
+
+def flip_trim(trim, orig_w, orig_h, flip_h=False, flip_v=False):
+    """Trim rect in flipped image space (trims are stored unflipped, like focals)."""
+    if not trim:
+        return None
+    x, y, w, h = trim
+    if flip_h:
+        x = orig_w - (x + w)
+    if flip_v:
+        y = orig_h - (y + h)
+    return [x, y, w, h]
+
+
+def place_scale(orig_w, orig_h, target_w, target_h, crop_scale=DEFAULT_CROP_SCALE) -> float:
+    """Source px -> canvas px for Place framing."""
+    cover = max(target_w / orig_w, target_h / orig_h) if orig_w and orig_h else 1.0
+    s0 = max(1.0, cover)
+    return s0 / clamp_place_scale(crop_scale)
+
+
+def place_crop_scale_for(orig_w, orig_h, target_w, target_h, scale) -> float:
+    """Inverse of place_scale: the crop_scale that gives canvas scale ``scale``."""
+    cover = max(target_w / orig_w, target_h / orig_h) if orig_w and orig_h else 1.0
+    s0 = max(1.0, cover)
+    return clamp_place_scale(s0 / max(scale, 1e-9))
+
+
+def place_preset_crop_scale(preset, orig_w, orig_h, target_w, target_h, trim=None) -> float:
+    """crop_scale for 'fit' (whole visible image inside), 'fill' (cover) or '1:1'."""
+    t = normalize_trim(trim, orig_w, orig_h)
+    vw, vh = (t[2], t[3]) if t else (float(orig_w), float(orig_h))
+    if preset == 'fit':
+        s = min(target_w / vw, target_h / vh)
+    elif preset == 'fill':
+        s = max(target_w / vw, target_h / vh)
+    else:
+        s = 1.0
+    return place_crop_scale_for(orig_w, orig_h, target_w, target_h, s)
+
+
+def compute_place_rect(focal_x, focal_y, orig_w, orig_h, target_w, target_h,
+                       crop_scale=DEFAULT_CROP_SCALE, place_x=0.5, place_y=0.5):
+    """Source-pixel rect (x, y, w, h) that maps onto the whole canvas. May extend past the image.
+
+    With place 0.5/0.5 this is compute_crop_frame's box (the Fill overlay)."""
+    orig_w, orig_h = float(orig_w), float(orig_h)
+    target_w, target_h = float(target_w), float(target_h)
+    if orig_w <= 0 or orig_h <= 0 or target_w <= 0 or target_h <= 0:
+        return (0.0, 0.0, 1.0, 1.0)
+    fx = max(0.0, min(float(focal_x), orig_w))
+    fy = max(0.0, min(float(focal_y), orig_h))
+    s = place_scale(orig_w, orig_h, target_w, target_h, crop_scale)
+    w = target_w / s
+    h = target_h / s
+    return (fx - clamp_place(place_x) * w, fy - clamp_place(place_y) * h, w, h)
+
+
+def render_placed(img, focal, target_w, target_h, crop_scale=DEFAULT_CROP_SCALE,
+                  place_x=0.5, place_y=0.5, trim=None):
+    """Render to a (target_h, target_w, 4) BGRA canvas; alpha 0 where the image is not."""
+    h_img, w_img = img.shape[:2]
+    if focal is None:
+        focal = (w_img / 2, h_img / 2)
+    canvas = np.zeros((target_h, target_w, 4), dtype=np.uint8)
+    x0, y0, rw, rh = compute_place_rect(
+        focal[0], focal[1], w_img, h_img, target_w, target_h, crop_scale, place_x, place_y,
+    )
+    s = target_w / rw
+    t = normalize_trim(trim, w_img, h_img) or [0.0, 0.0, float(w_img), float(h_img)]
+    # Visible part of the (trimmed) image, in source pixels.
+    vx0 = max(t[0], x0)
+    vy0 = max(t[1], y0)
+    vx1 = min(t[0] + t[2], x0 + rw)
+    vy1 = min(t[1] + t[3], y0 + rh)
+    if vx1 - vx0 <= 0 or vy1 - vy0 <= 0:
+        return canvas
+    # Whole source pixels; its canvas box follows from the same transform.
+    sx0, sy0 = int(math.floor(vx0)), int(math.floor(vy0))
+    sx1, sy1 = int(math.ceil(vx1)), int(math.ceil(vy1))
+    cx0 = (sx0 - x0) * s
+    cy0 = (sy0 - y0) * s
+    cx1 = (sx1 - x0) * s
+    cy1 = (sy1 - y0) * s
+    px0, py0 = int(round(cx0)), int(round(cy0))
+    pw, ph = max(1, int(round(cx1)) - px0), max(1, int(round(cy1)) - py0)
+    region = img[sy0:sy1, sx0:sx1]
+    if region.ndim == 2:
+        region = cv2.cvtColor(region, cv2.COLOR_GRAY2BGR)
+    if region.shape[2] == 3:
+        region = cv2.cvtColor(region, cv2.COLOR_BGR2BGRA)
+    interp = cv2.INTER_AREA if s < 1.0 else cv2.INTER_LANCZOS4
+    patch = cv2.resize(region, (pw, ph), interpolation=interp)
+    # Mask to the exact trim / visible edges (sub-pixel bounds rounded to canvas px).
+    mx0 = int(round((vx0 - x0) * s)) - px0
+    my0 = int(round((vy0 - y0) * s)) - py0
+    mx1 = int(round((vx1 - x0) * s)) - px0
+    my1 = int(round((vy1 - y0) * s)) - py0
+    patch[:, :max(0, mx0), 3] = 0
+    patch[:max(0, my0), :, 3] = 0
+    patch[:, max(0, mx1):, 3] = 0
+    patch[max(0, my1):, :, 3] = 0
+    # Paste with clipping to the canvas.
+    dx0, dy0 = max(0, px0), max(0, py0)
+    dx1, dy1 = min(target_w, px0 + pw), min(target_h, py0 + ph)
+    if dx1 <= dx0 or dy1 <= dy0:
+        return canvas
+    canvas[dy0:dy1, dx0:dx1] = patch[dy0 - py0:dy1 - py0, dx0 - px0:dx1 - px0]
+    return canvas
+
+
+def render_framed(img, focal, target_w, target_h, crop_scale=DEFAULT_CROP_SCALE,
+                  framing=DEFAULT_FRAMING, place_x=0.5, place_y=0.5, trim=None):
+    """Fill -> BGR (render_aligned, unchanged); Place -> BGRA with transparency."""
+    if normalize_framing(framing) == 'place':
+        return render_placed(img, focal, target_w, target_h, crop_scale, place_x, place_y, trim)
+    aligned, _ = render_aligned(img, focal, target_w, target_h, crop_scale=crop_scale)
+    return aligned
 
 
 def crop_to_widget(crop_x, crop_y, crop_w, crop_h, img_x, img_y, disp_w, disp_h, orig_w, orig_h):
@@ -934,13 +1115,18 @@ def _normalize_keyframe(kf, in_f=None, out_f=None) -> Optional[dict]:
     if in_f is not None and out_f is not None:
         if frame < int(in_f) or frame > int(out_f):
             return None
-    return {
+    out = {
         "frame": frame,
         "focal_x": fx,
         "focal_y": fy,
-        "crop_scale": clamp_crop_scale(kf.get("crop_scale", DEFAULT_CROP_SCALE)),
+        "crop_scale": clamp_place_scale(kf.get("crop_scale", DEFAULT_CROP_SCALE)),
         "ease": normalize_ease(kf.get("ease")),
     }
+    # Place framing: where the focal sits on the canvas (only stored when given).
+    if kf.get("place_x") is not None or kf.get("place_y") is not None:
+        out["place_x"] = clamp_place(kf.get("place_x", 0.5))
+        out["place_y"] = clamp_place(kf.get("place_y", 0.5))
+    return out
 
 
 def normalize_keyframes(raw, in_f=None, out_f=None) -> list:
@@ -974,9 +1160,34 @@ def interpolate_from_keyframes(keyframes, frame) -> Optional[tuple]:
             fx = a["focal_x"] + (b["focal_x"] - a["focal_x"]) * t
             fy = a["focal_y"] + (b["focal_y"] - a["focal_y"]) * t
             cs = a["crop_scale"] + (b["crop_scale"] - a["crop_scale"]) * t
-            return (fx, fy, clamp_crop_scale(cs))
+            return (fx, fy, clamp_place_scale(cs))
     k = kfs[-1]
     return (k["focal_x"], k["focal_y"], k["crop_scale"])
+
+
+def interpolate_place_from_keyframes(keyframes, frame, default=(0.5, 0.5)) -> tuple:
+    """(place_x, place_y) at frame, with the same hold / left-ease rules. Keys without a
+    place use ``default``."""
+    kfs = normalize_keyframes(keyframes)
+    if not kfs:
+        return default
+
+    def _p(k):
+        return (k.get("place_x", default[0]), k.get("place_y", default[1]))
+
+    frame = int(frame)
+    if frame <= kfs[0]["frame"]:
+        return _p(kfs[0])
+    if frame >= kfs[-1]["frame"]:
+        return _p(kfs[-1])
+    for i in range(len(kfs) - 1):
+        a, b = kfs[i], kfs[i + 1]
+        if a["frame"] <= frame <= b["frame"]:
+            span = max(1, b["frame"] - a["frame"])
+            t = apply_ease((frame - a["frame"]) / span, a.get("ease"))
+            (ax, ay), (bx, by) = _p(a), _p(b)
+            return (ax + (bx - ax) * t, ay + (by - ay) * t)
+    return _p(kfs[-1])
 
 
 class FocalPointAlignerCore:
@@ -999,6 +1210,18 @@ class FocalPointAlignerCore:
             config = {}
         
         self.input_folder = Path(config.get('input_folder', '.'))
+        # State (focal_points.json, cache, montage.json, extra media such as duplicates)
+        # lives in state_folder. When it differs from input_folder the source folder is
+        # treated as read-only: discard/duplicate/split never move, copy into or rename it.
+        state = config.get('state_folder')
+        self.state_folder = Path(state) if state else self.input_folder
+        self.virtual_media = self.state_folder.resolve() != self.input_folder.resolve()
+        if self.virtual_media:
+            self.state_folder.mkdir(parents=True, exist_ok=True)
+        self.extra_media_folder = (
+            self.state_folder / "media" if self.virtual_media else self.input_folder
+        )
+        self.sidecar_folder = self.state_folder
         
         default_output = self.input_folder.parent / f"{self.input_folder.name}_aligned"
         self.output_folder = Path(config.get('output_folder', default_output))
@@ -1008,17 +1231,17 @@ class FocalPointAlignerCore:
         self.target_height = config.get('target_height', 1440)
         self.max_zoom = config.get('max_zoom', DEFAULT_MAX_ZOOM)
         
-        self.cache_root = self.input_folder / CACHE_DIR_NAME
+        self.cache_root = self.state_folder / CACHE_DIR_NAME
         self.thumb_folder = self.cache_root / "thumbs"
         self.preview_cache_folder = self.cache_root / "previews"
         # Legacy sibling preview folders (kept as aliases; new writes go to cache).
         self.preview_landscape_folder = self.preview_cache_folder
         self.preview_portrait_folder = self.preview_cache_folder
         
-        self.json_path = self.input_folder / "focal_points.json"
+        self.json_path = self.state_folder / "focal_points.json"
         legacy_json = self.output_folder / "focal_points.json"
         # One-time migrate: older sessions wrote focals next to aligned output.
-        if not self.json_path.exists() and legacy_json.exists():
+        if not self.virtual_media and not self.json_path.exists() and legacy_json.exists():
             try:
                 shutil.copy2(legacy_json, self.json_path)
             except Exception as e:
@@ -1027,6 +1250,8 @@ class FocalPointAlignerCore:
         self.alignment_mode = None
         self.preview_state = {}
         self.discarded = set()
+        # Saved entries of discarded files, so Restore brings their focal / framing back.
+        self.discarded_entries: dict = {}
         
         if self.json_path.exists():
             try:
@@ -1041,11 +1266,7 @@ class FocalPointAlignerCore:
             except:
                 pass
         
-        extensions = MEDIA_EXTENSIONS
-        self.image_files = sorted([
-            f for f in self.input_folder.iterdir()
-            if f.is_file() and f.suffix.lower() in extensions
-        ])
+        self.image_files = self._discover_media()
         
         self.invalid_images = set()
         self.image_dimensions = {}
@@ -1067,6 +1288,8 @@ class FocalPointAlignerCore:
         self.crop_scales = {}
         self.flip_h = {}
         self.flip_v = {}
+        self.framing = {}  # idx -> {framing, place_x, place_y, trim}
+        self.default_framing = DEFAULT_FRAMING
         
         self.preview_dirty = set()
         self._cancel_preview_generation = False
@@ -1366,7 +1589,7 @@ class FocalPointAlignerCore:
         self._ensure_dims(idx)
         in_f, out_f = self._trim_bounds(idx)
         frame = max(in_f, min(out_f, int(frame)))
-        cs = clamp_crop_scale(
+        cs = clamp_place_scale(
             crop_scale if crop_scale is not None
             else self.crop_scales.get(idx, DEFAULT_CROP_SCALE)
         )
@@ -1510,14 +1733,51 @@ class FocalPointAlignerCore:
         self.save_focal_points()
         return True
 
-    def _unique_part_path(self, src: Path) -> Path:
+    def _discover_media(self):
+        """Media in input_folder (plus the state folder's extra media when virtual).
+
+        In virtual mode files named in ``discarded`` are skipped instead of having been
+        moved away.
+        """
+        folders = [self.input_folder]
+        if self.virtual_media and self.extra_media_folder.is_dir():
+            folders.append(self.extra_media_folder)
+        seen = set()
+        files = []
+        for folder in folders:
+            for f in folder.iterdir():
+                if not (f.is_file() and f.suffix.lower() in MEDIA_EXTENSIONS):
+                    continue
+                if f.name in seen:
+                    continue
+                if self.virtual_media and f.name in self.discarded:
+                    continue
+                seen.add(f.name)
+                files.append(f)
+        return sorted(files, key=lambda f: f.name)
+
+    def _name_taken(self, name: str) -> bool:
+        if any(f.name == name for f in self.image_files):
+            return True
+        for folder in {self.input_folder, self.extra_media_folder}:
+            if (folder / name).exists() or (folder / name).is_symlink():
+                return True
+        return False
+
+    def _unique_extra_path(self, src: Path, tag: str, first: int) -> Path:
+        """'{stem}__{tag}{n}{suffix}' in extra_media_folder that no file uses yet."""
         stem, suffix = src.stem, src.suffix
-        candidate = self.input_folder / f"{stem}__part2{suffix}"
-        n = 3
-        while candidate.exists():
-            candidate = self.input_folder / f"{stem}__part{n}{suffix}"
+        n = first
+        while True:
+            label = f"{tag}{'' if n == 1 else n}"
+            name = f"{stem}__{label}{suffix}"
+            if not self._name_taken(name):
+                self.extra_media_folder.mkdir(parents=True, exist_ok=True)
+                return self.extra_media_folder / name
             n += 1
-        return candidate
+
+    def _unique_part_path(self, src: Path) -> Path:
+        return self._unique_extra_path(src, "part", 2)
 
     def split_video_at(self, idx, at_frame):
         """Split video at at_frame: part A keeps file with out=at_frame; part B is new file.
@@ -1597,6 +1857,9 @@ class FocalPointAlignerCore:
         self.crop_scales = _insert_dict(self.crop_scales)
         self.flip_h = _insert_dict(self.flip_h)
         self.flip_v = _insert_dict(self.flip_v)
+        self.framing = _insert_dict(self.framing)
+        if insert_at in self.framing:
+            self.framing[insert_at] = dict(self.framing[insert_at])
         self.image_dimensions = _insert_dict(self.image_dimensions)
         self.in_frames = _insert_dict(self.in_frames, copy=False)
         self.out_frames = _insert_dict(self.out_frames, copy=False)
@@ -1651,6 +1914,63 @@ class FocalPointAlignerCore:
     def completed_count(self):
         return len(self.completed)
     
+    def _apply_saved_entry(self, idx, coords, img_file) -> bool:
+        """Load one file's saved entry into the index dicts. Returns True when it has a focal."""
+        has_focal = False
+        if isinstance(coords, dict):
+            if "focal_x" in coords and "focal_y" in coords:
+                self.focal_points[idx] = (coords.get("focal_x", 0), coords.get("focal_y", 0))
+                has_focal = True
+            ow = coords.get("original_width", 0)
+            oh = coords.get("original_height", 0)
+            if ow and oh:
+                self.image_dimensions[idx] = (ow, oh)
+            self.auto_center_flags[idx] = coords.get("auto_center", False)
+            if "crop_scale" in coords:
+                self.crop_scales[idx] = clamp_place_scale(coords.get("crop_scale"))
+            if coords.get("flip_h"):
+                self.flip_h[idx] = True
+            if coords.get("flip_v"):
+                self.flip_v[idx] = True
+            fr = {k: coords[k] for k in ("framing", "place_x", "place_y", "trim") if k in coords}
+            if fr:
+                self.framing[idx] = fr
+            if "in_frame" in coords:
+                self.in_frames[idx] = int(coords["in_frame"])
+            if "out_frame" in coords:
+                self.out_frames[idx] = int(coords["out_frame"])
+            if "work_frame" in coords:
+                self.work_frames[idx] = int(coords["work_frame"])
+            if "keyframes" in coords and isinstance(coords["keyframes"], list):
+                self.keyframes[idx] = normalize_keyframes(coords["keyframes"])
+            elif has_focal and is_video_path(img_file):
+                # Migrate legacy single focal → In/Out keyframes at work or mid.
+                fx, fy = self.focal_points[idx]
+                cs = clamp_crop_scale(self.crop_scales.get(idx, DEFAULT_CROP_SCALE))
+                n = int(coords.get("frame_count") or 1)
+                din, dout, dwork = default_video_range(n)
+                in_f = int(coords.get("in_frame", din))
+                out_f = int(coords.get("out_frame", dout))
+                work = int(coords.get("work_frame", dwork))
+                work = max(in_f, min(out_f, work))
+                seed = [
+                    {"frame": in_f, "focal_x": fx, "focal_y": fy, "crop_scale": cs, "ease": DEFAULT_KEYFRAME_EASE},
+                    {"frame": out_f, "focal_x": fx, "focal_y": fy, "crop_scale": cs, "ease": DEFAULT_KEYFRAME_EASE},
+                ]
+                if work not in (in_f, out_f):
+                    seed.append({"frame": work, "focal_x": fx, "focal_y": fy, "crop_scale": cs, "ease": DEFAULT_KEYFRAME_EASE})
+                self.keyframes[idx] = normalize_keyframes(seed, in_f=in_f, out_f=out_f)
+        elif isinstance(coords, list) and len(coords) >= 4:
+            self.focal_points[idx] = (coords[0], coords[1])
+            self.image_dimensions[idx] = (coords[2], coords[3])
+            self.auto_center_flags[idx] = False
+            has_focal = True
+        elif isinstance(coords, list) and len(coords) >= 2:
+            self.focal_points[idx] = (coords[0], coords[1])
+            self.auto_center_flags[idx] = False
+            has_focal = True
+        return has_focal
+
     def load_focal_points(self):
         if self.json_path.exists():
             try:
@@ -1693,8 +2013,10 @@ class FocalPointAlignerCore:
                     self.current_idx = data["current_idx"]
                     self._current_idx_loaded = True
                 
+                meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else {}
+                self.default_framing = normalize_framing(meta.get("default_framing"))
                 skip_keys = {
-                    "alignment_mode", "preview_state", "discarded", "current_idx",
+                    "alignment_mode", "preview_state", "discarded", "current_idx", "duplicates",
                     "order", "_meta", "arrangements", "arrangement_active",
                     "arrangement_reversed", "arrangement_methods", "arrangement_modified",
                 }
@@ -1702,62 +2024,16 @@ class FocalPointAlignerCore:
                 
                 existing_files = {f.name for f in self.image_files}
                 
+                self.discarded_entries = {
+                    k: v for k, v in focal_data.items()
+                    if k in self.discarded and k not in existing_files and isinstance(v, dict)
+                }
                 for filename, coords in focal_data.items():
                     if filename not in existing_files:
                         continue
                     for idx, img_file in enumerate(self.image_files):
                         if img_file.name == filename:
-                            has_focal = False
-                            if isinstance(coords, dict):
-                                if "focal_x" in coords and "focal_y" in coords:
-                                    self.focal_points[idx] = (coords.get("focal_x", 0), coords.get("focal_y", 0))
-                                    has_focal = True
-                                ow = coords.get("original_width", 0)
-                                oh = coords.get("original_height", 0)
-                                if ow and oh:
-                                    self.image_dimensions[idx] = (ow, oh)
-                                self.auto_center_flags[idx] = coords.get("auto_center", False)
-                                if "crop_scale" in coords:
-                                    self.crop_scales[idx] = clamp_crop_scale(coords.get("crop_scale"))
-                                if coords.get("flip_h"):
-                                    self.flip_h[idx] = True
-                                if coords.get("flip_v"):
-                                    self.flip_v[idx] = True
-                                if "in_frame" in coords:
-                                    self.in_frames[idx] = int(coords["in_frame"])
-                                if "out_frame" in coords:
-                                    self.out_frames[idx] = int(coords["out_frame"])
-                                if "work_frame" in coords:
-                                    self.work_frames[idx] = int(coords["work_frame"])
-                                if "keyframes" in coords and isinstance(coords["keyframes"], list):
-                                    self.keyframes[idx] = normalize_keyframes(coords["keyframes"])
-                                elif has_focal and is_video_path(img_file):
-                                    # Migrate legacy single focal → In/Out keyframes at work or mid.
-                                    fx, fy = self.focal_points[idx]
-                                    cs = clamp_crop_scale(self.crop_scales.get(idx, DEFAULT_CROP_SCALE))
-                                    n = int(coords.get("frame_count") or 1)
-                                    din, dout, dwork = default_video_range(n)
-                                    in_f = int(coords.get("in_frame", din))
-                                    out_f = int(coords.get("out_frame", dout))
-                                    work = int(coords.get("work_frame", dwork))
-                                    work = max(in_f, min(out_f, work))
-                                    seed = [
-                                        {"frame": in_f, "focal_x": fx, "focal_y": fy, "crop_scale": cs, "ease": DEFAULT_KEYFRAME_EASE},
-                                        {"frame": out_f, "focal_x": fx, "focal_y": fy, "crop_scale": cs, "ease": DEFAULT_KEYFRAME_EASE},
-                                    ]
-                                    if work not in (in_f, out_f):
-                                        seed.append({"frame": work, "focal_x": fx, "focal_y": fy, "crop_scale": cs, "ease": DEFAULT_KEYFRAME_EASE})
-                                    self.keyframes[idx] = normalize_keyframes(seed, in_f=in_f, out_f=out_f)
-                            elif isinstance(coords, list) and len(coords) >= 4:
-                                self.focal_points[idx] = (coords[0], coords[1])
-                                self.image_dimensions[idx] = (coords[2], coords[3])
-                                self.auto_center_flags[idx] = False
-                                has_focal = True
-                            elif isinstance(coords, list) and len(coords) >= 2:
-                                self.focal_points[idx] = (coords[0], coords[1])
-                                self.auto_center_flags[idx] = False
-                                has_focal = True
-                            if has_focal:
+                            if self._apply_saved_entry(idx, coords, img_file):
                                 self.completed.add(idx)
                             break
                 
@@ -1803,6 +2079,7 @@ class FocalPointAlignerCore:
         
         old_name_to_idx = {f.name: i for i, f in enumerate(self.image_files)}
         name_to_new_idx = {f.name: i for i, f in enumerate(ordered)}
+        new_framing = {}
         
         new_focal = {}
         new_completed = set()
@@ -1832,6 +2109,8 @@ class FocalPointAlignerCore:
                 new_flip_h[new_idx] = True
             if self.flip_v.get(old_idx):
                 new_flip_v[new_idx] = True
+            if old_idx in self.framing:
+                new_framing[new_idx] = self.framing[old_idx]
             if old_idx in self.in_frames:
                 new_in[new_idx] = self.in_frames[old_idx]
             if old_idx in self.out_frames:
@@ -1851,6 +2130,7 @@ class FocalPointAlignerCore:
         self.crop_scales = new_crop_scales
         self.flip_h = new_flip_h
         self.flip_v = new_flip_v
+        self.framing = new_framing
         self.in_frames = new_in
         self.out_frames = new_out
         self.work_frames = new_work
@@ -1890,15 +2170,19 @@ class FocalPointAlignerCore:
         
         logger.info(f"[VALIDATE] Found {len(invalid_indices)} invalid files, moving to discarded/invalid/")
         
-        invalid_folder = self.input_folder / "discarded" / "invalid"
-        invalid_folder.mkdir(parents=True, exist_ok=True)
-        
-        for idx in reversed(invalid_indices):
-            img_file = self.image_files[idx]
-            dest = invalid_folder / img_file.name
-            if img_file.exists():
-                shutil.move(str(img_file), str(dest))
-                logger.info(f"[VALIDATE] Moved invalid media to: {dest}")
+        if self.virtual_media:
+            # Read-only source: remember the names instead of moving the files.
+            for idx in invalid_indices:
+                self.discarded.add(self.image_files[idx].name)
+        else:
+            invalid_folder = self.input_folder / "discarded" / "invalid"
+            invalid_folder.mkdir(parents=True, exist_ok=True)
+            for idx in reversed(invalid_indices):
+                img_file = self.image_files[idx]
+                dest = invalid_folder / img_file.name
+                if img_file.exists():
+                    shutil.move(str(img_file), str(dest))
+                    logger.info(f"[VALIDATE] Moved invalid media to: {dest}")
         
         valid = []
         new_dims = {}
@@ -1919,6 +2203,53 @@ class FocalPointAlignerCore:
         
         logger.info(f"[VALIDATE] After validation: {len(self.image_files)} valid media remain")
     
+    def _entry_for(self, idx):
+        """The saved JSON entry of one item (None for a still without a focal)."""
+        img_file = self.image_files[idx]
+        is_vid = is_video_path(img_file)
+        focal = self.focal_points.get(idx)
+        if focal is None and not is_vid and idx not in self.framing:
+            return None
+        dims = self.image_dimensions.get(idx, (0, 0))
+        entry = {
+            "timestamp": datetime.now().isoformat(),
+        }
+        if focal is not None:
+            entry.update({
+                "focal_x": focal[0],
+                "focal_y": focal[1],
+                "original_width": dims[0],
+                "original_height": dims[1],
+                "auto_center": self.auto_center_flags.get(idx, False),
+                "crop_scale": clamp_place_scale(self.crop_scales.get(idx, DEFAULT_CROP_SCALE)),
+                "flip_h": bool(self.flip_h.get(idx, False)),
+                "flip_v": bool(self.flip_v.get(idx, False)),
+            })
+        elif dims[0] and dims[1]:
+            entry["original_width"] = dims[0]
+            entry["original_height"] = dims[1]
+        if idx in self.framing:
+            fr = self.framing_for(idx)
+            entry["framing"] = fr["framing"]
+            if fr["framing"] == "place":
+                entry["place_x"] = round(fr["place_x"], 5)
+                entry["place_y"] = round(fr["place_y"], 5)
+            if fr["trim"]:
+                entry["trim"] = fr["trim"]
+        if is_vid:
+            n = int(self.video_meta.get(idx, {}).get("frame_count") or 1)
+            din, dout, dwork = default_video_range(n)
+            entry["media_kind"] = "video"
+            entry["in_frame"] = int(self.in_frames.get(idx, din))
+            entry["out_frame"] = int(self.out_frames.get(idx, dout))
+            entry["work_frame"] = int(self.work_frames.get(idx, dwork))
+            entry["fps"] = float(self.video_meta.get(idx, {}).get("fps") or 30.0)
+            entry["frame_count"] = n
+            kfs = self.keyframes_for(idx)
+            if kfs:
+                entry["keyframes"] = kfs
+        return entry
+
     def save_focal_points(self):
         stale_indices = [idx for idx in self.focal_points.keys() if idx >= len(self.image_files)]
         for idx in stale_indices:
@@ -1939,46 +2270,22 @@ class FocalPointAlignerCore:
         },
             "current_idx": self.current_idx,
         }
+        if self.virtual_media:
+            # Focal data lives apart from the media: say where the media are.
+            data["_meta"]["source_folder"] = str(self.input_folder.resolve())
+        if self.default_framing != DEFAULT_FRAMING:
+            data["_meta"]["default_framing"] = self.default_framing
         
         data["order"] = [self.image_files[i].name for i in range(len(self.image_files))]
         
         for idx, img_file in enumerate(self.image_files):
-            filename = img_file.name
-            is_vid = is_video_path(img_file)
-            focal = self.focal_points.get(idx)
-            if focal is None and not is_vid:
-                continue
-            dims = self.image_dimensions.get(idx, (0, 0))
-            entry = {
-                "timestamp": datetime.now().isoformat(),
-            }
-            if focal is not None:
-                entry.update({
-                    "focal_x": focal[0],
-                    "focal_y": focal[1],
-                    "original_width": dims[0],
-                    "original_height": dims[1],
-                    "auto_center": self.auto_center_flags.get(idx, False),
-                    "crop_scale": clamp_crop_scale(self.crop_scales.get(idx, DEFAULT_CROP_SCALE)),
-                    "flip_h": bool(self.flip_h.get(idx, False)),
-                    "flip_v": bool(self.flip_v.get(idx, False)),
-                })
-            elif dims[0] and dims[1]:
-                entry["original_width"] = dims[0]
-                entry["original_height"] = dims[1]
-            if is_vid:
-                n = int(self.video_meta.get(idx, {}).get("frame_count") or 1)
-                din, dout, dwork = default_video_range(n)
-                entry["media_kind"] = "video"
-                entry["in_frame"] = int(self.in_frames.get(idx, din))
-                entry["out_frame"] = int(self.out_frames.get(idx, dout))
-                entry["work_frame"] = int(self.work_frames.get(idx, dwork))
-                entry["fps"] = float(self.video_meta.get(idx, {}).get("fps") or 30.0)
-                entry["frame_count"] = n
-                kfs = self.keyframes_for(idx)
-                if kfs:
-                    entry["keyframes"] = kfs
-            data[filename] = entry
+            entry = self._entry_for(idx)
+            if entry is not None:
+                data[img_file.name] = entry
+        live = {f.name for f in self.image_files}
+        for name, entry in self.discarded_entries.items():
+            if name in self.discarded and name not in live:
+                data[name] = entry
         
         if self.alignment_mode:
             data["alignment_mode"] = self.alignment_mode
@@ -2235,15 +2542,8 @@ class FocalPointAlignerCore:
                 logger.warning(f"Warning: Could not delete focal points file: {e}")
 
     def _unique_duplicate_path(self, src: Path) -> Path:
-        """Return input_folder / '{stem}__dup{n?}{suffix}' that does not exist yet."""
-        stem = src.stem
-        suffix = src.suffix
-        candidate = self.input_folder / f"{stem}__dup{suffix}"
-        n = 2
-        while candidate.exists():
-            candidate = self.input_folder / f"{stem}__dup{n}{suffix}"
-            n += 1
-        return candidate
+        """'{stem}__dup{n?}{suffix}' next to the media (or in the state folder when virtual)."""
+        return self._unique_extra_path(src, "dup", 1)
 
     def duplicate_current(self):
         """Copy current image on disk and insert it after current_idx with the same settings.
@@ -2257,12 +2557,19 @@ class FocalPointAlignerCore:
             return False, f"Missing file: {src.name}"
         try:
             dest = self._unique_duplicate_path(src)
-            shutil.copy2(src, dest)
+            if self.virtual_media:
+                # A link in the state folder: the original folder is left untouched.
+                try:
+                    os.symlink(src.resolve(), dest)
+                except OSError:
+                    shutil.copy2(src, dest)
+            else:
+                shutil.copy2(src, dest)
         except Exception as e:
             return False, f"Could not copy image: {e}"
         # Montage sidecar: the copy gets the source's tags (Resolve sync state excluded).
         try:
-            montage_tags.copy_key(self.input_folder, src.name, dest.name)
+            montage_tags.copy_key(self.sidecar_folder, src.name, dest.name)
         except montage_tags.SidecarError as e:
             logger.warning(f"montage.json tags not copied to {dest.name}: {e}")
 
@@ -2299,6 +2606,9 @@ class FocalPointAlignerCore:
         self.crop_scales = _insert_dict(self.crop_scales)
         self.flip_h = _insert_dict(self.flip_h)
         self.flip_v = _insert_dict(self.flip_v)
+        self.framing = _insert_dict(self.framing)
+        if insert_at in self.framing:
+            self.framing[insert_at] = dict(self.framing[insert_at])
         self.image_dimensions = _insert_dict(self.image_dimensions)
         self.in_frames = _insert_dict(self.in_frames)
         self.out_frames = _insert_dict(self.out_frames)
@@ -2383,13 +2693,18 @@ class FocalPointAlignerCore:
         # `_u8` suffix invalidates previews written before uint8 normalization.
         # Flip flags are part of the cache key so toggles regenerate aligned JPEGs.
         fh = fv = 0
+        placed = False
         name = Path(img_file).name
         for i, f in enumerate(self.image_files):
             if f.name == name:
                 fh = 1 if self.flip_h.get(i) else 0
                 fv = 1 if self.flip_v.get(i) else 0
+                placed = self.framing_for(i)["framing"] == "place"
                 break
         tag = "u8d" if is_video_path(img_file) else "u8"  # `d`: decode-index video frames
+        if placed:
+            # Place previews keep transparency.
+            return self.preview_cache_folder / f"{Path(img_file).stem}_{orientation}_{tag}p_f{fh}{fv}.png"
         return self.preview_cache_folder / f"{Path(img_file).stem}_{orientation}_{tag}_f{fh}{fv}.jpg"
 
     def ensure_thumbnail(self, idx):
@@ -2479,6 +2794,7 @@ class FocalPointAlignerCore:
                 "crop_scale": clamp_crop_scale(self.crop_scales.get(i, DEFAULT_CROP_SCALE)) if focal else DEFAULT_CROP_SCALE,
                 "flip_h": bool(self.flip_h.get(i, False)),
                 "flip_v": bool(self.flip_v.get(i, False)),
+                **self.framing_for(i),
                 "media_kind": kind,
             }
             if kind == "video":
@@ -2504,6 +2820,10 @@ class FocalPointAlignerCore:
             "alignment_mode": self.alignment_mode or "landscape",
             "input_folder": str(self.input_folder.resolve()),
             "output_folder": str(self.output_folder.resolve()),
+            "state_folder": str(self.state_folder.resolve()),
+            "default_framing": self.default_framing,
+            "virtual_media": self.virtual_media,
+            "discarded": self.discarded_names(),
             "stats": self.get_stats(),
             "total": self.total_images,
             "completed_count": self.completed_count,
@@ -2545,7 +2865,8 @@ class FocalPointAlignerCore:
                 "crop_scale": clamp_crop_scale(self.crop_scales.get(idx, DEFAULT_CROP_SCALE))}
 
     def export_aligned(self, output_folder, orientation="landscape", progress_callback=None):
-        """Write aligned media to output_folder: images as {idx:04d}.jpg, videos as .mp4."""
+        """Write aligned media to output_folder: images as {idx:04d}.jpg (.png when placed),
+        videos as .mp4 (HAP Alpha .mov when placed)."""
         output_folder = Path(output_folder)
         output_folder.mkdir(parents=True, exist_ok=True)
         self.set_alignment_mode(orientation)
@@ -2554,6 +2875,13 @@ class FocalPointAlignerCore:
         for i, img_file in enumerate(self.image_files):
             focal = self.focal_points.get(i)
             if focal is not None:
+                # An item that switched Fill <-> Place changes extension: drop the old file.
+                for old in output_folder.glob(f"{i:04d}.*"):
+                    if old.suffix.lower() in (".jpg", ".png", ".mp4", ".mov"):
+                        try:
+                            old.unlink()
+                        except OSError:
+                            pass
                 if self.is_video(i):
                     ok, err = self.align_single_video(
                         i, img_file, focal, output_folder, orientation,
@@ -2647,7 +2975,70 @@ class FocalPointAlignerCore:
             return cv2.imread(str(preview_path))
         return None
     
-    def set_focal_point(self, x, y, auto_center=False, crop_scale=None, flip_h=None, flip_v=None, keyframe_frame=None):
+    # ---------------------------------------------------------------- framing
+
+    def framing_for(self, idx) -> dict:
+        """Effective framing of one item: framing, place_x/y and trim (None = whole image)."""
+        e = self.framing.get(idx) or {}
+        dims = self.image_dimensions.get(idx) or (None, None)
+        return {
+            "framing": normalize_framing(e.get("framing", self.default_framing)),
+            "place_x": clamp_place(e.get("place_x", 0.5)),
+            "place_y": clamp_place(e.get("place_y", 0.5)),
+            "trim": normalize_trim(e.get("trim"), dims[0], dims[1]),
+        }
+
+    def set_framing(self, idx, framing=None, place_x=None, place_y=None, trim=False, save=True):
+        """Update framing fields that are given (trim=False leaves trim alone, None clears it)."""
+        if framing is None and place_x is None and place_y is None and trim is False:
+            return False
+        e = dict(self.framing.get(idx) or {})
+        if framing is not None:
+            e["framing"] = normalize_framing(framing)
+        if place_x is not None:
+            e["place_x"] = clamp_place(place_x)
+        if place_y is not None:
+            e["place_y"] = clamp_place(place_y)
+        if trim is not False:
+            self._ensure_dims(idx)
+            dims = self.image_dimensions.get(idx) or (None, None)
+            t = normalize_trim(trim, dims[0], dims[1])
+            if t:
+                e["trim"] = t
+            else:
+                e.pop("trim", None)
+        self.framing[idx] = e
+        with self._preview_generation_lock:
+            self.preview_dirty.add(idx)
+        if save:
+            self.save_focal_points()
+        return True
+
+    def set_default_framing(self, framing):
+        self.default_framing = normalize_framing(framing)
+        self.preview_dirty.update(range(len(self.image_files)))
+        self.save_focal_points()
+
+    def apply_keyframe_place(self, idx, frame, place):
+        """Write place_x/y on the keyframe at frame, and on keys that have none yet."""
+        kfs = self.keyframes.get(idx) or []
+        px, py = clamp_place(place[0]), clamp_place(place[1])
+        for k in kfs:
+            if k["frame"] == int(frame) or "place_x" not in k:
+                k["place_x"], k["place_y"] = px, py
+
+    def place_at(self, idx, frame=None):
+        """(place_x, place_y) for an item, interpolated from keyframes for videos."""
+        fr = self.framing_for(idx)
+        default = (fr["place_x"], fr["place_y"])
+        if frame is not None and self.is_video(idx):
+            kfs = self.keyframes_for(idx)
+            if kfs:
+                return interpolate_place_from_keyframes(kfs, frame, default)
+        return default
+
+    def set_focal_point(self, x, y, auto_center=False, crop_scale=None, flip_h=None, flip_v=None,
+                        keyframe_frame=None, framing=None, place_x=None, place_y=None, trim=False):
         """Set focal point for current image (in original image coordinates).
 
         For videos, also upserts a keyframe at keyframe_frame (or work_frame) and
@@ -2659,9 +3050,11 @@ class FocalPointAlignerCore:
         self.focal_points[idx] = (float(x), float(y))
         self.auto_center_flags[idx] = auto_center
         if crop_scale is not None:
-            self.crop_scales[idx] = clamp_crop_scale(crop_scale)
+            self.crop_scales[idx] = clamp_place_scale(crop_scale)
         elif idx not in self.crop_scales:
             self.crop_scales[idx] = DEFAULT_CROP_SCALE
+        # trim=False means "unchanged"; None clears it.
+        self.set_framing(idx, framing=framing, place_x=place_x, place_y=place_y, trim=trim, save=False)
         if flip_h is not None:
             if flip_h:
                 self.flip_h[idx] = True
@@ -2681,6 +3074,9 @@ class FocalPointAlignerCore:
                 crop_scale=self.crop_scales.get(idx, DEFAULT_CROP_SCALE),
                 create=True,
             )
+            if place_x is not None or place_y is not None:
+                fr = self.framing_for(idx)
+                self.apply_keyframe_place(idx, frame, (fr["place_x"], fr["place_y"]))
         
         with self._preview_generation_lock:
             self.preview_dirty.add(self.current_idx)
@@ -2955,16 +3351,30 @@ class FocalPointAlignerCore:
             h, w = img.shape[:2]
             self.image_dimensions[idx] = (w0, h0)
             
-            aligned, _ = render_aligned(
-                img, (fx, fy), target_w, target_h,
-                max_zoom=self.max_zoom,
-                crop_scale=self.crop_scales.get(idx, DEFAULT_CROP_SCALE),
-            )
+            fr = self.framing_for(idx)
+            if fr["framing"] == "place":
+                px, py = self.place_at(idx, self.work_frame_for(idx) if self.is_video(idx) else None)
+                aligned = render_placed(
+                    img, (fx, fy), target_w, target_h,
+                    crop_scale=self.crop_scales.get(idx, DEFAULT_CROP_SCALE),
+                    place_x=px, place_y=py,
+                    trim=flip_trim(fr["trim"], w0, h0, fh, fv),
+                )
+                output_name = str(Path(output_name).with_suffix(".png"))
+            else:
+                aligned, _ = render_aligned(
+                    img, (fx, fy), target_w, target_h,
+                    max_zoom=self.max_zoom,
+                    crop_scale=self.crop_scales.get(idx, DEFAULT_CROP_SCALE),
+                )
             
             output_folder = Path(output_folder)
             output_folder.mkdir(parents=True, exist_ok=True)
             output_path = output_folder / output_name
-            cv2.imwrite(str(output_path), aligned, [cv2.IMWRITE_JPEG_QUALITY, 90])
+            if output_path.suffix.lower() == ".png":
+                cv2.imwrite(str(output_path), aligned, [cv2.IMWRITE_PNG_COMPRESSION, 3])
+            else:
+                cv2.imwrite(str(output_path), aligned, [cv2.IMWRITE_JPEG_QUALITY, 90])
             return True
         except Exception:
             return False
@@ -3009,26 +3419,46 @@ class FocalPointAlignerCore:
 
         fh = bool(self.flip_h.get(idx, False))
         fv = bool(self.flip_v.get(idx, False))
-        crop_scale = self.crop_scales.get(idx, DEFAULT_CROP_SCALE)
+        fr = self.framing_for(idx)
+        placed = fr["framing"] == "place"
 
-        # Even dimensions required for yuv420p
-        enc_w = target_w if target_w % 2 == 0 else target_w + 1
-        enc_h = target_h if target_h % 2 == 0 else target_h + 1
-
-        cmd = [
-            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-            "-f", "rawvideo",
-            "-pix_fmt", "bgr24",
-            "-s", f"{enc_w}x{enc_h}",
-            "-r", f"{fps:.6f}",
-            "-i", "pipe:0",
-            "-an",
-            "-c:v", "libx264",
-            "-pix_fmt", "yuv420p",
-            "-preset", "veryfast",
-            "-crf", "18",
-            str(output_path),
-        ]
+        if placed:
+            # Transparent canvas: HAP Alpha in a .mov (TouchDesigner-native). HAP needs
+            # dimensions divisible by 4; the padding stays transparent.
+            output_path = output_path.with_suffix(".mov")
+            enc_w = target_w + (-target_w % 4)
+            enc_h = target_h + (-target_h % 4)
+            cmd = [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "rawvideo",
+                "-pix_fmt", "bgra",
+                "-s", f"{enc_w}x{enc_h}",
+                "-r", f"{fps:.6f}",
+                "-i", "pipe:0",
+                "-an",
+                "-c:v", "hap",
+                "-format", "hap_alpha",
+                str(output_path),
+            ]
+        else:
+            # Even dimensions required for yuv420p
+            enc_w = target_w if target_w % 2 == 0 else target_w + 1
+            enc_h = target_h if target_h % 2 == 0 else target_h + 1
+            cmd = [
+                "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "rawvideo",
+                "-pix_fmt", "bgr24",
+                "-s", f"{enc_w}x{enc_h}",
+                "-r", f"{fps:.6f}",
+                "-i", "pipe:0",
+                "-an",
+                "-c:v", "libx264",
+                "-pix_fmt", "yuv420p",
+                "-preset", "veryfast",
+                "-crf", "18",
+                str(output_path),
+            ]
+        channels = 4 if placed else 3
         try:
             proc = subprocess.Popen(
                 cmd,
@@ -3051,13 +3481,21 @@ class FocalPointAlignerCore:
                 use_scale = interp[2]
                 fx, fy = transform_focal_for_flips(use_focal[0], use_focal[1], w0, h0, fh, fv)
                 flipped = apply_user_flips(frame, fh, fv)
-                aligned, _ = render_aligned(
-                    flipped, (fx, fy), target_w, target_h,
-                    max_zoom=self.max_zoom,
-                    crop_scale=use_scale,
-                )
+                if placed:
+                    px, py = self.place_at(idx, frame_idx)
+                    aligned = render_placed(
+                        flipped, (fx, fy), target_w, target_h,
+                        crop_scale=use_scale, place_x=px, place_y=py,
+                        trim=flip_trim(fr["trim"], w0, h0, fh, fv),
+                    )
+                else:
+                    aligned, _ = render_aligned(
+                        flipped, (fx, fy), target_w, target_h,
+                        max_zoom=self.max_zoom,
+                        crop_scale=use_scale,
+                    )
                 if enc_w != target_w or enc_h != target_h:
-                    canvas = np.zeros((enc_h, enc_w, 3), dtype=np.uint8)
+                    canvas = np.zeros((enc_h, enc_w, channels), dtype=np.uint8)
                     canvas[:target_h, :target_w] = aligned
                     aligned = canvas
                 try:
@@ -3289,6 +3727,7 @@ class FocalPointAlignerCore:
         self.crop_scales = new_crop_scales
         self.flip_h = new_flip_h
         self.flip_v = new_flip_v
+        self.framing = {old_to_new.get(k, k): v for k, v in self.framing.items()}
         
         old_current = self.current_idx
         self.current_idx = old_to_new.get(old_current, old_current)
@@ -3344,6 +3783,9 @@ class FocalPointAlignerCore:
             return out
         self.flip_h = _swap_flag_map(self.flip_h)
         self.flip_v = _swap_flag_map(self.flip_v)
+        self.framing = {
+            (j if k == i else i if k == j else k): v for k, v in self.framing.items()
+        }
         
         new_completed = set()
         for idx in self.completed:
@@ -3357,6 +3799,62 @@ class FocalPointAlignerCore:
         
         self.save_focal_points()
     
+    def discarded_names(self):
+        """Discarded file names that can still be restored (file still present)."""
+        out = []
+        for name in sorted(self.discarded):
+            if self._discarded_file(name) is not None:
+                out.append(name)
+        return out
+
+    def _discarded_file(self, name: str):
+        if self.virtual_media:
+            for folder in (self.input_folder, self.extra_media_folder):
+                f = folder / name
+                if f.is_file():
+                    return f
+            return None
+        for f in (self.input_folder / "discarded" / name,
+                  self.input_folder / "discarded" / "invalid" / name):
+            if f.is_file():
+                return f
+        return None
+
+    def restore_discarded(self, name: str):
+        """Bring a discarded file back at the end of the list. Returns (ok, error|None)."""
+        if name not in self.discarded:
+            return False, f"Not discarded: {name}"
+        src = self._discarded_file(name)
+        if src is None:
+            return False, f"File is gone: {name}"
+        meta = probe_media_meta(src)
+        if meta is None:
+            return False, f"Cannot read {name}"
+        if self.virtual_media:
+            path = src
+        else:
+            path = self.input_folder / name
+            if path.exists():
+                return False, f"{name} already exists in the folder"
+            shutil.move(str(src), str(path))
+        self.discarded.discard(name)
+        idx = len(self.image_files)
+        self.image_files.append(path)
+        self.image_dimensions[idx] = (meta["width"], meta["height"])
+        self.image_meta[name] = meta
+        if meta.get("media_kind") == "video":
+            self.video_meta[idx] = {
+                "fps": float(meta.get("fps") or 30.0),
+                "frame_count": int(meta.get("frame_count") or 1),
+                "duration_ms": int(meta.get("duration_ms") or 0),
+            }
+        entry = self.discarded_entries.pop(name, None)
+        if entry and self._apply_saved_entry(idx, entry, path):
+            self.completed.add(idx)
+        self.preview_dirty.add(idx)
+        self.save_focal_points()
+        return True, None
+
     def discard_current(self):
         """Move current image to discarded folder, preserving arrange order."""
         if not (0 <= self.current_idx < len(self.image_files)):
@@ -3366,11 +3864,15 @@ class FocalPointAlignerCore:
         stem = current_file.stem
         logger.info(f"[ALIGNER discard_current] START: current_idx={self.current_idx}, total_images={len(self.image_files)}, file={current_file.name}")
         
-        discard_folder = self.input_folder / "discarded"
-        discard_folder.mkdir(exist_ok=True)
-        dest = discard_folder / current_file.name
-        shutil.move(str(current_file), str(dest))
+        if not self.virtual_media:
+            discard_folder = self.input_folder / "discarded"
+            discard_folder.mkdir(exist_ok=True)
+            dest = discard_folder / current_file.name
+            shutil.move(str(current_file), str(dest))
         self.discarded.add(current_file.name)
+        entry = self._entry_for(discarded_idx)
+        if entry is not None:
+            self.discarded_entries[current_file.name] = entry
         
         for path in (
             self.thumb_path(current_file),
@@ -3404,6 +3906,7 @@ class FocalPointAlignerCore:
         self.crop_scales = _shift_dict(self.crop_scales)
         self.flip_h = _shift_dict(self.flip_h)
         self.flip_v = _shift_dict(self.flip_v)
+        self.framing = _shift_dict(self.framing)
         self.in_frames = _shift_dict(self.in_frames)
         self.out_frames = _shift_dict(self.out_frames)
         self.work_frames = _shift_dict(self.work_frames)
@@ -3429,6 +3932,7 @@ class FocalPointAlignerCore:
         logger.info(f"[ALIGNER apply_arrange_order] Applying order: first 5={display_order[:5]}")
         
         new_files = [self.image_files[i] for i in display_order]
+        new_framing = {}
         new_focal = {}
         new_completed = set()
         new_auto_center = {}
@@ -3457,6 +3961,8 @@ class FocalPointAlignerCore:
                 new_flip_h[new_pos] = True
             if self.flip_v.get(orig_idx):
                 new_flip_v[new_pos] = True
+            if orig_idx in self.framing:
+                new_framing[new_pos] = self.framing[orig_idx]
             if orig_idx in self.in_frames:
                 new_in[new_pos] = self.in_frames[orig_idx]
             if orig_idx in self.out_frames:
@@ -3479,6 +3985,7 @@ class FocalPointAlignerCore:
             self.crop_scales = new_crop_scales
             self.flip_h = new_flip_h
             self.flip_v = new_flip_v
+            self.framing = new_framing
             self.in_frames = new_in
             self.out_frames = new_out
             self.work_frames = new_work
@@ -3581,6 +4088,7 @@ class FocalPointAlignerCore:
         self.keyframes.clear()
         self.flip_h.clear()
         self.flip_v.clear()
+        self.framing.clear()
         
         if self.json_path.exists():
             self.json_path.unlink()

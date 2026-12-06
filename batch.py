@@ -151,13 +151,14 @@ class BatchManager:
         return None
 
 
-def merge_folders(sources, dest, use_aligned=True, delete_sources=False) -> dict:
+def merge_folders(sources, dest, use_aligned=True, delete_sources=False, prefixes=None) -> dict:
     """Copy media from each source folder into dest, prefixing each file with
     its source folder name. Returns a report dict.
 
     dest is created lazily, only when the first file is copied. When
     delete_sources is True, every source whose files were fully merged is
-    removed afterwards (by rmtree); failed sources are never deleted."""
+    removed afterwards (by rmtree); failed sources are never deleted. ``prefixes``
+    (one per source) replaces the folder name as the file prefix."""
     dest = Path(dest)
 
     merged_count = 0
@@ -167,9 +168,9 @@ def merge_folders(sources, dest, use_aligned=True, delete_sources=False) -> dict
     failed_sources = set()
     used_names = set()
 
-    for src in sources:
+    for i, src in enumerate(sources):
         src = Path(src)
-        src_name = src.name
+        src_name = prefixes[i] if prefixes and i < len(prefixes) else src.name
         if use_aligned:
             imgs = _aligned_media(src) or sorted(
                 f for f in src.iterdir()

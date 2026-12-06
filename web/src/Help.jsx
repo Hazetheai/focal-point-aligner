@@ -9,7 +9,7 @@ const HELP_PAGES = [
   { id: 'workflow.md', label: 'Workflow', file: 'workflow.md' },
   { id: 'keyboard.md', label: 'Keyboard', file: 'keyboard.md' },
   { id: 'video-keyframes.md', label: 'Video & keyframes', file: 'video-keyframes.md' },
-  { id: 'import-batch.md', label: 'Import & batch', file: 'import-batch.md' },
+  { id: 'import-batch.md', label: 'Working directory & import', file: 'import-batch.md' },
   { id: 'troubleshooting.md', label: 'Troubleshooting', file: 'troubleshooting.md' },
 ]
 

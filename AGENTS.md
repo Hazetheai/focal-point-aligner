@@ -4,19 +4,20 @@ Guidance for AI agents (or humans) working on this project. Read this before mak
 
 ## What this project is
 
-**Focal Point Aligner** — click a focal point on each photo (or video work-frame) in a folder; export aligned JPEGs / MP4s at a shared target size with that point centered.
+**Focal Point Aligner** — click a focal point on each photo (or video work-frame) in a set; export aligned media at a shared target size. **Fill** (default) centers that point and covers the canvas (JPEG / MP4); **Place** anchors the picture at that point anywhere on a transparent canvas (PNG / HAP Alpha `.mov`).
 
 Current GUI: **React (Vite) + FastAPI**, with an optional **Tauri** desktop shell (macOS `.app` / Windows NSIS). There is no PyQt GUI.
 
 Workflow:
 
-1. Opener: Single / Batch / **Import** → target size (ratio + resolution presets, or manual W×H) → Start. Import pastes URLs or picks `.txt` / folder-of-lists, downloads into a batch root, then continues as Batch (align → Merge / Move aligned). Header **theme** toggle (light / dark / system) via `web/src/theme.js` (`data-theme` + `fpa-theme` in localStorage). **Help** opens the in-app guide (`docs/user/`; native Help menu in the Tauri shell). Single and Batch have **Fix extensions** (dry run → confirm dialog → rename). Opener messages go to the bottom status line (never inserted into the page flow).
+1. Opener = **working directory** + set list (see "Working directory"). Choose / Recent working dir → **Add folders** (multi-select, "Subfolders as sets", Tauri drag-drop) / **Add from URLs** (downloads into the workdir) / **Tools** (Merge sets…, Fix extensions…) → open a set or **Work through** pending sets. Target size lives in the Aligner header (`_meta.target_width/height` restores it per set). Header menu: Recent, **Help** (in-app guide, `docs/user/`; native Help menu in the Tauri shell), **theme** (light / dark / system via `web/src/theme.js`, `data-theme` + `fpa-theme` in localStorage). Opener messages go to the bottom status line (never inserted into the page flow).
 2. **Original**: click/drag focal; wheel resizes crop box; Enter / double-click saves and advances; **X** / **Shift+middle-click** discards. Stage background is a **theme-aware checkerboard** (light tiles in light mode, dark in dark). Header can change target size mid-session (live crop/preview retarget). Action-bar **Duplicate** is right-aligned. For **videos**, a scrubber under the stage sets work/in/out frames; **Shift+click** the track (between In/Out) adds a **keyframe** at the current focal+crop_scale; click a diamond marker for ease (linear / ease-in / ease-out / ease-in-out) or Delete; drag markers to retime. Focal moves write the keyframe at the playhead. **Del** clears all keyframes (and the focal) for that clip (destructive hotkey styling).
 3. **Preview**: aligned crop of the **same** `current_idx`. Drag to pan focal; middle-drag / wheel / Zoom ± to change `crop_scale`; **Flip X** (upside down) / **Flip Y** (left ↔ right) icon toggles (draft dirty includes flips; pan deltas negate under flips); neighbor Overlay (±0.1 opacity, clamped when no neighbor) is **screen-centered** in the toolbar (grid `1fr auto 1fr`); Compare (C) + Commit (**Enter** when draft is dirty and not comparing). For videos: **Play** / **Space** loops the trim with interpolated keyframes; a right-aligned **Keyframes** action-bar popover (same row as Size / Guides / Details) shows `selected/total` and selects by ordinal (1…N); progress shows `i/N` of the trimmed span. Toolbar is one row of compact icon buttons (tooltips on hover): left Compare/Commit/flips/Zoom · center Overlay · right Play/Wrap.
 4. **Arrange**: one toolbar row — Original/Aligned + Reverse + slots 0–6 + Zoom. AutoArrange Color/Depth/Lead/Faces icons live on the action bar with an Info popover; progress floats above that cluster. Drag thumbnails to reorder; video thumbs show a small ▶ badge; Reverse toggles order in the active slot (button stays lit while reversed); hotkeys `0`–`6` recall slots; Manual DnD commits to a slot when leaving Arrange.
-5. **E** / Export writes `{idx:04d}.jpg` for images and `{idx:04d}.mp4` for videos (ffmpeg required for video; live SSE progress; focals JSON is kept).
-6. **Esc** (or Done) returns to the opener; in batch mode it opens the next pending folder.
-7. Original **D** duplicates the current media on disk (`name__dup.ext`) and inserts it after the current index with the same focal/crop settings (videos deepcopy keyframes).
+5. **E** / Export writes `{idx:04d}.jpg` / `.mp4` (Fill) or `.png` / `.mov` HAP Alpha (Place) into `<workdir>/<set>_aligned` (ffmpeg required for video; live SSE progress; focals JSON is kept).
+6. **Esc** (or Done) returns to the set list; while working through it opens the next pending set.
+7. Original **D** duplicates the current media (`name__dup.ext`: a copy beside plain-session media, a symlink in `state/media/` for workdir sets) and inserts it after the current index with the same focal/crop/framing settings (videos deepcopy keyframes).
+9. **Framing** (Fill / Place) per item with a set default: see "Framing: Fill / Place".
 8. **Tags** (Montage `montage.json`): Original has a tag row under the stage (**T** focuses its input); Arrange has a **Tags** popover on the action bar for the multi-selection. See "Tags (montage.json)".
 
 ## One command for the GUI
@@ -29,7 +30,7 @@ npm run dev
 
 Dev env overrides: `FPA_PREFS` (prefs JSON path instead of `config.json`), `FPA_API_PORT` (Vite proxy target, default 8765), `FPA_WEB_PORT` (Vite port, default 5173). Use these to run a second copy beside a running `npm run dev` without touching its prefs.
 
-Opener **Browse** buttons open a native **folder** picker (via `POST /dialog/folder`, or Tauri when running as a desktop shell). Import can also pick a `.txt` via `POST /dialog/file`. In batch mode, Browse + Refresh load the subfolder queue; Merge / Move aligned / Start Batch use that queue.
+Opener pickers use `POST /dialog/folder` (`multiple: true` → osascript "with multiple selections allowed" / zenity `--multiple`; returns `{path, paths, cancelled}`) or the Tauri dialog. Import can also pick a `.txt` via `POST /dialog/file`.
 
 ## Desktop (unsigned Tauri)
 
@@ -42,6 +43,42 @@ Opener **Browse** buttons open a native **folder** picker (via `POST /dialog/fol
 - Dev/checkout shell embeds the web UI and spawns project venv Python `-m api.app` (needs this checkout + venv, or `FPA_ROOT` / `FPA_PYTHON`); portable zip embeds its own `venv` next to the exe
 - User docs: `docs/user/` bundled as Tauri resources; native **Help** menu emits `open-docs`; `web/src/Help.jsx` viewer (+ Help button in browser)
 - Dev shell: `npm run desktop`
+
+## Working directory (`project.py`)
+
+The GUI works on a **working directory**; originals are never written.
+
+```
+<workdir>/
+  fpa_project.json      external sources {"version": 1, "sources": [{name, path, added}]}
+  <set>_aligned/        exports (same "done" rule as batch)
+  .fpa/sets/<set>/      focal_points.json, montage.json, .fpa_cache/, media/ (duplicate links, split parts)
+  <folder>/             in-workdir sets (URL imports land here)
+```
+
+- Sets = media subfolders inside the workdir (`media_subfolders`, skips dot-folders, `*_aligned`, `discarded`, `_preview_`) + external folders from `fpa_project.json`. Names come from the folder; clashes get `-2`, `-3`. `add_sources(paths, expand)` adds each media subfolder when a folder has no loose media (or always with `expand`); paths inside the workdir are skipped. First add **copies** an existing `focal_points.json` / `montage.json` into the set's state dir (`_seed_state`).
+- `Project.core_config(name, …)` → core config with `input_folder` = source (read-only), `state_folder` = `.fpa/sets/<set>`, `output_folder` = `<workdir>/<set>_aligned`.
+- `merge(names, dest_name, use_aligned)` copies into a new in-workdir set via `merge_folders(..., prefixes=names)`; never deletes. `fix_extensions` renames only in-workdir sets and moves keys in the state JSON + sidecar.
+- API: `POST /workdir/open {path}` (prefs `workdir`, `recent_workdirs`, max 8), `GET /workdir`, `/workdir/add {paths, expand}`, `/workdir/remove {name}`, `/workdir/open-set {name}`, `/workdir/next {reset}` (work through pending; `App.finish` calls it), `/workdir/merge {names, dest_name, use_aligned}`, `/workdir/fix-extensions {dry_run}`. Vite proxies `/workdir`.
+- Old `/session`, `/batch*`, `/import` and the CLI keep working on plain folders (`state_folder` defaults to `input_folder`).
+
+### Core: media folder vs state folder
+
+- `FocalPointAlignerCore` config `state_folder` (default = `input_folder`). `json_path`, `cache_root`, `sidecar_folder` (montage.json) live there. `virtual_media = state_folder != input_folder`.
+- Virtual media: **discard** only adds the name to `discarded` (no move); **duplicate** makes a symlink (copy fallback) `name__dup.ext` in `state/media/`; split parts go there too; invalid files are discarded by name. `_meta.source_folder` is written so readers find the media.
+- Discard stashes the file's saved entry in `discarded_entries` (persisted under its filename while it is in `discarded`, not in `order`); `restore_discarded(name)` (`POST /discard/restore {name}`) appends it at the end and re-applies that entry. Arrange shows a **Discarded (n)** popover. Snapshot exposes `discarded` (restorable names), `state_folder`, `virtual_media`.
+- Entry build / apply are `_entry_for(idx)` / `_apply_saved_entry(idx, coords, path)`; use them instead of duplicating save/load field lists.
+
+## Framing: Fill / Place
+
+Vocabulary follows editors (FCP Spatial Conform Fit/Fill + Transform, Figma Fill/Fit/Crop, CSS `object-fit`). **Fill** is the original behavior and its output is unchanged.
+
+- Per item: `framing` (`fill` | `place`; default `_meta.default_framing`, else `fill`), `place_x` / `place_y` (canvas position of the focal, 0–1, clamped to `PLACE_RANGE` −1…2, default 0.5), `trim` (`[x, y, w, h]` oriented **unflipped** source px, or absent). `crop_scale` keeps its meaning; Place clamps to `MAX_PLACE_SCALE = 64` (`clamp_place_scale`).
+- Math (`aligner_core.py`, ported in `crop.js`, parity test via node): `s = max(1, cover) / crop_scale`; source rect mapped to the canvas `w, h = target / s`, `x = fx − place_x·w`, `y = fy − place_y·h` (`compute_place_rect`; at place 0.5 it equals `compute_crop_frame`, so Fill → Place keeps the look). `render_placed` → BGRA, alpha 0 outside the (trimmed) picture; INTER_AREA when shrinking, LANCZOS4 when enlarging. `render_framed` dispatches. Presets `place_preset_crop_scale('fit'|'fill'|'1:1', …, trim)`. Flips apply first (`flip_trim`, focal mirrored); place is in **output** space (drag deltas are not negated under flips; the browser draws unflipped under a mirrored context with `1 − place` on flipped axes).
+- Videos: keyframes may carry `place_x` / `place_y` (lerped with the key's ease; keys without them use the clip value). `framing` / `trim` are clip-wide. `interpolate_place_from_keyframes`, `place_at(idx, frame)`; JS `interpolateFromKeyframes(kfs, frame, placeDefault)` returns `placeX` / `placeY`.
+- API: `POST /focal` accepts `framing`, `place_x`, `place_y`, `trim`, `clear_trim`; `POST /framing {index, framing?, place_x?, place_y?, trim?, clear_trim?}` changes framing / trim **without** touching the focal or keyframes (switching to Fill re-clamps `crop_scale`); `POST /session/defaults {default_framing}`; `/video/keyframe` accepts `place_x` / `place_y`. Framing set before a focal is still saved (entry without `focal_x`).
+- UI: action-bar **Framing** popover (this item / set default; **F** toggles) on Original + Preview. Preview in Place: checkerboard canvas, drag moves `place_x/y` with snapping (picture edges / center / focal → canvas edges, center, thirds; 6px; Alt off; amber guides), wheel / middle-drag scale around the focal (no bake), toolbar Fit / Fill size / 1:1 / Center. Original in Place: frame = `computePlaceRect`, checkerboard where the picture does not reach, **Trim** tool (**K**, action-bar button; drag a box, double-click clears; dashed amber box).
+- Previews: Place previews are PNG (`preview_path` tag `…p`); `alignedPreviewUrl` adds framing / place / trim to the query so caches never show a stale frame.
 
 ## Size presets & live retarget
 
@@ -59,14 +96,14 @@ Opener **Browse** buttons open a native **folder** picker (via `POST /dialog/fol
 - **Frame n = the n-th decoded frame** (presentation order), also on VFR phone clips. Do not seek with OpenCV `CAP_PROP_POS_FRAMES` (it converts n to a time with the average fps and lands frames off on VFR). `video_frame_times()` reads the packet pts table with ffprobe (no decode, cached per file/mtime); `extract_video_frame` / `iter_video_frames` seek ffmpeg to the midpoint between frames n−1 and n and read PPM via `image2pipe` with `-fps_mode passthrough`. Without ffmpeg they decode sequentially from frame 0 with OpenCV. `fps` stays the **average** rate (`avg_frame_rate`); Montage reads it, along with `frame_count` / `in_frame` / `out_frame` / `work_frame` / `keyframes`, so keep those fields stable.
 - Frame / thumb cache names carry a `d` tag (`_d{n}.jpg`, `_vd{n}.jpg`, preview tag `u8d`) so stale seek-based JPEGs are not reused.
 - Frame decode: ffmpeg path above (also covers HAP / codecs OpenCV cannot open; `probe` via ffprobe). Aligned export still pipes BGR24 → ffmpeg `libx264`.
-- Aligned export: images → `{idx:04d}.jpg`; videos → `{idx:04d}.mp4` (decode in..out inclusive, apply flips + interpolated focal/scale + `render_aligned`, pipe BGR24 to ffmpeg `libx264` / `yuv420p`). Requires system **ffmpeg** on `PATH` (no new pip dep). Missing ffmpeg → per-item SSE `item_error`.
+- Aligned export: images → `{idx:04d}.jpg`; videos → `{idx:04d}.mp4` (decode in..out inclusive, apply flips + interpolated focal/scale + `render_aligned`, pipe BGR24 to ffmpeg `libx264` / `yuv420p`). **Place** items → `{idx:04d}.png` (RGBA) / `{idx:04d}.mov` (raw `bgra` pipe → `-c:v hap -format hap_alpha`, codec tag `Hap5`, size padded with transparent pixels to a multiple of 4). Export deletes a stale `{i:04d}.{jpg,png,mp4,mov}` before writing. Requires system **ffmpeg** on `PATH` (no new pip dep). Missing ffmpeg → per-item SSE `item_error`. The export dialog shows the destination and a count per format.
 - Persist `in_frame` / `out_frame` / `work_frame` / `keyframes` on video entries in `focal_points.json`.
 
 ## Import download
 
 - `import_download.py` — vendored imgtools download helpers (httpx). Saved extension comes from the **contents** (`sniff_image_format` / `image_extension_for`: magic bytes, PIL fallback; `.jpg`≈`.jpeg`, `.tif`≈`.tiff`), not the URL or Content-Type.
 - Fix existing folders: `batch.fix_media_extensions(folder, dry_run)` / `fix_media_extensions_tree(root, dry_run)` (root + subfolders, skips `*_aligned`, dot-folders, `discarded`). Renames files and moves their `focal_points.json` keys, `order`, `discarded` and `arrangements` entries (atomic write); name clashes get `_2`, `_3`. Exposed as `POST /media/fix-extensions {folder, tree?, dry_run?}` (closes the open session if its folder changed), CLI `focalpoint fix-extensions <folder> [--tree] [--dry-run]`, and the Opener button. List naming uses a `{name}` pattern (default `image_urls--{name}` → e.g. `image_urls--cats.txt` → `cats/`). Folder name template (default `{name}`) supports `{name}`, `{n}` / `{nn}` (job index), `{stem}`; persisted as `import_name_pattern` / `import_folder_template` in prefs. `POST /import/download` accepts both.
-- `POST /import/download` with `{ dest, name?, name_pattern?, folder_template?, urls? | url_file? | url_folder? }` → SSE progress events, final `{ complete, root, folders }` for batch handoff. Opener shows download progress + action log.
+- `POST /import/download` with `{ dest, name?, name_pattern?, folder_template?, urls? | url_file? | url_folder? }` → SSE progress events, final `{ complete, root, folders }`. The Opener passes the working directory as `dest`, so new folders appear as in-workdir sets; it shows download progress in the import dialog.
 
 ## UI style
 
@@ -74,7 +111,7 @@ Opener **Browse** buttons open a native **folder** picker (via `POST /dialog/fol
 - Look: flat panels, 2px radius, hairline borders, 12.5px system UI font, mono numerics, uppercase 10.5px section heads. **Amber** (`--amber`) = selected / on / primary action and the current nav dot; **blue** (`--blue`) = focus and Arrange multi-select; red = destructive / errors; green = saved / ok.
 - Icons: `web/src/icons.jsx` (20×20 viewBox, stroke 1.6, `currentColor`, named by meaning). Add new glyphs there; do not inline SVG in components.
 - Aligner layout: header bar (file meta · tabs · Export/Done) → action bar (`left tools | nav dots + page chips | right tools`) → main stage → bottom hotkey strip. Errors are a fixed `.toast`, not a row in the layout.
-- Opener layout: top bar (title · mode tabs · Help/theme) → centered column of `.panel`s with `.field-row`s → `.statusbar`.
+- Opener layout: top bar (title · working-dir path · choose · menu with Recent / Help / theme) → sets panel (actions row, `.set-head`, `.set-row`s: name · source with link icon · media · focal · status chip · open / remove) → `.statusbar`. Dialogs (import, merge, fix) are overlays.
 
 ## Theme
 
@@ -86,7 +123,7 @@ Opener **Browse** buttons open a native **folder** picker (via `POST /dialog/fol
 
 Montage (`toolkit/montage`, TouchDesigner player) builds its media library from one `montage.json` per media folder; its scanner and CLI tagger are `bridge/library.py` there (`load_sidecar`, `edit_tags`, `write_json_atomic`). `tags.py` writes the same file so tags added while aligning flow into Montage and on to Resolve. Keep it compatible with `library.py`.
 
-- File: `<input_folder>/montage.json` (the folder the session has open, beside `focal_points.json`). Format `{"_meta": {"format": "montage.sidecar", "version": 0}, "tags": [folder tags], "assets": {"<filename>": {"tags": [...], ...}}}`. Keys are plain filenames.
+- File: `<sidecar_folder>/montage.json` beside `focal_points.json` (= the media folder for plain sessions, `.fpa/sets/<set>/` in a working directory). Format `{"_meta": {"format": "montage.sidecar", "version": 0}, "tags": [folder tags], "assets": {"<filename>": {"tags": [...], ...}}}`. Keys are plain filenames.
 - Tags: lowercase, inner whitespace → `_`, sorted + unique; `( ) & | !` refused (Montage query syntax); input splits on `,` / `;` (Resolve keyword separators). An asset entry left empty is removed; every other key (`sound`, `relations`, `thread`, `note`, `resolve*`, top-level keys) is preserved. Folder-level `tags` are shown read-only (dashed chips), never edited here.
 - Writes: atomic (`.montage.json.tmp<pid>` in the same folder → `os.replace`), `indent=1, sort_keys=True`; only when a tag set changed; one module lock serialises edits.
 - Refusals: a sidecar that exists but cannot be read / parsed, or is a Dropbox online-only file (`st_flags & SF_DATALESS 0x40000000`, never opened), raises `SidecarError`: `GET /tags` answers `available: false` + `error`, `POST /tags` answers **409** and nothing is written (replacing it would wipe its tags).
@@ -143,7 +180,7 @@ Montage (`toolkit/montage`, TouchDesigner player) builds its media library from 
 | `scripts/pack_windows_portable.ps1` | Portable zip: exe + Python + venv for sharing |
 | `docs/user/` | End-user Help guides (Tauri resources + `web/public/docs/user`) |
 | `api/app.py` | FastAPI: session, focals, navigate, discard, order, export SSE, media, batch/merge, import, arrange, tags, dialogs |
-| `web/src/Opener.jsx` | Single / Batch / Import, size presets, merge/move, import naming pattern |
+| `web/src/Opener.jsx` | Working directory + set list, add folders / URLs, merge, fix extensions, import naming |
 | `web/src/Aligner.jsx` | Original / Preview / Arrange, AutoArrange, slots, nav dots, hotkeys |
 | `web/src/Help.jsx` | In-app Help viewer (markdown from docs/user) |
 | `web/src/theme.js` | Light / dark / system theme preference |
@@ -154,6 +191,7 @@ Montage (`toolkit/montage`, TouchDesigner player) builds its media library from 
 | `arrange_auto.py` | Color / depth / lead-match / faces sort helpers |
 | `aligner_core.py` | **UI-free core** — state, persistence, crop, discard, reorder, export |
 | `batch.py` | **UI-free batch** — discovery, done-detection, `merge_folders()`, `move_aligned_outputs()` |
+| `project.py` | **UI-free working directory** — sets, external sources, state dirs, merge / fix in the workdir |
 | `tags.py` | **UI-free Montage tags** — `montage.json` read / edit / rename / copy, library vocabulary |
 | `cli.py` / `focalpoint` | CLI over the core |
 | `src-tauri/` | Tauri 2 shell (macOS + Windows; spawns FastAPI from project venv) |
@@ -165,13 +203,14 @@ Montage (`toolkit/montage`, TouchDesigner player) builds its media library from 
 - `completed: set[int]`, `auto_center_flags`, `image_dimensions`, `preview_dirty`.
 - `discarded: set[str]` — filenames.
 - `current_idx: int` — shared across Original / Preview / Arrange. Tab switches must not change it.
-- `json_path` = `<input_folder>/focal_points.json` (migrates from `<output_folder>/focal_points.json` once if needed). Export cleanup does **not** delete it.
+- `json_path` = `<state_folder>/focal_points.json` (`state_folder` defaults to `input_folder`; migrates from `<output_folder>/focal_points.json` once if needed, plain sessions only). Export cleanup does **not** delete it.
+- `framing: dict[int, dict]` (framing / place_x / place_y / trim per index; remapped with every other index dict), `default_framing`, `discarded_entries`.
 - Session images also expose `bytes`, `dpi`, `format`, `mode`, `megapixels`, `auto_center`, `focal_at_center`, `crop_scale`, `flip_h`, `flip_v`, `media_kind`, and for videos `fps` / `frame_count` / `duration_ms` / `in_frame` / `out_frame` / `work_frame` / `keyframes`.
 
 ### Persistence (`focal_points.json`)
 
-- Focals keyed by **filename** (`focal_x`, `focal_y`, `original_width/height`, `auto_center`, `crop_scale`, `flip_h`, `flip_v`, `timestamp`; videos also `in_frame` / `out_frame` / `work_frame` / `media_kind` / `keyframes`). Legacy single-focal videos migrate to In/Out keyframes on load.
-- Top-level: `discarded`, `order` (filenames), `current_idx`, `alignment_mode`, `preview_state`, `_meta`, `arrangements`, `arrangement_active`, `arrangement_methods`, `arrangement_reversed`.
+- Focals keyed by **filename** (`focal_x`, `focal_y`, `original_width/height`, `auto_center`, `crop_scale`, `flip_h`, `flip_v`, `timestamp`; optional `framing`, `place_x` / `place_y` (Place only), `trim`; videos also `in_frame` / `out_frame` / `work_frame` / `media_kind` / `keyframes`). Legacy single-focal videos migrate to In/Out keyframes on load. Entries of discarded files stay (for Restore) but are not in `order`.
+- Top-level: `discarded`, `order` (filenames), `current_idx`, `alignment_mode`, `preview_state`, `_meta` (`version`, `target_width/height`, optional `source_folder`, `default_framing`), `arrangements`, `arrangement_active`, `arrangement_methods`, `arrangement_reversed`.
 - `load_focal_points()` re-applies `order` via `_reorder_files_by_names()`.
 - Thumbs/previews: `<input>/.fpa_cache/` keyed by **filename**, not index (reorder must not reuse the wrong JPEG). Media URLs should cache-bust with `?n=<filename>`.
 ### Montage reads `focal_points.json`
@@ -181,6 +220,8 @@ Montage (TouchDesigner player, `toolkit/montage` in Dropbox; `MontageEngine.py` 
 - per file: `focal_x`, `focal_y`, `original_width`, `original_height`, `crop_scale`, `flip_h`, `flip_v`, `media_kind`
 - videos: `fps` (average rate), `frame_count`, `in_frame` / `out_frame` (inclusive, decode-order indices), `keyframes` (`frame`, `focal_x`, `focal_y`, `crop_scale`, `ease` from that key to the next; keys outside in..out ignored, focal held before first / after last)
 - crop rule: `compute_crop` / `render_aligned` (centred on focal, cover × crop_scale, zoom in until it fits, whole-pixel crop, Lanczos resize; flips applied first, focal mirrored by `transform_focal_for_flips`)
+- Place (new; Montage does not read these yet, its baked exports work): `framing`, `place_x` / `place_y` (also per keyframe), `trim`, `_meta.default_framing`, rule `compute_place_rect` / `render_placed` (out-of-picture pixels transparent). Exports `.png` / `.mov` already match Montage's `EXPORT_NAME_RE`.
+- Working directory: state is `<workdir>/.fpa/sets/<set>/focal_points.json` + `montage.json`; media are found through `_meta.source_folder` (absent = the JSON's own folder).
 
 - `config.json` at repo root: opener prefs (`mode`, paths, target size, `import_name_pattern`, etc.). Gitignored.
 
@@ -194,9 +235,9 @@ Montage (TouchDesigner player, `toolkit/montage` in Dropbox; `MontageEngine.py` 
 
 ## Keyboard
 
-`Enter` save+next (Original) / commit draft (Preview when dirty) · `Space` skip (Original) / play·pause (Preview video) · `←→` navigate (no wrap) · `X` / **Shift+MMB** discard · `D` duplicate (Original) · `T` tag input (Original) / Tags popover (Arrange) · `Del` clear focal (images) / clear all keyframes (videos) · `P` preview · `O` orientation · `A` arrange · `H` home focal+scale · `G` grid · `I` mask · `R` reset · `E` export · `Esc` opener / next batch · Preview `<` / `,` previous neighbor · `>` / `.` next neighbor (clamped) · Arrange `0`–`6` slots · `C` compare slots.
+`Enter` save+next (Original) / commit draft (Preview when dirty) · `Space` skip (Original) / play·pause (Preview video) · `←→` navigate (no wrap) · `X` / **Shift+MMB** discard · `D` duplicate (Original) · `T` tag input (Original) / Tags popover (Arrange) · `F` Fill ↔ Place (Original, Preview) · `K` trim tool (Original, Place only) · `Del` clear focal (images) / clear all keyframes (videos) · `P` preview · `O` orientation · `A` arrange · `H` home focal+scale · `G` grid · `I` mask · `R` reset · `E` export · `Esc` set list / next set · Preview `<` / `,` previous neighbor · `>` / `.` next neighbor (clamped) · Arrange `0`–`6` slots · `C` compare slots · Alt while dragging in Place = no snapping.
 
-Hotkey chips are **tab-scoped**: Original shows save/duplicate/tag/grid/mask/home; Preview shows Enter·Commit (when draft dirty and not comparing), Space·Play/Pause (videos), Compare (C), and `<`/`>` neighbor; Arrange shows slot digits and T·Tags. Keys that are not shown for the current tab do nothing. Discard / Del / Reset use `.hotkey.danger` styling.
+Hotkey chips are **tab-scoped**: Original shows save/duplicate/tag/framing (F)/trim (K, Place)/grid/mask/home; Preview shows Enter·Commit (when draft dirty and not comparing), Space·Play/Pause (videos), Compare (C), `<`/`>` neighbor and F; Arrange shows slot digits and T·Tags. Keys that are not shown for the current tab do nothing. Discard / Del / Reset use `.hotkey.danger` styling.
 Preview can toggle **Wrap** so ←→ loop the list; with Wrap off, navigation stops at the ends.
 
 Mouse on Original: left click/drag pending · wheel crop size · left double save+next · right click center pending · right double center save+next · Shift+middle discard · **H** home.
@@ -232,9 +273,11 @@ Mouse on Preview: left-drag pan focal · middle-drag or wheel zoom · Flip X (up
 - Nav dots / pagination are hidden on the Arrange tab (thumbnails are the navigator).
 - Discard (`POST /discard?index=`) uses that index; all lists compact together.
 
-## Batch mode
+## Batch mode (legacy API / CLI)
 
-- Opener `mode` `"single"` / `"batch"` in `config.json`.
+The GUI uses the working directory; these rules still hold for `/batch*` and the CLI.
+
+- Opener `mode` `"single"` / `"batch"` in `config.json` (no longer used by the GUI).
 - Auto-advance: next pending subfolder whose `<sub>_aligned` does **not** already contain images.
 - Do not loop on escaped batches: skip folders already opened this session; Esc without export leaves the folder pending (focals survive in that folder’s `focal_points.json`).
 - Merge (`batch.merge_folders`) prefixes `<source>_`; `delete_sources=True` only after success.
@@ -255,6 +298,9 @@ Mouse on Preview: left-drag pan focal · middle-drag or wheel zoom · Flip X (up
 - `tests/test_vfr_frames.py` — builds a VFR clip; frame n is the n-th decoded frame for extract / iterate / ffmpeg pipe / MP4 export; `fps` is the average rate (skips without ffmpeg).
 - `tests/test_extensions.py` — content sniffing, downloads named from contents, fix-extensions keeps focals, tree skips `_aligned`, API endpoint.
 - `tests/test_tags.py` — `montage.json` format, other keys preserved, atomic write, refuses unreadable / online-only, rename + duplicate key moves, vocabulary + index path override, `/tags` routes.
+- `tests/test_project.py` — workdir sets, naming / expand, originals byte-identical through focal / duplicate / discard / restore / export, focal data copied in, `/workdir` API.
+- `tests/test_place_math.py` — place rect = Fill frame at 0.5, focal lands at place, Fit / 1:1 / trim / alpha, keyframe place, PNG export + persistence, default framing, `/framing`, Python ↔ `crop.js` parity (node).
+- `tests/test_video_media.py::test_export_place_video_is_hap_alpha` — HAP Alpha `.mov` (`Hap5`, clear canvas).
 - Run: `./venv/bin/python -m pytest tests/ -v`
 
 ## Building

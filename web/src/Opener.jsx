@@ -1,73 +1,105 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, pickFile, pickFolder, readSse } from './api.js'
-import { SIZE_RATIOS, matchRatio, sizeLabel } from './presets.js'
+import { api, isTauriApp, pickFile, pickFolder, pickFolders, readSse } from './api.js'
 import {
+  IconChevron,
+  IconClose,
   IconDownload,
   IconFile,
   IconFixExt,
   IconFolder,
+  IconFolderPlus,
   IconHelp,
+  IconHistory,
+  IconLink,
   IconMerge,
   IconMoon,
-  IconMove,
+  IconOpenSet,
+  IconPlayNext,
   IconRefresh,
   IconSun,
+  IconTools,
 } from './icons.jsx'
 
-function SizePresets({ width, height, onChange }) {
-  const ratioId = matchRatio(width, height)
-  const activeRatio = SIZE_RATIOS.find((r) => r.id === ratioId) || SIZE_RATIOS[0]
-  const matchedSize = activeRatio.sizes.find(([w, h]) => w === Number(width) && h === Number(height))
+const STATUS_LABEL = { new: 'New', in_progress: 'In progress', exported: 'Exported' }
 
+const FOLDER_TOKENS = [
+  { token: '{name}', tip: 'Name captured from the list filename' },
+  { token: '{n}', tip: '1-based index among lists (1, 2, 3…)' },
+  { token: '{nn}', tip: 'Zero-padded index (01, 02, 03…)' },
+  { token: '{stem}', tip: 'Full list filename without .txt' },
+]
+
+function shortPath(path, max = 56) {
+  const raw = String(path || '')
+  const home = raw.match(/^\/Users\/[^/]+/)
+  const p = home ? `~${raw.slice(home[0].length)}` : raw
+  if (p.length <= max) return p
+  // Keep the end (the part that tells folders apart): …/parent/name
+  const parts = p.split('/').filter(Boolean)
+  let tail = parts.pop() || ''
+  while (parts.length && tail.length + parts[parts.length - 1].length + 3 < max) {
+    tail = `${parts.pop()}/${tail}`
+  }
+  return `…/${tail}`
+}
+
+function folderName(path) {
+  return String(path || '').replace(/\/$/, '').split('/').pop()
+}
+
+/** Popover menu anchored to its trigger (absolute, out of flow). Closes on outside click / Esc. */
+function Menu({ label, title, icon, children, align = 'right', disabled }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef(null)
+  useEffect(() => {
+    if (!open) return undefined
+    const onDown = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false) }
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
   return (
-    <div className="size-presets">
-      <div className="row wrap">
-        {SIZE_RATIOS.map((r) => (
-          <button
-            key={r.id}
-            type="button"
-            className={ratioId === r.id ? '' : 'secondary'}
-            onClick={() => {
-              const [w, h] = r.sizes[Math.min(1, r.sizes.length - 1)]
-              onChange(w, h)
-            }}
-          >
-            {r.label}
-          </button>
-        ))}
-      </div>
-      <div className="row wrap" style={{ marginTop: 8 }}>
-        {(SIZE_RATIOS.find((r) => r.id === ratioId) || activeRatio).sizes.map(([w, h]) => (
-          <button
-            key={`${w}x${h}`}
-            type="button"
-            className={matchedSize && w === Number(width) && h === Number(height) ? '' : 'secondary'}
-            onClick={() => onChange(w, h)}
-          >
-            {sizeLabel([w, h])}
-          </button>
-        ))}
-      </div>
+    <div className="menu-anchor" ref={ref}>
+      <button
+        type="button"
+        className="secondary"
+        title={title}
+        aria-label={title}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => setOpen((v) => !v)}
+      >
+        {icon}{label && <span>{label}</span>}<IconChevron />
+      </button>
+      {open && (
+        <div className={`menu ${align}`} role="menu" onClick={() => setOpen(false)}>
+          {children}
+        </div>
+      )}
     </div>
   )
 }
 
 export default function Opener({ onStart, onBatchSession, theme = 'dark', onToggleTheme, onOpenHelp }) {
-  const [mode, setMode] = useState('single')
-  const [input, setInput] = useState('')
-  const [output, setOutput] = useState('')
-  const [width, setWidth] = useState(2560)
-  const [height, setHeight] = useState(1440)
-  const [batchRoot, setBatchRoot] = useState('')
-  const [queue, setQueue] = useState([])
-  const [selected, setSelected] = useState([])
-  const [mergeName, setMergeName] = useState('merged')
-  const [deleteSources, setDeleteSources] = useState(false)
-  const [useAligned, setUseAligned] = useState(true)
+  const [workdir, setWorkdir] = useState('')
+  const [sets, setSets] = useState([])
+  const [recent, setRecent] = useState([])
+  const [splitSubfolders, setSplitSubfolders] = useState(false)
   const [error, setError] = useState('')
   const [info, setInfo] = useState('')
   const [busy, setBusy] = useState(false)
-  const [importDest, setImportDest] = useState('')
+  const [loaded, setLoaded] = useState(false)
+  const [dialog, setDialog] = useState(null) // 'import' | 'merge' | 'fix'
+  const [fixPlan, setFixPlan] = useState(null)
+  const [mergePick, setMergePick] = useState([])
+  const [mergeName, setMergeName] = useState('merged')
+  const [useAligned, setUseAligned] = useState(true)
+  // Import
   const [importName, setImportName] = useState('imported')
   const [importPrefix, setImportPrefix] = useState('image_urls--')
   const [importSuffix, setImportSuffix] = useState('')
@@ -77,20 +109,16 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
   const [importFolder, setImportFolder] = useState('')
   const [importProgress, setImportProgress] = useState(null)
   const [importLog, setImportLog] = useState([])
-  const [fixPlan, setFixPlan] = useState(null)
-  const dropRef = useRef(null)
-  const loadedRoot = useRef('')
+  const [dragOver, setDragOver] = useState(false)
+
+  const pending = sets.filter((s) => s.status !== 'exported' && s.available && s.media_count > 0)
+  const internalCount = sets.filter((s) => !s.external).length
 
   const urlCount = useMemo(
     () => importUrls.split(/\n/).map((l) => l.trim()).filter((l) => /^https?:\/\//i.test(l)).length,
     [importUrls],
   )
-
-  const importNamePattern = useMemo(
-    () => `${importPrefix}{name}${importSuffix}`,
-    [importPrefix, importSuffix],
-  )
-
+  const importNamePattern = `${importPrefix}{name}${importSuffix}`
   const importNameExample = useMemo(() => {
     const sample = 'cats'
     const fileStem = importNamePattern.replace('{name}', sample)
@@ -102,193 +130,194 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
     return `${fileStem}.txt → ${folder}/`
   }, [importNamePattern, importFolderTemplate])
 
-  const FOLDER_TOKENS = [
-    { token: '{name}', tip: 'Name captured from the list filename' },
-    { token: '{n}', tip: '1-based index among lists (1, 2, 3…)' },
-    { token: '{nn}', tip: 'Zero-padded index (01, 02, 03…)' },
-    { token: '{stem}', tip: 'Full list filename without .txt' },
-  ]
-
-  function insertFolderToken(token) {
-    setImportFolderTemplate((cur) => `${cur || ''}${token}`)
+  function applyPayload(data) {
+    setWorkdir(data.workdir || '')
+    setSets(data.sets || [])
   }
 
+  async function run(fn) {
+    setError('')
+    setInfo('')
+    setBusy(true)
+    try {
+      return await fn()
+    } catch (e) {
+      setError(e.message || String(e))
+      return null
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Restore: the server's open working directory, else the last one used.
   useEffect(() => {
-    api.prefs().then((p) => {
-      setInput(p.last_input_dir || '')
-      setOutput(p.last_output_dir || '')
-      setWidth(p.target_width || 2560)
-      setHeight(p.target_height || 1440)
-      const nextMode = p.mode || 'single'
-      setMode(nextMode === 'import' ? 'import' : nextMode)
-      const root = p.last_batch_root_dir || ''
-      setBatchRoot(root)
-      setImportDest(root || '')
-      const pat = (p.import_name_pattern || 'image_urls--{name}').trim() || 'image_urls--{name}'
-      const token = '{name}'
-      const idx = pat.indexOf(token)
-      if (idx >= 0) {
-        setImportPrefix(pat.slice(0, idx))
-        setImportSuffix(pat.slice(idx + token.length))
-      } else {
-        setImportPrefix(pat)
-        setImportSuffix('')
+    let cancelled = false
+    ;(async () => {
+      try {
+        const prefs = await api.prefs()
+        if (cancelled) return
+        setRecent(prefs.recent_workdirs || [])
+        if (prefs.import_name_pattern?.includes('{name}')) {
+          const [pre, suf] = prefs.import_name_pattern.split('{name}')
+          setImportPrefix(pre)
+          setImportSuffix(suf || '')
+        }
+        if (prefs.import_folder_template) setImportFolderTemplate(prefs.import_folder_template)
+        const current = await api.workdir()
+        if (cancelled) return
+        if (current.workdir) applyPayload(current)
+        else if (prefs.workdir) {
+          const data = await api.workdirOpen(prefs.workdir).catch(() => null)
+          if (!cancelled && data) applyPayload(data)
+        }
+      } catch {
+        /* API not up yet: the empty state offers a picker */
+      } finally {
+        if (!cancelled) setLoaded(true)
       }
-      setImportFolderTemplate(
-        (p.import_folder_template || '{name}').trim() || '{name}',
-      )
-      if (nextMode === 'batch' && root) loadBatch(root)
-    }).catch(() => {})
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    })()
+    return () => { cancelled = true }
   }, [])
 
-  async function browse(setter, title, { after } = {}) {
-    setError('')
-    try {
-      const path = await pickFolder(title)
-      if (!path) return
-      setter(path)
-      if (after) after(path)
-    } catch (e) {
-      setError(e.message || 'Folder picker failed')
+  // Tauri: drop folders anywhere on the window to add them.
+  const addRef = useRef(null)
+  useEffect(() => { addRef.current = addFolders })
+  useEffect(() => {
+    if (!isTauriApp()) return undefined
+    let unlisten = null
+    let cancelled = false
+    import('@tauri-apps/api/webview')
+      .then(({ getCurrentWebview }) => getCurrentWebview().onDragDropEvent((ev) => {
+        const t = ev.payload?.type
+        if (t === 'enter' || t === 'over') setDragOver(true)
+        else if (t === 'leave') setDragOver(false)
+        else if (t === 'drop') {
+          setDragOver(false)
+          if (ev.payload.paths?.length) addRef.current?.(ev.payload.paths)
+        }
+      }))
+      .then((fn) => { if (cancelled) fn(); else unlisten = fn })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+      if (typeof unlisten === 'function') unlisten()
+    }
+  }, [])
+
+  async function openWorkdir(path) {
+    if (!path) return
+    const data = await run(() => api.workdirOpen(path))
+    if (data) {
+      applyPayload(data)
+      setRecent((cur) => [data.workdir, ...cur.filter((p) => p !== data.workdir)].slice(0, 8))
     }
   }
 
-  function onPickInput(path) {
-    setInput(path)
-    setOutput((cur) => {
-      if (cur) return cur
-      const parts = path.replace(/\/$/, '').split('/')
-      const name = parts.pop() || 'images'
-      const parent = parts.join('/') || '/'
-      return `${parent}/${name}_aligned`
-    })
-  }
-
-  function applySize(w, h) {
-    setWidth(w)
-    setHeight(h)
-    api.savePrefs({ target_width: w, target_height: h }).catch(() => {})
-  }
-
-  async function startSingle() {
-    setError('')
-    setInfo('')
-    setBusy(true)
+  async function chooseWorkdir() {
     try {
-      const session = await api.openSession({
-        input_folder: input,
-        output_folder: output || undefined,
-        target_width: Number(width),
-        target_height: Number(height),
-      })
-      await api.savePrefs({ mode: 'single' })
-      onStart(session, { mode: 'single' })
+      const path = await pickFolder('Choose a working directory (outputs and focal data go here)')
+      if (path) await openWorkdir(path)
     } catch (e) {
       setError(e.message)
-    } finally {
-      setBusy(false)
     }
   }
 
-  async function loadBatch(root = batchRoot) {
-    if (!root) {
-      setError('Choose a batch root folder first')
+  async function addFolders(paths) {
+    if (!workdir) {
+      setError('Choose a working directory first')
       return
     }
-    setError('')
-    setInfo('')
-    setBusy(true)
-    try {
-      const data = await api.openBatch(root)
-      const next = data.queue || []
-      setQueue(next)
-      setSelected([])
-      loadedRoot.current = root
-      if (!next.length) setInfo('No image-bearing folders found in this root')
-    } catch (e) {
-      setError(e.message)
-      setQueue([])
-    } finally {
-      setBusy(false)
+    let list = paths
+    if (!list) {
+      try {
+        list = await pickFolders('Add folders (they are only read, never changed)')
+      } catch (e) {
+        setError(e.message)
+        return
+      }
+    }
+    if (!list?.length) return
+    const data = await run(() => api.workdirAdd(list, splitSubfolders))
+    if (data) {
+      applyPayload(data)
+      const n = data.added?.length || 0
+      setInfo(n ? `Added ${n} set${n === 1 ? '' : 's'}: ${data.added.join(', ')}` : 'Those folders are already in the list')
     }
   }
 
-  async function startBatch() {
-    setError('')
-    setInfo('')
-    setBusy(true)
-    try {
-      await api.savePrefs({
-        mode: 'batch',
-        target_width: Number(width),
-        target_height: Number(height),
-      })
-      if (!queue.length) await loadBatch()
-      const nxt = await api.batchNext()
-      if (nxt.done) {
-        setError('No pending folders in this batch')
-        return
-      }
-      onBatchSession(nxt.session, nxt.folder)
-    } catch (e) {
-      setError(e.message)
-    } finally {
-      setBusy(false)
+  async function removeSet(name) {
+    const data = await run(() => api.workdirRemove(name))
+    if (data) {
+      applyPayload(data)
+      setInfo(`Removed ${name} from the list. Its files, exports and focal data are kept.`)
     }
+  }
+
+  async function openSet(name) {
+    const data = await run(() => api.workdirOpenSet(name))
+    if (data?.session) onStart(data.session, name)
+  }
+
+  async function workThrough() {
+    const data = await run(() => api.workdirNext(true))
+    if (!data) return
+    if (data.done || !data.session) {
+      setInfo('Every set is exported')
+      return
+    }
+    onBatchSession(data.session, data.set)
+  }
+
+  async function refresh() {
+    const data = await run(() => api.workdir())
+    if (data) applyPayload(data)
+  }
+
+  // ---------- Tools ----------
+
+  async function previewFix() {
+    const data = await run(() => api.workdirFixExtensions(true))
+    if (!data) return
+    const items = (data.report.folders || []).flatMap((f) => (f.renamed || []).map((r) => ({ ...r, set: f.set })))
+    if (!items.length) {
+      setInfo('Every image extension already matches its contents')
+      return
+    }
+    setFixPlan(items)
+    setDialog('fix')
+  }
+
+  async function applyFix() {
+    const data = await run(() => api.workdirFixExtensions(false))
+    if (!data) return
+    applyPayload(data)
+    setInfo(`Renamed ${data.report.renamed} file(s) to match their contents; focal points kept`)
+    setDialog(null)
+    setFixPlan(null)
+  }
+
+  function openMerge() {
+    setMergePick([])
+    setDialog('merge')
   }
 
   async function doMerge() {
-    if (selected.length < 1) return
-    const sources = selected
-    const parent = sources[0].replace(/\/[^/]+$/, '')
-    const dest = `${parent}/${mergeName.trim() || 'merged'}`
-    setBusy(true)
-    setError('')
-    setInfo('')
-    try {
-      const report = await api.merge({
-        sources,
-        dest,
-        use_aligned: useAligned,
-        delete_sources: deleteSources,
-      })
-      setInfo(`Merged ${report.merged_count} files → ${report.dest}`)
-      await loadBatch()
-    } catch (e) {
-      setError(e.message)
-    } finally {
-      setBusy(false)
-    }
+    const data = await run(() => api.workdirMerge(mergePick, mergeName.trim(), useAligned))
+    if (!data) return
+    applyPayload(data)
+    const r = data.report
+    setInfo(`Merged ${r.merged_count} file(s) into ${folderName(r.dest)}`
+      + (r.warnings?.length ? ` · ${r.warnings.length} warning(s)` : ''))
+    setDialog(null)
   }
 
-  async function doMove() {
-    setBusy(true)
-    setError('')
-    setInfo('')
-    try {
-      const report = await api.moveAligned(batchRoot)
-      const n = Array.isArray(report.moved) ? report.moved.length : 0
-      setInfo(n ? `Moved ${n} aligned folder(s) → ${report.dest}` : 'No aligned output folders found to move')
-      await loadBatch()
-    } catch (e) {
-      setError(e.message)
-    } finally {
-      setBusy(false)
-    }
-  }
+  // ---------- Import ----------
 
   async function runImport() {
-    setError('')
-    setInfo('')
     setImportProgress(null)
     setImportLog([])
-    if (!importDest) {
-      setError('Choose a download destination folder')
-      return
-    }
     const body = {
-      dest: importDest,
+      dest: workdir,
       force: false,
       name_pattern: importNamePattern,
       folder_template: importFolderTemplate.trim() || '{name}',
@@ -305,37 +334,25 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
     } else if (importFolder) {
       body.url_folder = importFolder
     } else {
-      setError('Paste URLs, pick a .txt file, or pick a folder of .txt files')
+      setError('Paste URLs, pick a .txt list, or pick a folder of .txt lists')
       return
     }
-    setBusy(true)
-    setImportProgress({ phase: 'start', message: 'Starting download…', done: 0, total: 0 })
-    try {
+    await run(async () => {
+      setImportProgress({ message: 'Starting download…', done: 0, total: 0 })
       await api.savePrefs({
         import_name_pattern: importNamePattern,
-        import_folder_template: importFolderTemplate.trim() || '{name}',
+        import_folder_template: body.folder_template,
       }).catch(() => {})
       const res = await api.importDownload(body)
       const report = await readSse(res, (ev) => {
-        if (ev.phase === 'start') {
-          setImportProgress({ phase: 'start', message: `Downloading → ${ev.dest}`, done: 0, total: 0 })
-          setImportLog((log) => [...log, `Start → ${ev.dest}`].slice(-12))
-        } else if (ev.phase === 'download') {
-          setImportProgress({
-            phase: 'download',
-            folder: ev.folder,
-            done: ev.done,
-            total: ev.total,
-            label: ev.label,
-            message: `${ev.folder}: ${ev.done}/${ev.total}`,
-          })
+        if (ev.phase === 'download') {
+          setImportProgress({ done: ev.done, total: ev.total, message: `${ev.folder}: ${ev.done}/${ev.total}` })
           if (ev.label) {
             setImportLog((log) => {
               const line = ev.label.startsWith('failed:')
                 ? `Failed ${ev.folder}: ${ev.label.slice(7)}`
-                : `${ev.folder}/${ev.label} (${ev.done}/${ev.total})`
-              if (log[log.length - 1] === line) return log
-              return [...log, line].slice(-12)
+                : `${ev.folder}/${ev.label}`
+              return log[log.length - 1] === line ? log : [...log, line].slice(-12)
             })
           }
         }
@@ -343,110 +360,67 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
       if (!report || report.phase === 'error' || report.error) {
         throw new Error(report?.error || 'Import failed')
       }
-      setImportProgress({
-        phase: 'complete',
-        message: `Done · ${report.total_downloaded}/${report.total_urls}`,
-        done: report.total_downloaded,
-        total: report.total_urls,
-      })
-      setInfo(
-        `Downloaded ${report.total_downloaded}/${report.total_urls}`
+      setImportProgress({ message: 'Done', done: report.total_downloaded, total: report.total_urls })
+      const data = await api.workdir()
+      applyPayload(data)
+      setDialog(null)
+      setInfo(`Downloaded ${report.total_downloaded}/${report.total_urls}`
         + (report.total_failed ? ` (${report.total_failed} failed)` : '')
-        + ` → ${report.root}`,
-      )
-      setBatchRoot(report.root)
-      setMode('batch')
-      await api.savePrefs({ mode: 'batch', last_batch_root_dir: report.root })
-      await loadBatch(report.root)
-    } catch (e) {
-      setError(e.message)
-      setImportProgress(null)
-    } finally {
-      setBusy(false)
-    }
+        + ' into the working directory')
+    })
   }
 
-  function toggleSelected(path) {
-    setSelected((cur) => cur.includes(path) ? cur.filter((x) => x !== path) : [...cur, path])
-  }
-
-  function onDrop(ev) {
-    ev.preventDefault()
-    const f = ev.dataTransfer.files?.[0]
-    if (f?.path) {
-      const dir = f.path.replace(/\/[^/]+$/, '')
-      if (mode === 'batch') {
-        setBatchRoot(dir)
-        loadBatch(dir)
-      } else if (mode === 'import') {
-        setImportDest(dir)
-      } else {
-        onPickInput(dir)
-      }
-    }
-  }
-
-  async function previewFixExtensions(folder, tree) {
-    if (!folder) return
-    setError('')
-    setInfo('')
-    setBusy(true)
+  async function pickImportFile() {
     try {
-      const report = await api.fixExtensions({ folder, tree, dry_run: true })
-      const items = tree
-        ? (report.folders || []).flatMap((f) => (f.renamed || []).map((r) => ({ ...r, folder: f.folder })))
-        : (report.renamed || []).map((r) => ({ ...r, folder: report.folder }))
-      // A folder whose montage.json cannot be read is skipped (its tags would be orphaned).
-      const problems = tree
-        ? (report.folders || []).filter((f) => f.error).map((f) => f.error)
-        : (report.error ? [report.error] : [])
-      if (problems.length) setError(problems.join(' · '))
-      if (!items.length) {
-        if (!problems.length) setInfo('Every image extension already matches its contents')
-        return
-      }
-      setFixPlan({ folder, tree, items })
+      const path = await pickFile('Select URL list', ['txt', 'text'])
+      if (path) setImportFile(path)
     } catch (e) {
       setError(e.message)
-    } finally {
-      setBusy(false)
     }
   }
 
-  async function applyFixExtensions() {
-    if (!fixPlan) return
-    setBusy(true)
-    setError('')
+  async function pickImportFolder() {
     try {
-      const report = await api.fixExtensions({ folder: fixPlan.folder, tree: fixPlan.tree })
-      const n = fixPlan.tree ? report.renamed : (report.renamed || []).length
-      setInfo(`Renamed ${n} file(s) to match their contents; focal points and tags kept`)
-      const sidecarErrors = fixPlan.tree
-        ? (report.folders || []).map((f) => f.sidecar_error || f.error).filter(Boolean)
-        : [report.sidecar_error || report.error].filter(Boolean)
-      if (sidecarErrors.length) setError(sidecarErrors.join(' · '))
-      setFixPlan(null)
-      if (fixPlan.tree) await loadBatch()
+      const path = await pickFolder('Select folder of URL lists')
+      if (path) setImportFolder(path)
     } catch (e) {
       setError(e.message)
-    } finally {
-      setBusy(false)
     }
   }
 
-  const folderName = (path) => String(path || '').replace(/\/$/, '').split('/').pop()
+  // ---------- Render ----------
+
+  const recentOthers = recent.filter((p) => p !== workdir)
 
   return (
-    <div className="screen opener" ref={dropRef} onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+    <div className={`screen opener${dragOver ? ' drag-over' : ''}`}>
       <header className="topbar opener-header">
         <div className="opener-title">
           <h1>Focal Point Aligner</h1>
-          <span className="muted">Click a focal point per photo or clip; export aligned frames.</span>
         </div>
-        <div className="tabs" role="tablist" aria-label="Mode">
-          <button role="tab" aria-selected={mode === 'single'} title="Align one folder" onClick={() => setMode('single')}>Single</button>
-          <button role="tab" aria-selected={mode === 'batch'} title="Align each subfolder of a root, one after another" onClick={() => setMode('batch')}>Batch</button>
-          <button role="tab" aria-selected={mode === 'import'} title="Download URL lists into folders, then Batch" onClick={() => setMode('import')}>Import</button>
+        <div className="workdir-bar">
+          {workdir && (
+            <span className="workdir-path" title={`Working directory: ${workdir}`}>
+              <span className="facts-role">Working dir</span>
+              <span className="mono">{shortPath(workdir)}</span>
+            </span>
+          )}
+          <button
+            type="button"
+            className="secondary icon-btn"
+            title="Choose working directory"
+            aria-label="Choose working directory"
+            onClick={chooseWorkdir}
+          >
+            <IconFolder />
+          </button>
+          <Menu title="Recent working directories" icon={<IconHistory />} disabled={!recentOthers.length}>
+            {recentOthers.map((p) => (
+              <button key={p} type="button" role="menuitem" title={p} onClick={() => openWorkdir(p)}>
+                <span className="mono">{shortPath(p)}</span>
+              </button>
+            ))}
+          </Menu>
         </div>
         <div className="opener-header-actions">
           <button type="button" className="secondary icon-btn" title="Help" aria-label="Help" onClick={() => onOpenHelp?.('README.md')}>
@@ -466,273 +440,130 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
 
       <main className="opener-body">
         <div className="opener-column">
-          <section className="panel">
-            <div className="panel-head">Target size</div>
-            <div className="panel-body">
-              <div className="field-row">
-                <span className="rl">Width × height</span>
-                <div className="rc">
-                  <input type="number" aria-label="Width" title="Width (px)" value={width} onChange={(e) => setWidth(e.target.value)} />
-                  <span className="unit">×</span>
-                  <input type="number" aria-label="Height" title="Height (px)" value={height} onChange={(e) => setHeight(e.target.value)} />
-                  <span className="unit">px</span>
-                </div>
-              </div>
-              <div className="field-row">
-                <span className="rl">Presets</span>
-                <div className="rc"><SizePresets width={width} height={height} onChange={applySize} /></div>
-              </div>
-            </div>
-          </section>
-
-          {mode === 'single' && (
-            <section className="panel">
-              <div className="panel-head">Folders</div>
-              <div className="panel-body">
-                <div className="field-row">
-                  <span className="rl">Input</span>
-                  <div className="rc">
-                    <input placeholder="Folder of photos and clips" aria-label="Input folder" value={input} onChange={(e) => setInput(e.target.value)} />
-                    <button className="secondary icon-btn" type="button" title="Choose input folder" aria-label="Choose input folder" onClick={() => browse(onPickInput, 'Select input folder')}>
-                      <IconFolder />
+          {!workdir ? (
+            loaded && (
+              <section className="panel opener-empty">
+                <div className="panel-body">
+                  <h2>Choose a working directory</h2>
+                  <p className="panel-note">
+                    Aligned exports and focal points for every set are saved there. Then add folders of
+                    photos and clips from anywhere; they are only read, never changed.
+                  </p>
+                  <div className="btnrow">
+                    <button type="button" onClick={chooseWorkdir}>
+                      <IconFolder /> Choose working directory
                     </button>
                   </div>
+                  {recent.length > 0 && (
+                    <>
+                      <div className="panel-section-label">Recent</div>
+                      <ul className="queue recent-list">
+                        {recent.map((p) => (
+                          <li key={p}>
+                            <button type="button" className="link-row" title={p} onClick={() => openWorkdir(p)}>
+                              <IconHistory /> <span className="mono">{shortPath(p)}</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
                 </div>
-                <div className="field-row">
-                  <span className="rl">Output</span>
-                  <div className="rc">
-                    <input placeholder="Optional; defaults to <input>_aligned" aria-label="Output folder" value={output} onChange={(e) => setOutput(e.target.value)} />
-                    <button className="secondary icon-btn" type="button" title="Choose output folder" aria-label="Choose output folder" onClick={() => browse(setOutput, 'Select output folder')}>
-                      <IconFolder />
-                    </button>
-                  </div>
-                </div>
-                <div className="btnrow">
-                  <button
-                    className="secondary"
-                    type="button"
-                    disabled={busy || !input}
-                    title="Rename images whose extension does not match their contents (e.g. JPEG saved as .webp). Focal points are kept."
-                    onClick={() => previewFixExtensions(input, false)}
-                  >
-                    <IconFixExt /> Fix extensions
-                  </button>
-                  <span className="grow" />
-                  <button disabled={busy || !input} onClick={startSingle} title="Open this folder in the Aligner">Start</button>
-                </div>
-              </div>
-            </section>
-          )}
-
-          {mode === 'batch' && (
+              </section>
+            )
+          ) : (
             <section className="panel">
               <div className="panel-head">
-                <span className="grow">Batch root</span>
-                <span>{queue.length ? `${queue.filter((q) => !q.done).length} pending · ${queue.length} folders` : ''}</span>
+                <span className="grow">Sets</span>
+                <span className="mono">{sets.length ? `${pending.length} to do · ${sets.length} sets` : ''}</span>
               </div>
               <div className="panel-body">
-                <div className="field-row">
-                  <span className="rl">Root</span>
-                  <div className="rc">
-                    <input placeholder="Folder whose subfolders hold media" aria-label="Batch root folder" value={batchRoot} onChange={(e) => setBatchRoot(e.target.value)} />
-                    <button
-                      className="secondary icon-btn"
-                      type="button"
-                      title="Choose batch root folder"
-                      aria-label="Choose batch root folder"
-                      onClick={() => browse(setBatchRoot, 'Select batch root folder', { after: (path) => loadBatch(path) })}
-                    >
-                      <IconFolder />
-                    </button>
-                    <button className="secondary icon-btn" type="button" title="Refresh folder list" aria-label="Refresh folder list" disabled={busy || !batchRoot} onClick={() => loadBatch()}>
-                      <IconRefresh />
-                    </button>
-                  </div>
-                </div>
-                <ul className="queue">
-                  {queue.length === 0 && <li className="queue-empty">No folders loaded</li>}
-                  {queue.map((item) => (
-                    <li key={item.path}>
-                      <label title={item.path}>
-                        <input
-                          type="checkbox"
-                          checked={selected.includes(item.path)}
-                          onChange={() => toggleSelected(item.path)}
-                        />
-                        {item.name}
-                      </label>
-                      <span className={`queue-state${item.done ? ' done' : ''}`}>{item.done ? 'done' : 'pending'}</span>
-                    </li>
-                  ))}
-                </ul>
-                <div className="field-row">
-                  <span className="rl">Merge into</span>
-                  <div className="rc">
-                    <input value={mergeName} onChange={(e) => setMergeName(e.target.value)} placeholder="Merged folder name" aria-label="Merged folder name" />
-                    <label className="muted" title="Merge the *_aligned exports instead of the sources"><input type="checkbox" checked={useAligned} onChange={(e) => setUseAligned(e.target.checked)} /> Use aligned</label>
-                    <label className="muted" title="Delete the source folders after a successful merge"><input type="checkbox" checked={deleteSources} onChange={(e) => setDeleteSources(e.target.checked)} /> Delete sources</label>
-                  </div>
-                </div>
-                <div className="btnrow">
-                  <button className="secondary" type="button" disabled={busy || selected.length < 1} onClick={doMerge} title="Merge the ticked folders (files are prefixed with their folder name)">
-                    <IconMerge /> Merge selected
+                <div className="btnrow sets-actions">
+                  <button type="button" className="secondary" disabled={busy} onClick={() => addFolders()} title="Add folders from anywhere as sets. They are only read, never changed.">
+                    <IconFolderPlus /> Add folders
                   </button>
-                  <button className="secondary" type="button" disabled={busy || !batchRoot} onClick={doMove} title="Move every <name>_aligned folder into <root>_aligned">
-                    <IconMove /> Move aligned
-                  </button>
-                  <button
-                    className="secondary"
-                    type="button"
-                    disabled={busy || !batchRoot}
-                    title="Rename images whose extension does not match their contents, in every subfolder. Focal points are kept."
-                    onClick={() => previewFixExtensions(batchRoot, true)}
-                  >
-                    <IconFixExt /> Fix extensions
+                  <label className="muted" title="Add each subfolder of a chosen folder as its own set, even when the folder has loose files too">
+                    <input type="checkbox" checked={splitSubfolders} onChange={(e) => setSplitSubfolders(e.target.checked)} /> Subfolders as sets
+                  </label>
+                  <button type="button" className="secondary" disabled={busy} onClick={() => setDialog('import')} title="Download images from URL lists into the working directory as new sets">
+                    <IconDownload /> Add from URLs
                   </button>
                   <span className="grow" />
-                  <button disabled={busy || !batchRoot} onClick={startBatch} title="Open the next pending folder">Start batch</button>
+                  <Menu label="Tools" title="Folder tools" icon={<IconTools />} disabled={busy}>
+                    <button type="button" role="menuitem" disabled={sets.length < 1} onClick={openMerge} title="Copy sets into one new set in the working directory">
+                      <IconMerge /> Merge sets…
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={!internalCount}
+                      onClick={previewFix}
+                      title={internalCount
+                        ? 'Rename downloaded images whose extension does not match their contents. Focal points are kept.'
+                        : 'Only for sets inside the working directory. Added folders are never renamed.'}
+                    >
+                      <IconFixExt /> Fix extensions…
+                    </button>
+                  </Menu>
                 </div>
-              </div>
-            </section>
-          )}
 
-          {mode === 'import' && (
-            <section className="panel">
-              <div className="panel-head">Import URL lists</div>
-              <div className="panel-body">
-                <p className="panel-note">Paste URLs, pick a URL list <code>.txt</code>, or a folder of lists. Each list becomes a folder named from the pattern below; then Batch opens. Files get the extension their contents call for.</p>
-                <div className="field-row">
-                  <span className="rl">Destination</span>
-                  <div className="rc">
-                    <input placeholder="Download destination" aria-label="Download destination" value={importDest} onChange={(e) => setImportDest(e.target.value)} />
-                    <button className="secondary icon-btn" type="button" title="Choose download destination" aria-label="Choose download destination" onClick={() => browse(setImportDest, 'Select download destination')}>
-                      <IconFolder />
-                    </button>
-                  </div>
-                </div>
-                <div className="field-row import-pattern-row" title="Prefix/suffix around {name} in .txt list filenames">
-                  <span className="rl">List naming</span>
-                  <div className="rc">
-                    <span className="import-pattern-fields">
-                      <input
-                        value={importPrefix}
-                        onChange={(e) => setImportPrefix(e.target.value)}
-                        placeholder="image_urls--"
-                        aria-label="Filename prefix before folder name"
-                      />
-                      <span className="import-pattern-var" title="Captured as the download folder name">{'{name}'}</span>
-                      <input
-                        value={importSuffix}
-                        onChange={(e) => setImportSuffix(e.target.value)}
-                        placeholder=""
-                        aria-label="Filename suffix after folder name"
-                        style={{ minWidth: 72, width: 72 }}
-                      />
-                      <span className="unit">.txt</span>
-                    </span>
-                    <span className="muted import-pattern-example">{importNameExample}</span>
-                  </div>
-                </div>
-                <div className="field-row import-pattern-row">
-                  <span className="rl">Folder name</span>
-                  <div className="rc">
-                    <input
-                      className="import-folder-template"
-                      value={importFolderTemplate}
-                      onChange={(e) => setImportFolderTemplate(e.target.value)}
-                      placeholder="{name}"
-                      aria-label="Download folder name template"
-                      style={{ flex: '0 1 200px' }}
-                    />
-                    <span className="import-token-chips" role="group" aria-label="Insert folder tokens">
-                      {FOLDER_TOKENS.map(({ token, tip }) => (
+                <ul className="sets" aria-label="Sets">
+                  {sets.length > 0 && (
+                    <li className="set-head" aria-hidden="true">
+                      <span>Set</span><span>Source</span><span className="r">Media</span><span className="r">Focal</span><span>Status</span><span />
+                    </li>
+                  )}
+                  {sets.length === 0 && (
+                    <li className="queue-empty">
+                      No sets yet. Add folders of photos or clips{isTauriApp() ? ' (or drop them here)' : ''}, or download from URLs.
+                    </li>
+                  )}
+                  {sets.map((s) => {
+                    const canOpen = s.available && s.media_count > 0
+                    return (
+                      <li key={s.name} className={`set-row${canOpen ? '' : ' unavailable'}`}>
                         <button
-                          key={token}
                           type="button"
-                          className="secondary import-token-chip"
-                          title={`Insert ${token}: ${tip}`}
-                          aria-label={`Insert ${token}: ${tip}`}
-                          onClick={() => insertFolderToken(token)}
+                          className="set-open"
+                          disabled={!canOpen || busy}
+                          title={canOpen ? `Open ${s.name}` : (s.available ? 'No photos or clips in this folder' : `Folder is missing: ${s.source}`)}
+                          onClick={() => openSet(s.name)}
                         >
-                          {token}
+                          <span className="set-name">{s.name}</span>
+                          <span className="set-source" title={s.source}>
+                            {s.external && <IconLink />}
+                            <span className="mono">{s.external ? shortPath(s.source, 34) : 'in working directory'}</span>
+                          </span>
+                          <span className="set-count mono">{s.media_count}</span>
+                          <span className="set-count mono">{s.focal_count}/{s.media_count}</span>
+                          <span className={`chip ${s.available ? s.status : 'missing'}`}>
+                            {s.available ? STATUS_LABEL[s.status] : 'Missing'}
+                          </span>
+                          <IconOpenSet />
                         </button>
-                      ))}
-                    </span>
-                  </div>
-                </div>
-                <div className="field-row">
-                  <span className="rl">Pasted URLs</span>
-                  <div className="rc">
-                    <input value={importName} onChange={(e) => setImportName(e.target.value)} placeholder="Folder name for pasted URLs" aria-label="Folder name for pasted URLs" />
-                    <span className="unit">{urlCount} URL(s)</span>
-                  </div>
-                </div>
-                <textarea
-                  className="import-urls"
-                  rows={6}
-                  aria-label="URLs to download, one per line"
-                  placeholder={"https://example.com/a.jpg\nhttps://example.com/b.jpg"}
-                  value={importUrls}
-                  onChange={(e) => setImportUrls(e.target.value)}
-                />
-                <div className="field-row">
-                  <span className="rl">URL list</span>
-                  <div className="rc">
-                    <input placeholder="Or a .txt URL list" aria-label="URL list file" value={importFile} onChange={(e) => setImportFile(e.target.value)} />
-                    <button
-                      className="secondary icon-btn"
-                      type="button"
-                      title="Choose a .txt URL list"
-                      aria-label="Choose a .txt URL list"
-                      onClick={async () => {
-                        try {
-                          const path = await pickFile('Select URL list', ['txt', 'text'])
-                          if (path) setImportFile(path)
-                        } catch (e) {
-                          setError(e.message)
-                        }
-                      }}
-                    >
-                      <IconFile />
-                    </button>
-                  </div>
-                </div>
-                <div className="field-row">
-                  <span className="rl">List folder</span>
-                  <div className="rc">
-                    <input placeholder="Or a folder of .txt lists" aria-label="Folder of URL lists" value={importFolder} onChange={(e) => setImportFolder(e.target.value)} />
-                    <button className="secondary icon-btn" type="button" title="Choose a folder of URL lists" aria-label="Choose a folder of URL lists" onClick={() => browse(setImportFolder, 'Select folder of URL lists')}>
-                      <IconFolder />
-                    </button>
-                  </div>
-                </div>
+                        {s.external ? (
+                          <button
+                            type="button"
+                            className="secondary icon-btn"
+                            disabled={busy}
+                            title={`Remove ${s.name} from the list (files, exports and focal data are kept)`}
+                            aria-label={`Remove ${s.name} from the list (files, exports and focal data are kept)`}
+                            onClick={() => removeSet(s.name)}
+                          >
+                            <IconClose />
+                          </button>
+                        ) : <span className="icon-btn-spacer" />}
+                      </li>
+                    )
+                  })}
+                </ul>
+
                 <div className="btnrow">
+                  <span className="muted mono" title="Exports go to <working dir>/<set>_aligned">Exports → {shortPath(workdir)}/&lt;set&gt;_aligned</span>
                   <span className="grow" />
-                  <button disabled={busy || !importDest} onClick={runImport} title="Download, then open the folders as a batch">
-                    <IconDownload /> {busy ? 'Downloading…' : 'Download → Batch'}
+                  <button type="button" disabled={busy || !pending.length} onClick={workThrough} title="Open each set that is not exported yet, one after another">
+                    <IconPlayNext /> Work through {pending.length ? `(${pending.length})` : ''}
                   </button>
-                </div>
-                <div className="import-progress" aria-live="polite">
-                  <div className="row" style={{ justifyContent: 'space-between' }}>
-                    <span>{importProgress?.message || 'Downloads appear here'}</span>
-                    {importProgress?.total > 0 && (
-                      <span className="unit">{importProgress.done}/{importProgress.total}</span>
-                    )}
-                  </div>
-                  <div className="progress">
-                    <div
-                      style={{
-                        width: `${importProgress?.total
-                          ? (100 * (importProgress.done || 0)) / importProgress.total
-                          : importProgress ? (busy ? 12 : 100) : 0}%`,
-                      }}
-                    />
-                  </div>
-                  <ul className="import-log">
-                    {importLog.map((line, i) => (
-                      <li key={`${i}-${line}`}>{line}</li>
-                    ))}
-                  </ul>
                 </div>
               </div>
             </section>
@@ -746,31 +577,163 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
           ? <span className="error" title={error}>{error}</span>
           : info
             ? <span className="ok" title={info}>{info}</span>
-            : <span>{busy ? 'Working…' : 'Ready. Drop a folder anywhere to use it.'}</span>}
+            : <span>{busy ? 'Working…' : workdir ? 'Ready' : 'Choose a working directory to start'}</span>}
+        <span className="grow" />
+        {workdir && (
+          <button type="button" className="secondary icon-btn" title="Refresh the set list" aria-label="Refresh the set list" onClick={refresh}>
+            <IconRefresh />
+          </button>
+        )}
       </footer>
 
-      {fixPlan && (
-        <div className="export-overlay" onClick={() => !busy && setFixPlan(null)}>
-          <div className="export-card" onClick={(e) => e.stopPropagation()}>
-            <h2>Rename {fixPlan.items.length} file(s)?</h2>
+      {dialog === 'import' && (
+        <div className="export-overlay" onClick={() => !busy && setDialog(null)}>
+          <div className="export-card wide" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Add from URLs">
+            <h2>Add from URLs</h2>
+            <p className="muted">Each list becomes a new set in the working directory. Files get the extension their contents call for.</p>
+            <div className="field-row">
+              <span className="rl">Pasted URLs</span>
+              <div className="rc">
+                <input value={importName} onChange={(e) => setImportName(e.target.value)} placeholder="Set name for pasted URLs" aria-label="Set name for pasted URLs" />
+                <span className="unit">{urlCount} URL(s)</span>
+              </div>
+            </div>
+            <textarea
+              className="import-urls"
+              rows={6}
+              aria-label="URLs to download, one per line"
+              placeholder={'https://example.com/a.jpg\nhttps://example.com/b.jpg'}
+              value={importUrls}
+              onChange={(e) => setImportUrls(e.target.value)}
+            />
+            <div className="field-row">
+              <span className="rl">URL list</span>
+              <div className="rc">
+                <input placeholder="Or a .txt URL list" aria-label="URL list file" value={importFile} onChange={(e) => setImportFile(e.target.value)} />
+                <button className="secondary icon-btn" type="button" title="Choose a .txt URL list" aria-label="Choose a .txt URL list" onClick={pickImportFile}>
+                  <IconFile />
+                </button>
+              </div>
+            </div>
+            <div className="field-row">
+              <span className="rl">List folder</span>
+              <div className="rc">
+                <input placeholder="Or a folder of .txt lists" aria-label="Folder of URL lists" value={importFolder} onChange={(e) => setImportFolder(e.target.value)} />
+                <button className="secondary icon-btn" type="button" title="Choose a folder of URL lists" aria-label="Choose a folder of URL lists" onClick={pickImportFolder}>
+                  <IconFolder />
+                </button>
+              </div>
+            </div>
+            <details className="naming">
+              <summary>Naming</summary>
+              <div className="field-row import-pattern-row" title="Prefix/suffix around {name} in .txt list filenames">
+                <span className="rl">List file</span>
+                <div className="rc">
+                  <span className="import-pattern-fields">
+                    <input value={importPrefix} onChange={(e) => setImportPrefix(e.target.value)} placeholder="image_urls--" aria-label="Filename prefix before the set name" />
+                    <span className="import-pattern-var" title="Captured as the set name">{'{name}'}</span>
+                    <input value={importSuffix} onChange={(e) => setImportSuffix(e.target.value)} aria-label="Filename suffix after the set name" style={{ minWidth: 72, width: 72 }} />
+                    <span className="unit">.txt</span>
+                  </span>
+                </div>
+              </div>
+              <div className="field-row import-pattern-row">
+                <span className="rl">Set folder</span>
+                <div className="rc">
+                  <input className="import-folder-template" value={importFolderTemplate} onChange={(e) => setImportFolderTemplate(e.target.value)} placeholder="{name}" aria-label="Set folder name template" style={{ flex: '0 1 200px' }} />
+                  <span className="import-token-chips" role="group" aria-label="Insert folder tokens">
+                    {FOLDER_TOKENS.map(({ token, tip }) => (
+                      <button key={token} type="button" className="secondary import-token-chip" title={`Insert ${token}: ${tip}`} aria-label={`Insert ${token}: ${tip}`} onClick={() => setImportFolderTemplate((cur) => `${cur || ''}${token}`)}>
+                        {token}
+                      </button>
+                    ))}
+                  </span>
+                </div>
+              </div>
+              <p className="muted import-pattern-example">{importNameExample}</p>
+            </details>
+            <div className="import-progress" aria-live="polite">
+              <div className="row" style={{ justifyContent: 'space-between' }}>
+                <span>{importProgress?.message || 'Downloads appear here'}</span>
+                {importProgress?.total > 0 && <span className="unit">{importProgress.done}/{importProgress.total}</span>}
+              </div>
+              <div className="progress">
+                <div style={{ width: `${importProgress?.total ? (100 * (importProgress.done || 0)) / importProgress.total : importProgress ? (busy ? 12 : 100) : 0}%` }} />
+              </div>
+              <ul className="import-log">
+                {importLog.map((line, i) => <li key={`${i}-${line}`}>{line}</li>)}
+              </ul>
+            </div>
+            <div className="btnrow" style={{ justifyContent: 'flex-end' }}>
+              <button className="secondary" disabled={busy} onClick={() => setDialog(null)}>Cancel</button>
+              <button disabled={busy} onClick={runImport}>
+                <IconDownload /> {busy ? 'Downloading…' : 'Download'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {dialog === 'merge' && (
+        <div className="export-overlay" onClick={() => !busy && setDialog(null)}>
+          <div className="export-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Merge sets">
+            <h2>Merge sets</h2>
+            <p className="muted">Copies the chosen sets into one new set in the working directory. Files are prefixed with their set name; nothing is deleted.</p>
+            <ul className="queue" style={{ marginTop: 'var(--space-3)' }}>
+              {sets.map((s) => (
+                <li key={s.name}>
+                  <label title={s.source}>
+                    <input
+                      type="checkbox"
+                      checked={mergePick.includes(s.name)}
+                      onChange={() => setMergePick((cur) => cur.includes(s.name) ? cur.filter((x) => x !== s.name) : [...cur, s.name])}
+                    />
+                    {s.name}
+                  </label>
+                  <span className={`chip ${s.status}`}>{STATUS_LABEL[s.status]}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="field-row">
+              <span className="rl">New set</span>
+              <div className="rc">
+                <input value={mergeName} onChange={(e) => setMergeName(e.target.value)} aria-label="Name of the merged set" />
+              </div>
+            </div>
+            <label className="muted" title="Use each set's aligned exports when it has any, else its original files">
+              <input type="checkbox" checked={useAligned} onChange={(e) => setUseAligned(e.target.checked)} /> Use aligned exports where available
+            </label>
+            <div className="btnrow" style={{ justifyContent: 'flex-end' }}>
+              <button className="secondary" disabled={busy} onClick={() => setDialog(null)}>Cancel</button>
+              <button disabled={busy || !mergePick.length || !mergeName.trim()} onClick={doMerge}>
+                <IconMerge /> Merge {mergePick.length || ''}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {dialog === 'fix' && fixPlan && (
+        <div className="export-overlay" onClick={() => !busy && setDialog(null)}>
+          <div className="export-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Fix extensions">
+            <h2>Rename {fixPlan.length} file(s)?</h2>
             <p className="muted">
-              These extensions do not match the file contents. Each file is renamed and its entry in
-              {' '}<code>focal_points.json</code> (and Montage's <code>montage.json</code>) moves with it, so
-              {' '}focal points and tags are kept.
+              These downloaded files have an extension that does not match their contents. Each is renamed and keeps its
+              focal point. Folders added from elsewhere are never renamed.
             </p>
             <ul className="queue" style={{ marginTop: 'var(--space-3)' }}>
-              {fixPlan.items.map((r) => (
-                <li key={`${r.folder}/${r.from}`} title={`${r.folder}/${r.from}`}>
+              {fixPlan.map((r) => (
+                <li key={`${r.set}/${r.from}`} title={`${r.set}/${r.from}`}>
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {fixPlan.tree ? `${folderName(r.folder)}/` : ''}{r.from} → {r.to.slice(r.to.lastIndexOf('.'))}
+                    {r.set}/{r.from} → {r.to.slice(r.to.lastIndexOf('.'))}
                   </span>
                   <span className="queue-state">{r.format}</span>
                 </li>
               ))}
             </ul>
             <div className="btnrow" style={{ justifyContent: 'flex-end' }}>
-              <button className="secondary" disabled={busy} onClick={() => setFixPlan(null)}>Cancel</button>
-              <button disabled={busy} onClick={applyFixExtensions}>Rename {fixPlan.items.length}</button>
+              <button className="secondary" disabled={busy} onClick={() => setDialog(null)}>Cancel</button>
+              <button disabled={busy} onClick={applyFix}>Rename {fixPlan.length}</button>
             </div>
           </div>
         </div>

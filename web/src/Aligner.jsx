@@ -22,6 +22,12 @@ import {
   drawRuleOfThirds,
   drawCompositionMask,
   interpolateFromKeyframes,
+  normalizeFraming,
+  clampPlaceScale,
+  clampPlace,
+  placeScale,
+  placePresetCropScale,
+  computePlaceRect,
   KEYFRAME_EASES,
   DEFAULT_KEYFRAME_EASE,
 } from './crop.js'
@@ -59,6 +65,15 @@ import {
   IconClose,
   IconTag,
   IconAdd,
+  IconFramingFill,
+  IconFramingPlace,
+  IconPlaceFit,
+  IconPlaceFill,
+  IconPlaceActual,
+  IconPlaceCenter,
+  IconTrim,
+  IconTrash,
+  IconRestore,
 } from './icons.jsx'
 
 const PAGE_SIZE = 10
@@ -71,14 +86,166 @@ const RIGHT_DOUBLE_MS = 400
 /** Keys active on every tab. */
 const HOTKEYS_SHARED = new Set(['ArrowLeft', 'ArrowRight', 'x', 'X', 'p', 'P', 'o', 'O', 'a', 'A', 'e', 'E', 'Escape', 'r', 'R'])
 /** Extra keys on Original. */
-const HOTKEYS_ORIGINAL = new Set(['Enter', ' ', 'Delete', 'Backspace', 'h', 'H', 'g', 'G', 'i', 'I', 'd', 'D', 't', 'T'])
+const HOTKEYS_ORIGINAL = new Set(['Enter', ' ', 'Delete', 'Backspace', 'h', 'H', 'g', 'G', 'i', 'I', 'd', 'D', 't', 'T', 'f', 'F', 'k', 'K'])
 /** Extra keys on Preview. */
-const HOTKEYS_PREVIEW = new Set(['c', 'C', 'Enter', '<', '>', ',', '.', ' '])
+const HOTKEYS_PREVIEW = new Set(['c', 'C', 'Enter', '<', '>', ',', '.', ' ', 'f', 'F'])
 /** Extra keys on Arrange. */
 const HOTKEYS_ARRANGE = new Set(['0', '1', '2', '3', '4', '5', '6', 'Backspace', 'Delete', 't', 'T'])
 const ARRANGEMENT_SLOTS = ['original', '1', '2', '3', '4', '5', '6']
 const PREVIEW_WRAP_KEY = 'fpa-preview-wrap'
 const MASK_FIT_KEY = 'fpa-mask-fit'
+
+// ------------------------------------------------------------------ Place framing helpers
+
+const SNAP_PX = 6
+
+function isPlace(img) {
+  return normalizeFraming(img?.framing) === 'place'
+}
+
+/** crop_scale clamp for an item: Place may shrink a picture far below cover. */
+function clampScaleFor(img, value) {
+  return isPlace(img) ? clampPlaceScale(value) : clampCropScale(value)
+}
+
+/** Body fields for POST /focal: crop_scale clamped for the framing, plus framing / place when given. */
+function scaleAndPlace(pt, img) {
+  const framing = normalizeFraming(pt.framing || img?.framing)
+  const raw = pt.cropScale ?? DEFAULT_CROP_SCALE
+  const out = { crop_scale: framing === 'place' ? clampPlaceScale(raw) : clampCropScale(raw) }
+  if (pt.framing) out.framing = framing
+  if (pt.placeX != null) out.place_x = clampPlace(pt.placeX)
+  if (pt.placeY != null) out.place_y = clampPlace(pt.placeY)
+  return out
+}
+
+/** Aligned preview URL; the query carries every framing field so a change never shows a stale file. */
+function alignedPreviewUrl(img, orientation, targetW, targetH) {
+  const fh = img.flip_h ? 1 : 0
+  const fv = img.flip_v ? 1 : 0
+  const place = isPlace(img)
+    ? `&fr=p&px=${img.place_x ?? 0.5}&py=${img.place_y ?? 0.5}&tr=${(img.trim || []).join('-')}`
+    : ''
+  return mediaUrl('preview', img.id, `?orientation=${orientation || 'landscape'}&f=${img.focal[0]}-${img.focal[1]}&s=${img.crop_scale ?? 1}&n=${encodeURIComponent(img.filename)}&tw=${targetW}&th=${targetH}&fh=${fh}&fv=${fv}${place}`)
+}
+
+/**
+ * Where the visible picture lands on a canvas of dw×dh in Place framing.
+ * view: { x, y, cropScale, placeX, placeY, flipH, flipV } (focal in unflipped source px,
+ * place in output space). Drawing happens unflipped under a mirrored context, so the
+ * place is mirrored on flipped axes; `out` is the box as seen (output space).
+ */
+function placeLayout(view, w, h, target, dw, dh, trim) {
+  const px = view.flipH ? 1 - view.placeX : view.placeX
+  const py = view.flipV ? 1 - view.placeY : view.placeY
+  const rect = computePlaceRect(view.x, view.y, w, h, target.w, target.h, view.cropScale, px, py)
+  const vis = trim ? { x: trim[0], y: trim[1], w: trim[2], h: trim[3] } : { x: 0, y: 0, w, h }
+  const kx = dw / rect.w
+  const ky = dh / rect.h
+  const box = { x: (vis.x - rect.x) * kx, y: (vis.y - rect.y) * ky, w: vis.w * kx, h: vis.h * ky }
+  const out = {
+    x: view.flipH ? dw - box.x - box.w : box.x,
+    y: view.flipV ? dh - box.y - box.h : box.y,
+    w: box.w,
+    h: box.h,
+  }
+  return { rect, vis, box, out, focal: { x: clampPlace(view.placeX) * dw, y: clampPlace(view.placeY) * dh } }
+}
+
+/** Paint a Place frame (transparent where the picture does not reach). */
+function drawPlaced(ctx, image, view, target, dw, dh, trim) {
+  const L = placeLayout(view, image.naturalWidth, image.naturalHeight, target, dw, dh, trim)
+  ctx.save()
+  if (view.flipH || view.flipV) {
+    ctx.translate(view.flipH ? dw : 0, view.flipV ? dh : 0)
+    ctx.scale(view.flipH ? -1 : 1, view.flipV ? -1 : 1)
+  }
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  if (L.box.w > 0 && L.box.h > 0) {
+    ctx.drawImage(image, L.vis.x, L.vis.y, L.vis.w, L.vis.h, L.box.x, L.box.y, L.box.w, L.box.h)
+  }
+  ctx.restore()
+  return L
+}
+
+/** Snap the picture's edges / center or the focal to canvas edges, center and thirds. */
+function snapPlace(view, w, h, target, dw, dh, trim) {
+  const L = placeLayout(view, w, h, target, dw, dh, trim)
+  const pick = (cands, size) => {
+    const targets = [0, size / 3, size / 2, (2 * size) / 3, size]
+    let best = null
+    for (const c of cands) {
+      for (const t of targets) {
+        const d = t - c
+        if (Math.abs(d) <= SNAP_PX && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, t }
+      }
+    }
+    return best
+  }
+  const sx = pick([L.out.x, L.out.x + L.out.w / 2, L.out.x + L.out.w, L.focal.x], dw)
+  const sy = pick([L.out.y, L.out.y + L.out.h / 2, L.out.y + L.out.h, L.focal.y], dh)
+  return {
+    placeX: clampPlace(view.placeX + (sx ? sx.d / dw : 0)),
+    placeY: clampPlace(view.placeY + (sy ? sy.d / dh : 0)),
+    guides: { x: sx ? sx.t : null, y: sy ? sy.t : null },
+  }
+}
+
+/** Place that centers the visible picture on the canvas at the view's scale. */
+function centeredPlace(view, w, h, target, trim) {
+  const s = placeScale(w, h, target.w, target.h, view.cropScale)
+  const vis = trim || [0, 0, w, h]
+  let dx = ((vis[0] + vis[2] / 2) - view.x) * s / target.w
+  let dy = ((vis[1] + vis[3] / 2) - view.y) * s / target.h
+  if (view.flipH) dx = -dx
+  if (view.flipV) dy = -dy
+  return { placeX: clampPlace(0.5 - dx), placeY: clampPlace(0.5 - dy) }
+}
+
+let checkerCache = null
+
+/** Canvas pattern of the theme checkerboard (--checker-a / --checker-b). */
+function checkerPattern(ctx) {
+  const css = getComputedStyle(document.documentElement)
+  const a = css.getPropertyValue('--checker-a').trim() || '#1b1b1b'
+  const b = css.getPropertyValue('--checker-b').trim() || '#242424'
+  const key = `${a}|${b}`
+  if (!checkerCache || checkerCache.key !== key) {
+    const c = document.createElement('canvas')
+    c.width = 16
+    c.height = 16
+    const g = c.getContext('2d')
+    g.fillStyle = a
+    g.fillRect(0, 0, 16, 16)
+    g.fillStyle = b
+    g.fillRect(0, 0, 8, 8)
+    g.fillRect(8, 8, 8, 8)
+    checkerCache = { key, canvas: c }
+  }
+  return ctx.createPattern(checkerCache.canvas, 'repeat')
+}
+
+function drawSnapGuides(ctx, guides, dw, dh) {
+  if (!guides || (guides.x == null && guides.y == null)) return
+  ctx.save()
+  ctx.strokeStyle = 'rgba(242, 169, 59, 0.95)'
+  ctx.lineWidth = 1
+  ctx.setLineDash([4, 3])
+  ctx.beginPath()
+  if (guides.x != null) {
+    const x = Math.round(guides.x) + 0.5
+    ctx.moveTo(x, 0)
+    ctx.lineTo(x, dh)
+  }
+  if (guides.y != null) {
+    const y = Math.round(guides.y) + 0.5
+    ctx.moveTo(0, y)
+    ctx.lineTo(dw, y)
+  }
+  ctx.stroke()
+  ctx.restore()
+}
 
 function hotkeyAllowed(tab, key) {
   if (HOTKEYS_SHARED.has(key)) return true
@@ -105,7 +272,7 @@ function focalFromImage(img, pending) {
         x: Number(exact.focal_x),
         y: Number(exact.focal_y),
         autoCenter: false,
-        cropScale: clampCropScale(exact.crop_scale ?? img.crop_scale ?? DEFAULT_CROP_SCALE),
+        cropScale: clampScaleFor(img, exact.crop_scale ?? img.crop_scale ?? DEFAULT_CROP_SCALE),
         keyframeFrame: wf,
       }
     }
@@ -119,14 +286,14 @@ function focalFromImage(img, pending) {
         x: interp.x,
         y: interp.y,
         autoCenter: false,
-        cropScale: clampCropScale(interp.cropScale),
+        cropScale: clampScaleFor(img, interp.cropScale),
         keyframeFrame: wf,
       }
     }
   }
 
   if (pendingMatches) return pending
-  const cropScale = clampCropScale(img.crop_scale ?? DEFAULT_CROP_SCALE)
+  const cropScale = clampScaleFor(img, img.crop_scale ?? DEFAULT_CROP_SCALE)
   return img.focal
     ? { x: img.focal[0], y: img.focal[1], autoCenter: Boolean(img.auto_center || img.focal_at_center), cropScale }
     : { x: img.width / 2, y: img.height / 2, autoCenter: true, cropScale }
@@ -137,7 +304,7 @@ function withCropScale(pt, img, pending) {
   return {
     ...pt,
     index: img?.id,
-    cropScale: clampCropScale(
+    cropScale: clampScaleFor(img, 
       pt.cropScale ?? base?.cropScale ?? img?.crop_scale ?? DEFAULT_CROP_SCALE,
     ),
   }
@@ -209,10 +376,8 @@ function SortableThumb({
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id })
   const style = { transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.45 : 1 }
   const aligned = view === 'aligned'
-  const fh = img.flip_h ? 1 : 0
-  const fv = img.flip_v ? 1 : 0
   const src = aligned && img.focal
-    ? mediaUrl('preview', img.id, `?orientation=${orientation || 'landscape'}&f=${img.focal[0]}-${img.focal[1]}&s=${img.crop_scale ?? 1}&n=${encodeURIComponent(img.filename)}&tw=${targetW}&th=${targetH}&fh=${fh}&fv=${fv}`)
+    ? alignedPreviewUrl(img, orientation, targetW, targetH)
     : mediaUrl('thumb', img.id, `?n=${encodeURIComponent(img.filename)}`)
   return (
     <div
@@ -237,7 +402,13 @@ function SortableThumb({
       {...attributes}
       {...listeners}
     >
-      <img src={src} alt={img.filename} loading="lazy" draggable={false} />
+      <img
+        className={aligned && img.focal && isPlace(img) ? 'placed' : undefined}
+        src={src}
+        alt={img.filename}
+        loading="lazy"
+        draggable={false}
+      />
       <span className="idx">{img.id + 1}</span>
       {img.media_kind === 'video' && (
         <span className="thumb-video-badge" title="Video" aria-label="Video">▶</span>
@@ -438,6 +609,64 @@ function KeyframesPanel({ img, apiRef }) {
               })}
             </div>
           </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Fill or Place for this item, and the set's default (items that never chose follow it). */
+function FramingPanel({ img, defaultFraming, onItem, onDefault }) {
+  const [open, setOpen, rootRef] = useDismissableOpen(false)
+  const place = isPlace(img)
+  const def = normalizeFraming(defaultFraming)
+  const choice = (value, current, onPick, scope) => (
+    <button
+      type="button"
+      className={current === value ? '' : 'secondary'}
+      aria-pressed={current === value}
+      title={value === 'place'
+        ? `Place ${scope}: the picture keeps its shape anywhere on a clear canvas`
+        : `Fill ${scope}: the picture covers the canvas, focal in the middle`}
+      onClick={() => onPick(value)}
+    >
+      {value === 'place' ? <IconFramingPlace /> : <IconFramingFill />}
+      {value === 'place' ? 'Place' : 'Fill'}
+    </button>
+  )
+  return (
+    <div className="image-facts framing-panel" ref={rootRef}>
+      <button
+        type="button"
+        className="facts-toggle"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        title="Framing: Fill covers the canvas, Place puts the picture anywhere on a clear canvas (F switches)"
+      >
+        <span className="facts-role">Framing</span>
+        <span>{place ? 'Place' : 'Fill'}{img?.trim ? ' · trimmed' : ''}</span>
+        <span className="facts-caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
+      </button>
+      {open && (
+        <div className="facts-panel framing-facts-panel">
+          <div>
+            <div className="panel-section-label">This item (F)</div>
+            <div className="row" role="group" aria-label="Framing of this item">
+              {choice('fill', place ? 'place' : 'fill', onItem, 'this item')}
+              {choice('place', place ? 'place' : 'fill', onItem, 'this item')}
+            </div>
+          </div>
+          <div>
+            <div className="panel-section-label">Default for this set</div>
+            <div className="row" role="group" aria-label="Default framing of this set">
+              {choice('fill', def, onDefault, 'by default')}
+              {choice('place', def, onDefault, 'by default')}
+            </div>
+          </div>
+          <p className="muted framing-note">
+            Place: drag on Preview to position, wheel to scale, Alt turns snapping off.
+            Trim (K) on Original masks the picture to a box. Place exports PNG, or HAP Alpha for video.
+          </p>
         </div>
       )}
     </div>
@@ -685,7 +914,7 @@ function ImageFacts({ img, pending }) {
           <div><dt>Format</dt><dd>{(img.format || '—').toUpperCase()}{img.mode ? ` · ${img.mode}` : ''}</dd></div>
           <div><dt>EXIF orientation</dt><dd>{img.orientation || 1}</dd></div>
           <div><dt>Focal</dt><dd>{focal ? `${Math.round(focal.x)}, ${Math.round(focal.y)}${pending ? ' (pending)' : ''}` : 'not set'}</dd></div>
-          <div><dt>Crop scale</dt><dd>{clampCropScale(pending?.cropScale ?? img.crop_scale ?? DEFAULT_CROP_SCALE).toFixed(2)}×</dd></div>
+          <div><dt>Crop scale</dt><dd>{clampScaleFor(img, pending?.cropScale ?? img.crop_scale ?? DEFAULT_CROP_SCALE).toFixed(2)}×</dd></div>
           <div>
             <dt>Path</dt>
             <dd>
@@ -840,7 +1069,7 @@ function VideoScrubber({
     return {
       x: base.x,
       y: base.y,
-      cropScale: clampCropScale(base.cropScale ?? img?.crop_scale ?? DEFAULT_CROP_SCALE),
+      cropScale: clampScaleFor(img, base.cropScale ?? img?.crop_scale ?? DEFAULT_CROP_SCALE),
     }
   }
 
@@ -1004,12 +1233,16 @@ function VideoScrubber({
       setBusy(true)
       try {
         await flushLocalRangeIfNeeded()
+        const placeAt = isPlace(img)
+          ? interpolateFromKeyframes(img.keyframes || [], f, { x: clampPlace(img.place_x), y: clampPlace(img.place_y) })
+          : null
         const next = await api.videoKeyframe({
           index: img.id,
           frame: f,
           focal_x: focal.x,
           focal_y: focal.y,
           crop_scale: focal.cropScale,
+          ...(placeAt ? { place_x: placeAt.placeX, place_y: placeAt.placeY } : {}),
         })
         onSession(next)
         setKfMenu({ frame: f, leftPct: pctFor(f) })
@@ -1210,7 +1443,9 @@ function VideoScrubber({
 function FocalStage({
   session, pending, setPending, onConfirm, onSaveKeyframe, onDiscard, showGrid,
   maskImage, showMask, maskInvert, maskHalfOpacity, maskFit,
+  trimMode = false, onTrim,
 }) {
+  const [trimDraft, setTrimDraft] = useState(null)
   const canvasRef = useRef(null)
   const imgRef = useRef(null)
   const stageRef = useRef(null)
@@ -1292,6 +1527,11 @@ function FocalStage({
     }
     const { origW, origH } = sourceSize()
     const target = targetForMode(session)
+    if (isPlace(img)) {
+      drawPlaceOverlay(ctx, image, layout, origW, origH, target)
+      drawFocalMark(ctx, left + (focal.x / origW) * dw, top + (focal.y / origH) * dh)
+      return
+    }
     const frame = computeCropFrame(focal.x, focal.y, origW, origH, target.w, target.h, focal.cropScale)
     const sample = computeCrop(focal.x, focal.y, origW, origH, target.w, target.h, focal.cropScale)
     const box = cropToWidget(frame.x, frame.y, frame.w, frame.h, dw, dh, origW, origH)
@@ -1329,8 +1569,10 @@ function FocalStage({
       drawRuleOfThirds(ctx, boxStage.w, boxStage.h)
       ctx.restore()
     }
-    const fx = left + (focal.x / origW) * dw
-    const fy = top + (focal.y / origH) * dh
+    drawFocalMark(ctx, left + (focal.x / origW) * dw, top + (focal.y / origH) * dh)
+  }
+
+  function drawFocalMark(ctx, fx, fy) {
     ctx.strokeStyle = pending ? '#f2a93b' : '#ff4a3d'
     ctx.lineWidth = 2
     ctx.beginPath()
@@ -1342,6 +1584,65 @@ function FocalStage({
     ctx.beginPath()
     ctx.arc(fx, fy, 6, 0, Math.PI * 2)
     ctx.stroke()
+  }
+
+  /** Place: the canvas frame sits where the focal lands; inside it the visible picture
+   *  (trim ∩ photo) shows undimmed over a checkerboard (transparent in the export). */
+  function drawPlaceOverlay(ctx, image, layout, origW, origH, target) {
+    const { left, top, dw, dh } = layout
+    let place = { x: clampPlace(img.place_x), y: clampPlace(img.place_y) }
+    if (img.media_kind === 'video' && img.keyframes?.length) {
+      const interp = interpolateFromKeyframes(img.keyframes, img.work_frame ?? 0, place)
+      if (interp) place = { x: interp.placeX, y: interp.placeY }
+    }
+    const px = img.flip_h ? 1 - place.x : place.x
+    const py = img.flip_v ? 1 - place.y : place.y
+    const rect = computePlaceRect(focal.x, focal.y, origW, origH, target.w, target.h, focal.cropScale, px, py)
+    const fb = cropToWidget(rect.x, rect.y, rect.w, rect.h, dw, dh, origW, origH)
+    const frame = { x: left + fb.x, y: top + fb.y, w: fb.w, h: fb.h }
+    const trim = trimDraft || img.trim
+    const vis = trim || [0, 0, origW, origH]
+    const vb = cropToWidget(vis[0], vis[1], vis[2], vis[3], dw, dh, origW, origH)
+    const visStage = { x: left + vb.x, y: top + vb.y, w: vb.w, h: vb.h }
+
+    ctx.fillStyle = 'rgba(8, 8, 14, 0.55)'
+    ctx.fillRect(left, top, dw, dh)
+    if (frame.w > 0 && frame.h > 0) {
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(frame.x, frame.y, frame.w, frame.h)
+      ctx.clip()
+      ctx.fillStyle = checkerPattern(ctx)
+      ctx.fillRect(frame.x, frame.y, frame.w, frame.h)
+      if (visStage.w > 0 && visStage.h > 0) {
+        ctx.imageSmoothingEnabled = true
+        ctx.imageSmoothingQuality = 'high'
+        ctx.drawImage(image, vis[0], vis[1], vis[2], vis[3], visStage.x, visStage.y, visStage.w, visStage.h)
+      }
+      if (showMask && maskImage) {
+        drawCompositionMask(ctx, maskImage, frame.x, frame.y, frame.w, frame.h, {
+          invert: maskInvert,
+          opacity: maskHalfOpacity ? 0.5 : 0.72,
+          fit: maskFit,
+        })
+      }
+      if (showGrid) {
+        ctx.translate(frame.x, frame.y)
+        drawRuleOfThirds(ctx, frame.w, frame.h)
+      }
+      ctx.restore()
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)'
+      ctx.lineWidth = 2
+      ctx.strokeRect(frame.x + 1, frame.y + 1, Math.max(0, frame.w - 2), Math.max(0, frame.h - 2))
+    }
+    if (trim || trimMode) {
+      ctx.save()
+      ctx.strokeStyle = '#f2a93b'
+      ctx.lineWidth = 1.5
+      ctx.setLineDash([5, 4])
+      if (trim) ctx.strokeRect(visStage.x + 0.5, visStage.y + 0.5, visStage.w - 1, visStage.h - 1)
+      ctx.restore()
+    }
   }
   drawLatest.current = draw
 
@@ -1368,7 +1669,9 @@ function FocalStage({
         ...base,
         index: img.id,
         autoCenter: false,
-        cropScale: nudgeCropScale(base.cropScale ?? DEFAULT_CROP_SCALE, e.deltaY),
+        cropScale: isPlace(img)
+          ? clampPlaceScale((base.cropScale ?? DEFAULT_CROP_SCALE) * (e.deltaY < 0 ? 1 / 1.08 : 1.08))
+          : nudgeCropScale(base.cropScale ?? DEFAULT_CROP_SCALE, e.deltaY),
       }
       if (img.media_kind === 'video') {
         next.keyframeFrame = base.keyframeFrame ?? pendingRef.current?.keyframeFrame ?? img.work_frame ?? 0
@@ -1399,6 +1702,70 @@ function FocalStage({
       pt.keyframeFrame = pendingRef.current?.keyframeFrame ?? img.work_frame ?? 0
     }
     return pt
+  }
+
+  /** Pointer position in source px, clamped to the photo (for the trim box). */
+  function toSource(ev) {
+    const layout = photoLayout()
+    const stage = stageRef.current
+    if (!layout || !stage) return null
+    const stageRect = stage.getBoundingClientRect()
+    const { origW, origH } = sourceSize()
+    const lx = ev.clientX - stageRect.left - layout.left
+    const ly = ev.clientY - stageRect.top - layout.top
+    return {
+      x: Math.max(0, Math.min(origW, (lx / layout.dw) * origW)),
+      y: Math.max(0, Math.min(origH, (ly / layout.dh) * origH)),
+    }
+  }
+
+  function trimFrom(a, b) {
+    const x = Math.min(a.x, b.x)
+    const y = Math.min(a.y, b.y)
+    return [Math.round(x), Math.round(y), Math.round(Math.abs(b.x - a.x)), Math.round(Math.abs(b.y - a.y))]
+  }
+
+  const trimHandlers = {
+    onDoubleClick: (e) => {
+      if (e.button !== 0) return
+      setTrimDraft(null)
+      onTrim?.(null)
+    },
+    onContextMenu: (e) => e.preventDefault(),
+    onPointerDown: (e) => {
+      if (e.button === 1 && e.shiftKey) {
+        e.preventDefault()
+        onDiscard()
+        return
+      }
+      if (e.button !== 0) return
+      const pt = toSource(e)
+      if (!pt) return
+      e.preventDefault()
+      drag.current = { pointerId: e.pointerId, start: pt, trim: true }
+      try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
+    },
+    onPointerMove: (e) => {
+      if (!drag.current?.trim || drag.current.pointerId !== e.pointerId) return
+      const pt = toSource(e)
+      if (pt) setTrimDraft(trimFrom(drag.current.start, pt))
+    },
+    onPointerUp: (e) => {
+      if (!drag.current?.trim || drag.current.pointerId !== e.pointerId) return
+      try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
+      const pt = toSource(e)
+      const box = pt ? trimFrom(drag.current.start, pt) : null
+      drag.current = null
+      if (box && box[2] >= 4 && box[3] >= 4) {
+        Promise.resolve(onTrim?.(box)).finally(() => setTrimDraft(null))
+      } else {
+        setTrimDraft(null)
+      }
+    },
+    onPointerCancel: () => {
+      drag.current = null
+      setTrimDraft(null)
+    },
   }
 
   function centerPending() {
@@ -1489,7 +1856,11 @@ function FocalStage({
           onLoad={() => drawLatest.current()}
         />
       </div>
-      <canvas ref={canvasRef} className="stage-overlay" {...pointerHandlers} />
+      <canvas
+        ref={canvasRef}
+        className={`stage-overlay${trimMode ? ' trim-mode' : ''}`}
+        {...(trimMode ? trimHandlers : pointerHandlers)}
+      />
     </div>
   )
 }
@@ -1536,23 +1907,34 @@ function PreviewStage({
     const kf = selectedKfFrame != null
       ? kfs.find((k) => Number(k.frame) === selectedKfFrame)
       : null
+    const framing = normalizeFraming(img?.framing)
+    const placeX = clampPlace(img?.place_x)
+    const placeY = clampPlace(img?.place_y)
     if (kf) {
       return {
         x: kf.focal_x,
         y: kf.focal_y,
-        cropScale: clampCropScale(kf.crop_scale ?? DEFAULT_CROP_SCALE),
+        cropScale: clampScaleFor(img, kf.crop_scale ?? DEFAULT_CROP_SCALE),
         flipH: Boolean(img?.flip_h),
         flipV: Boolean(img?.flip_v),
+        framing,
+        placeX: clampPlace(kf.place_x ?? placeX),
+        placeY: clampPlace(kf.place_y ?? placeY),
       }
     }
     return {
       x: img?.focal?.[0] ?? (img?.width || 0) / 2,
       y: img?.focal?.[1] ?? (img?.height || 0) / 2,
-      cropScale: clampCropScale(img?.crop_scale ?? DEFAULT_CROP_SCALE),
+      cropScale: clampScaleFor(img, img?.crop_scale ?? DEFAULT_CROP_SCALE),
       flipH: Boolean(img?.flip_h),
       flipV: Boolean(img?.flip_v),
+      framing,
+      placeX,
+      placeY,
     }
   }, [img, selectedKfFrame])
+  const placeMode = committed.framing === 'place'
+  const [snapGuides, setSnapGuides] = useState(null)
   const [draft, setDraft] = useState(committed)
   const [compare, setCompare] = useState(false)
   // -1 = previous fully on top, 0 = current only, +1 = next fully on top
@@ -1577,7 +1959,8 @@ function PreviewStage({
 
   useEffect(() => {
     setDraft(committed)
-  }, [img?.id, committed.x, committed.y, committed.cropScale, committed.flipH, committed.flipV])
+  }, [img?.id, committed.x, committed.y, committed.cropScale, committed.flipH, committed.flipV,
+    committed.framing, committed.placeX, committed.placeY])
 
   function clearCanvas() {
     const canvas = canvasRef.current
@@ -1610,13 +1993,24 @@ function PreviewStage({
     let vx = viewRef.current.x
     let vy = viewRef.current.y
     let vScale = viewRef.current.cropScale
+    let vPlace = { x: viewRef.current.placeX, y: viewRef.current.placeY }
     if (frameForInterp != null && img.keyframes?.length) {
-      const interp = interpolateFromKeyframes(img.keyframes, frameForInterp)
+      const interp = interpolateFromKeyframes(img.keyframes, frameForInterp, vPlace)
       if (interp) {
         vx = interp.x
         vy = interp.y
         vScale = interp.cropScale
+        vPlace = { x: interp.placeX, y: interp.placeY }
       }
+    }
+    if (viewRef.current.framing === 'place') {
+      const ctx = canvas.getContext('2d')
+      ctx.clearRect(0, 0, dw, dh)
+      drawPlaced(ctx, image, {
+        ...viewRef.current, x: vx, y: vy, cropScale: vScale, placeX: vPlace.x, placeY: vPlace.y,
+      }, target, dw, dh, img.trim)
+      if (showGrid) drawRuleOfThirds(ctx, dw, dh)
+      return true
     }
     const crop = computeCrop(
       vx, vy, w, h,
@@ -1732,7 +2126,9 @@ function PreviewStage({
       ...d,
       x: kf.focal_x,
       y: kf.focal_y,
-      cropScale: clampCropScale(kf.crop_scale),
+      cropScale: clampScaleFor(img, kf.crop_scale),
+      placeX: clampPlace(kf.place_x ?? img.place_x),
+      placeY: clampPlace(kf.place_y ?? img.place_y),
     }))
     setCompare(false)
     setPlayFrame(kf.frame)
@@ -1786,7 +2182,13 @@ function PreviewStage({
     || Math.abs(draft.cropScale - committed.cropScale) > 0.001
     || Boolean(draft.flipH) !== Boolean(committed.flipH)
     || Boolean(draft.flipV) !== Boolean(committed.flipV)
+    || Math.abs((draft.placeX ?? 0.5) - committed.placeX) > 1e-4
+    || Math.abs((draft.placeY ?? 0.5) - committed.placeY) > 1e-4
   )
+  /** Place fields for a commit (Fill sends none, so it keeps following the set default). */
+  const placeFields = placeMode
+    ? { framing: 'place', placeX: draft.placeX, placeY: draft.placeY }
+    : {}
 
   async function commit() {
     if (!img || !dirty || committing) return
@@ -1800,6 +2202,7 @@ function PreviewStage({
         flipV: Boolean(draft.flipV),
         autoCenter: false,
         keyframeFrame: selectedKfRef.current,
+        ...placeFields,
       })
       setCompare(false)
     } catch (err) {
@@ -1877,6 +2280,7 @@ function PreviewStage({
         autoCenter: false,
         index: img.id,
         keyframeFrame: selectedKfFrame,
+        ...placeFields,
       }
     } else {
       draftFlushRef.current = null
@@ -1884,9 +2288,12 @@ function PreviewStage({
     return () => {
       if (draftFlushRef) draftFlushRef.current = null
     }
-  }, [dirty, draft.x, draft.y, draft.cropScale, draft.flipH, draft.flipV, img, draftFlushRef, selectedKfFrame])
+  }, [dirty, draft.x, draft.y, draft.cropScale, draft.flipH, draft.flipV, draft.placeX, draft.placeY,
+    placeMode, img, draftFlushRef, selectedKfFrame])
 
   function applyDraftScale(nextScale, x, y) {
+    // Place scales around the focal freely: no edge bake.
+    if (placeMode) return clampPlaceScale(nextScale)
     const image = imgRef.current
     if (!image?.naturalWidth) return clampCropScale(nextScale)
     const target = targetForMode(session)
@@ -1935,6 +2342,21 @@ function PreviewStage({
     stage.style.height = `${dh}px`
     const w = image.naturalWidth
     const h = image.naturalHeight
+    if (view.framing === 'place') {
+      const ctx = canvas.getContext('2d')
+      ctx.clearRect(0, 0, dw, dh)
+      drawPlaced(ctx, image, view, target, dw, dh, img.trim)
+      if (showMask && maskImage) {
+        drawCompositionMask(ctx, maskImage, 0, 0, dw, dh, {
+          invert: maskInvert,
+          opacity: maskHalfOpacity ? 0.5 : 0.72,
+          fit: maskFit,
+        })
+      }
+      if (showGrid) drawRuleOfThirds(ctx, dw, dh)
+      drawSnapGuides(ctx, snapGuides, dw, dh)
+      return
+    }
     // Focal stays in unflipped EXIF space; flip the drawn crop to match export
     // (flip image then crop around transformed focal ≡ crop then flip result).
     const crop = computeCrop(
@@ -1982,7 +2404,7 @@ function PreviewStage({
       if (compare) return
       e.preventDefault()
       setDraft((d) => {
-        const next = nudgeCropScale(d.cropScale, e.deltaY)
+        const next = nudgeScale(d.cropScale, e.deltaY)
         return { ...d, cropScale: applyDraftScale(next, d.x, d.y) }
       })
       setCompare(false)
@@ -1993,7 +2415,7 @@ function PreviewStage({
       window.removeEventListener('resize', redraw)
       stage?.removeEventListener('wheel', onWheelNative)
     }
-  }, [img?.id, img?.focal, compare])
+  }, [img?.id, img?.focal, compare, placeMode])
 
   useEffect(() => {
     const onKey = (e) => {
@@ -2009,6 +2431,54 @@ function PreviewStage({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+
+  function nudgeScale(scale, deltaY) {
+    if (!placeMode) return nudgeCropScale(scale, deltaY)
+    return clampPlaceScale(deltaY < 0 ? scale / 1.08 : scale * 1.08)
+  }
+
+  /** Place: move where the focal sits on the canvas (output space: no flip negation). */
+  function movePlace(raw, snap) {
+    const canvas = canvasRef.current
+    const image = imgRef.current
+    if (!canvas || !image?.naturalWidth) return
+    const target = targetForMode(session)
+    const dw = canvas.clientWidth || 1
+    const dh = canvas.clientHeight || 1
+    // raw is absolute (accumulated in the drag), so the latest draft from render is enough.
+    let v = { ...draft, placeX: clampPlace(raw.x), placeY: clampPlace(raw.y) }
+    if (snap) {
+      const r = snapPlace(v, image.naturalWidth, image.naturalHeight, target, dw, dh, img.trim)
+      v = { ...v, placeX: r.placeX, placeY: r.placeY }
+      setSnapGuides(r.guides)
+    } else {
+      setSnapGuides(null)
+    }
+    setDraft(v)
+    setCompare(false)
+  }
+
+  /** Place presets: fit / fill size (and center the picture), 1:1 (scale only), center. */
+  function applyPlacePreset(preset) {
+    const image = imgRef.current
+    if (!img?.focal) {
+      nudgeNeedFocal()
+      return
+    }
+    if (!image?.naturalWidth || compare) return
+    const w = image.naturalWidth
+    const h = image.naturalHeight
+    const target = targetForMode(session)
+    setDraft((d) => {
+      let v = d
+      if (preset !== 'center') {
+        v = { ...v, cropScale: placePresetCropScale(preset, w, h, target.w, target.h, img.trim) }
+      }
+      if (preset !== '1:1') v = { ...v, ...centeredPlace(v, w, h, target, img.trim) }
+      return v
+    })
+    setCompare(false)
+  }
 
   function panBy(dx, dy) {
     const canvas = canvasRef.current
@@ -2065,7 +2535,7 @@ function PreviewStage({
     }
     if (compare) return
     setDraft((d) => {
-      const next = nudgeCropScale(d.cropScale, deltaY)
+      const next = nudgeScale(d.cropScale, deltaY)
       return { ...d, cropScale: applyDraftScale(next, d.x, d.y) }
     })
     setCompare(false)
@@ -2080,7 +2550,20 @@ function PreviewStage({
       return
     }
     if (compare) return
-    if (e.button === 0) {
+    if (e.button === 0 && placeMode) {
+      e.preventDefault()
+      const canvas = canvasRef.current
+      drag.current = {
+        mode: 'place',
+        x: e.clientX,
+        y: e.clientY,
+        rx: draft.placeX ?? 0.5,
+        ry: draft.placeY ?? 0.5,
+        w: canvas?.clientWidth || 1,
+        h: canvas?.clientHeight || 1,
+      }
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } else if (e.button === 0) {
       e.preventDefault()
       drag.current = { mode: 'pan', x: e.clientX, y: e.clientY }
       e.currentTarget.setPointerCapture(e.pointerId)
@@ -2093,14 +2576,21 @@ function PreviewStage({
 
   function onPointerMove(e) {
     if (!drag.current) return
-    if (drag.current.mode === 'pan') {
+    if (drag.current.mode === 'place') {
+      const d = drag.current
+      const rx = d.rx + (e.clientX - d.x) / d.w
+      const ry = d.ry + (e.clientY - d.y) / d.h
+      drag.current = { ...d, x: e.clientX, y: e.clientY, rx, ry }
+      movePlace({ x: rx, y: ry }, !e.altKey)
+    } else if (drag.current.mode === 'pan') {
       const dx = e.clientX - drag.current.x
       const dy = e.clientY - drag.current.y
       drag.current = { ...drag.current, x: e.clientX, y: e.clientY }
       panBy(dx, dy)
     } else if (drag.current.mode === 'zoom') {
       const dy = e.clientY - drag.current.y
-      const next = clampCropScale(drag.current.scale * (2 ** (dy / 180)))
+      const raw = drag.current.scale * (2 ** (dy / 180))
+      const next = placeMode ? clampPlaceScale(raw) : clampCropScale(raw)
       setDraft((d) => ({ ...d, cropScale: applyDraftScale(next, d.x, d.y) }))
       setCompare(false)
     }
@@ -2109,6 +2599,7 @@ function PreviewStage({
   function onPointerUp(e) {
     if (drag.current) {
       drag.current = null
+      setSnapGuides(null)
       try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
     }
   }
@@ -2126,10 +2617,8 @@ function PreviewStage({
 
   function neighborMedia(other) {
     if (!other) return null
-    const fh = other.flip_h ? 1 : 0
-    const fv = other.flip_v ? 1 : 0
     return other.focal
-      ? mediaUrl('preview', other.id, `?orientation=${session.alignment_mode || 'landscape'}&f=${other.focal[0]}-${other.focal[1]}&s=${other.crop_scale ?? 1}&n=${encodeURIComponent(other.filename)}&tw=${session.target_width}&th=${session.target_height}&fh=${fh}&fv=${fv}`)
+      ? alignedPreviewUrl(other, session.alignment_mode, session.target_width, session.target_height)
       : mediaUrl('original', other.id, `?n=${encodeURIComponent(other.filename)}`)
   }
 
@@ -2139,7 +2628,9 @@ function PreviewStage({
   const neighborSrc = showPrev ? neighborMedia(prevImg) : showNext ? neighborMedia(nextImg) : null
 
   const target = targetForMode(session)
-  const zoomLabel = img.focal
+  const zoomLabel = img.focal && placeMode
+    ? `${placeScale(img.width || 1, img.height || 1, target.w, target.h, view.cropScale).toFixed(2)}× pixels`
+    : img.focal
     ? `${zoomFactor(
       view.x, view.y, img.width || 0, img.height || 0,
       target.w, target.h, view.cropScale,
@@ -2228,6 +2719,39 @@ function PreviewStage({
             disabled={!img.focal || compare}
             onClick={() => nudgeZoom(-1)}
           />
+          {placeMode && (
+            <>
+              <span className="toolbar-sep" aria-hidden="true" />
+              <IconBtn
+                icon={<IconPlaceFit />}
+                title="Fit: whole picture inside the canvas, centered"
+                label="Fit"
+                disabled={!img.focal || compare}
+                onClick={() => applyPlacePreset('fit')}
+              />
+              <IconBtn
+                icon={<IconPlaceFill />}
+                title="Fill: picture covers the canvas, centered"
+                label="Fill size"
+                disabled={!img.focal || compare}
+                onClick={() => applyPlacePreset('fill')}
+              />
+              <IconBtn
+                icon={<IconPlaceActual />}
+                title="1:1: one source pixel per canvas pixel"
+                label="Actual size"
+                disabled={!img.focal || compare}
+                onClick={() => applyPlacePreset('1:1')}
+              />
+              <IconBtn
+                icon={<IconPlaceCenter />}
+                title="Center the picture on the canvas"
+                label="Center"
+                disabled={!img.focal || compare}
+                onClick={() => applyPlacePreset('center')}
+              />
+            </>
+          )}
         </div>
         <div className="preview-toolbar-center">
           <IconBtn
@@ -2276,7 +2800,7 @@ function PreviewStage({
       </div>
       <div className="preview-viewport" ref={viewportRef}>
         <div
-          className={`preview-frame ${img.focal && !compare ? 'interactive' : ''}${sourceReady ? '' : ' is-loading'}`}
+          className={`preview-frame ${img.focal && !compare ? 'interactive' : ''}${sourceReady ? '' : ' is-loading'}${view.framing === 'place' ? ' place' : ''}`}
           ref={stageRef}
           style={{ opacity: (sourceReady || (playing && isVideo)) ? 1 : 0 }}
         >
@@ -2710,6 +3234,8 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   const [tagsOpen, setTagsOpen, tagsMenuRef] = useDismissableOpen(false)
   const tagInputRef = useRef(null)
   const tagState = useMontageTags(session, setError)
+  const [trimMode, setTrimMode] = useState(false)
+  const [discardedOpen, setDiscardedOpen, discardedMenuRef] = useDismissableOpen(false)
   const workspaceRef = useRef(null)
   const colsRef = useRef(cols)
   const dragOrigin = useRef(cols)
@@ -2727,6 +3253,10 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   useEffect(() => {
     try { localStorage.setItem(PREVIEW_WRAP_KEY, previewWrap ? '1' : '0') } catch { /* ignore */ }
   }, [previewWrap])
+
+  useEffect(() => {
+    if (tab !== 'original' || !isPlace(session.images[session.current_idx])) setTrimMode(false)
+  }, [tab, session.images, session.current_idx])
 
   useEffect(() => {
     // Drop any pending tied to another image when selection changes.
@@ -2786,7 +3316,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       x: p.x,
       y: p.y,
       auto_center: Boolean(p.autoCenter),
-      crop_scale: clampCropScale(p.cropScale ?? DEFAULT_CROP_SCALE),
+      ...scaleAndPlace(p, img),
       flip_h: p.flipH != null ? Boolean(p.flipH) : undefined,
       flip_v: p.flipV != null ? Boolean(p.flipV) : undefined,
       index: session.current_idx,
@@ -2899,6 +3429,32 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     setPending(pt)
   }
 
+  /** Fill ↔ Place for the current item. Saved at once; focal, scale and keyframes stay. */
+  const setItemFraming = async (framing) => {
+    const im = session.images[session.current_idx]
+    if (!im || normalizeFraming(im.framing) === framing) return
+    await flushPending()
+    apply(await api.setFraming({ index: session.current_idx, framing }))
+    if (framing !== 'place') setTrimMode(false)
+  }
+
+  const setDefaultFraming = async (framing) => {
+    if (normalizeFraming(session.default_framing) === framing) return
+    await flushPending()
+    apply(await api.sessionDefaults({ default_framing: framing }))
+  }
+
+  /** Trim box in source px ([x, y, w, h]); null clears it. */
+  const saveTrim = async (trim) => {
+    await flushPending()
+    apply(await api.setFraming({ index: session.current_idx, ...(trim ? { trim } : { clear_trim: true }) }))
+  }
+
+  const restoreDiscarded = async (name) => {
+    await flushPending()
+    apply(await api.restoreDiscarded(name))
+  }
+
   const onMaskFile = (e) => {
     const file = e.target.files?.[0]
     if (!file) return
@@ -2987,7 +3543,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       x: pt.x,
       y: pt.y,
       auto_center: Boolean(pt.autoCenter),
-      crop_scale: clampCropScale(pt.cropScale ?? DEFAULT_CROP_SCALE),
+      ...scaleAndPlace(pt, img),
       index: session.current_idx,
       keyframe_frame: kfFrame,
     })
@@ -3004,7 +3560,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       x: pt.x,
       y: pt.y,
       auto_center: Boolean(pt.autoCenter),
-      crop_scale: clampCropScale(pt.cropScale ?? DEFAULT_CROP_SCALE),
+      ...scaleAndPlace(pt, img),
       index: session.current_idx,
       keyframe_frame: kfFrame,
     })
@@ -3012,7 +3568,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     setPending({
       x: pt.x,
       y: pt.y,
-      cropScale: clampCropScale(pt.cropScale ?? DEFAULT_CROP_SCALE),
+      cropScale: clampScaleFor(img, pt.cropScale ?? DEFAULT_CROP_SCALE),
       autoCenter: Boolean(pt.autoCenter),
       index: img.id,
       keyframeFrame: kfFrame,
@@ -3029,7 +3585,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       x: pt.x,
       y: pt.y,
       auto_center: Boolean(pt.autoCenter),
-      crop_scale: clampCropScale(pt.cropScale ?? DEFAULT_CROP_SCALE),
+      ...scaleAndPlace(pt, img),
       flip_h: Boolean(pt.flipH),
       flip_v: Boolean(pt.flipV),
       index: session.current_idx,
@@ -3131,6 +3687,12 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
         e.preventDefault()
         if (tab === 'arrange') setTagsOpen(true)
         else tagInputRef.current?.focus()
+      } else if (k === 'f' || k === 'F') {
+        e.preventDefault()
+        await setItemFraming(isPlace(session.images[session.current_idx]) ? 'fill' : 'place')
+      } else if (k === 'k' || k === 'K') {
+        e.preventDefault()
+        if (isPlace(session.images[session.current_idx])) setTrimMode((v) => !v)
       } else if (k === 'r' || k === 'R') setResetOpen(true)
       else if (k === 'g' || k === 'G') {
         e.preventDefault()
@@ -3175,6 +3737,16 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   }
 
   const img = session.images[session.current_idx]
+  const exportSummary = (() => {
+    const c = { JPEG: 0, PNG: 0, MP4: 0, 'HAP Alpha .mov': 0 }
+    for (const im of session.images) {
+      if (!im.focal) continue
+      const place = isPlace(im)
+      if (im.media_kind === 'video') c[place ? 'HAP Alpha .mov' : 'MP4'] += 1
+      else c[place ? 'PNG' : 'JPEG'] += 1
+    }
+    return Object.entries(c).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(' · ')
+  })()
   const prev = session.images[session.current_idx - 1]
   const nextImg = session.images[session.current_idx + 1]
   const focalPct = session.total ? (100 * session.completed_count) / session.total : 0
@@ -3359,6 +3931,14 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           height={session.target_height}
           onApply={applyTarget}
         />
+        {tab !== 'arrange' && img && (
+          <FramingPanel
+            img={img}
+            defaultFraming={session.default_framing}
+            onItem={(f) => setItemFraming(f).catch((err) => setError(err.message))}
+            onDefault={(f) => setDefaultFraming(f).catch((err) => setError(err.message))}
+          />
+        )}
         <OverlayPanel
           showGrid={showGrid}
           setShowGrid={setShowGrid}
@@ -3388,6 +3968,21 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           )}
         </div>
         <div className="action-bar-group end">
+        {tab === 'original' && (
+          <IconBtn
+            className={trimMode ? '' : 'secondary'}
+            icon={<IconTrim />}
+            title={!isPlace(img)
+              ? 'Trim needs Place framing (F)'
+              : trimMode
+                ? 'Trim on: drag a box on the photo; double-click clears it (K)'
+                : img?.trim ? 'Trim: edit the box (K)' : 'Trim the picture to a box (K)'}
+            label="Trim"
+            pressed={trimMode}
+            disabled={!isPlace(img)}
+            onClick={() => setTrimMode((v) => !v)}
+          />
+        )}
         {tab === 'original' && (
           <IconBtn
             className="secondary"
@@ -3474,6 +4069,41 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
               disabled={arrangeBusy}
               onClick={() => runAutoArrange('faces')}
             />
+            <div className="image-facts discarded-panel" ref={discardedMenuRef}>
+              <button
+                type="button"
+                className="facts-toggle"
+                onClick={() => setDiscardedOpen((v) => !v)}
+                aria-expanded={discardedOpen}
+                disabled={!session.discarded?.length}
+                title={session.discarded?.length
+                  ? `Discarded (${session.discarded.length}): bring items back`
+                  : 'Nothing discarded'}
+                aria-label={`Discarded items: ${session.discarded?.length || 0}`}
+              >
+                <IconTrash />
+                <span>{session.discarded?.length || 0}</span>
+                <span className="facts-caret" aria-hidden="true">{discardedOpen ? '▴' : '▾'}</span>
+              </button>
+              {discardedOpen && session.discarded?.length > 0 && (
+                <div className="facts-panel discarded-facts-panel">
+                  <div className="panel-section-label">Discarded</div>
+                  <ul className="discarded-list">
+                    {session.discarded.map((name) => (
+                      <li key={name}>
+                        <span className="mono" title={name}>{name}</span>
+                        <IconBtn
+                          icon={<IconRestore />}
+                          title={`Bring back ${name} (added at the end)`}
+                          label={`Restore ${name}`}
+                          onClick={() => restoreDiscarded(name).catch((err) => setError(err.message))}
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
             <ArrangeTagsPanel
               tagState={tagState}
               files={arrangeTagFiles}
@@ -3528,6 +4158,8 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
               setPending={setPending}
               onConfirm={confirmPt}
               onSaveKeyframe={(pt) => saveKeyframeFocal(pt).catch((err) => setError(err.message))}
+              trimMode={trimMode}
+              onTrim={(box) => saveTrim(box).catch((err) => setError(err.message))}
               onDiscard={() => discardCurrent().catch((err) => setError(err.message))}
               showGrid={showGrid}
               maskImage={maskImage}
@@ -3547,7 +4179,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
                 setPending({
                   x: Number(kf.focal_x),
                   y: Number(kf.focal_y),
-                  cropScale: clampCropScale(kf.crop_scale ?? DEFAULT_CROP_SCALE),
+                  cropScale: clampScaleFor(img, kf.crop_scale ?? DEFAULT_CROP_SCALE),
                   autoCenter: false,
                   index: img.id,
                   keyframeFrame: Number(kf.frame),
@@ -3741,6 +4373,10 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             <Hotkey kbd="Space" label="Skip" onClick={() => step(1)} />
             <Hotkey kbd="D" label="Duplicate" onClick={() => duplicateCurrent().catch((err) => setError(err.message))} />
             <Hotkey kbd="T" label="Tag" title="Add tags to this file (T)" onClick={() => tagInputRef.current?.focus()} />
+            <Hotkey kbd="F" label={isPlace(img) ? 'Fill' : 'Place'} title="Switch framing: Fill ↔ Place (F)" onClick={() => setItemFraming(isPlace(img) ? 'fill' : 'place').catch((err) => setError(err.message))} />
+            {isPlace(img) && (
+              <Hotkey kbd="K" label="Trim" title="Trim tool (K)" onClick={() => setTrimMode((v) => !v)} />
+            )}
           </>
         )}
         <Hotkey kbd="X" label="Discard" title="Discard (X, or Shift+middle-click)" danger onClick={() => discardCurrent().catch((err) => setError(err.message))} />
@@ -3803,6 +4439,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
               label="Next overlay"
               onClick={() => previewCompareRef.current?.stepNeighbor?.(0.1)}
             />
+            <Hotkey kbd="F" label={isPlace(img) ? 'Fill' : 'Place'} title="Switch framing: Fill ↔ Place (F)" onClick={() => setItemFraming(isPlace(img) ? 'fill' : 'place').catch((err) => setError(err.message))} />
           </>
         )}
         {tab === 'arrange' && (
@@ -3872,6 +4509,9 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             <p className="muted">
               {session.completed_count}/{session.total} have focals → {session.output_folder}
             </p>
+            {!exportDone && exportSummary && (
+              <p className="muted export-summary">{exportSummary}</p>
+            )}
             {!exportDone && (
               <div className="row" style={{ marginTop: 16 }}>
                 <button disabled={exporting} onClick={() => runExport('landscape')}>Landscape</button>

@@ -36,6 +36,15 @@ const P = {
   fixExt: <g><path d="M5 2.5h6.5L15 6v4M11.5 2.5V6H15M5 2.5v15h5" /><path d="M11.5 15l2 2 4-4.5" /></g>,
   play2: <path d="M6 4.5v11l9-5.5z" fill="currentColor" stroke="none" />,
   close: <path d="M5 5l10 10M15 5L5 15" />,
+  // Add folder: folder with a plus.
+  folderPlus: <g><path d="M2.5 15.5V5h5l1.5 2h8.5v8.5z" /><path d="M10 9.5v4M8 11.5h4" /></g>,
+  // External source: chain link (the folder lives elsewhere and is only referenced).
+  link: <path d="M8.5 11.5l3-3M7 9.5L5.2 11.3a2.5 2.5 0 0 0 3.5 3.5l1.8-1.8M13 10.5l1.8-1.8a2.5 2.5 0 0 0-3.5-3.5L9.5 7" />,
+  // Recent: clock face.
+  history: <g><circle cx="10" cy="10" r="7" /><path d="M10 6v4.2l2.8 1.8" /></g>,
+  // Work through: play with a step bar (go set by set).
+  playNext: <g><path d="M4.5 4.5v11l8-5.5z" fill="currentColor" stroke="none" /><path d="M15.5 4.5v11" /></g>,
+  tools: <path d="M12.5 3.5a3.5 3.5 0 0 0-3.3 4.6L3.5 13.8a1.5 1.5 0 0 0 2.1 2.1l5.7-5.7a3.5 3.5 0 0 0 4.6-3.3l-2.1 2.1-2.1-.5-.5-2.1z" />,
   // Tag: a label with a hole (Montage tags in montage.json).
   tag: <g><path d="M3 3.5h6.5l7.5 7.5-6 6-8-7.5z" /><circle cx="6.5" cy="7" r="1.2" /></g>,
   // Add to all: a plus (give every selected item this tag).
@@ -59,6 +68,20 @@ const P = {
   grid: <path d="M3 3h14v14H3zM7.7 3v14M12.3 3v14M3 7.7h14M3 12.3h14" />,
   more: <g fill="currentColor" stroke="none"><circle cx="5" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="15" cy="10" r="1.6" /></g>,
   chevron: <path d="M6 8l4 4 4-4" />,
+  // Framing: Fill covers the whole canvas (the picture runs to every edge).
+  framingFill: <g><path d="M2.5 4.5h15v11h-15z" /><path d="M2.5 13l4-4 3.5 3.5 2.5-2.5 5 5" /></g>,
+  // Framing: Place puts the picture anywhere on a clear canvas (dashed edge).
+  framingPlace: <g><path d="M2.5 4.5h15v11h-15z" strokeDasharray="2 1.6" /><path d="M5 7h6.5v5.5H5z" fill="currentColor" fillOpacity="0.3" /></g>,
+  // Place presets: Fit (whole picture inside), Fill (covers), 1:1 (pixel for pixel), Center.
+  placeFit: <g><path d="M2.5 4.5h15v11h-15z" /><path d="M6.5 4.5h7v11h-7z" fill="currentColor" fillOpacity="0.3" stroke="none" /><path d="M6.5 4.5v11M13.5 4.5v11" /></g>,
+  placeFill: <g><path d="M5 6.5h10v7H5z" /><path d="M2 3.5h16v13H2z" fill="currentColor" fillOpacity="0.2" strokeDasharray="2 1.6" /></g>,
+  placeActual: <path d="M5.5 7l1.8-1.2V14.5M13 7l1.8-1.2V14.5M10 8.6v.2M10 12v.2" />,
+  placeCenter: <g><path d="M2.5 4.5h15v11h-15z" /><path d="M7 8h6v4H7z" fill="currentColor" fillOpacity="0.3" /><path d="M10 4.5v1.8M10 13.7v1.8M2.5 10h2M15.5 10h2" /></g>,
+  // Trim: crop marks (mask the picture to a box).
+  trim: <path d="M6 2.5V14h11.5M2.5 6H14v11.5" />,
+  // Discarded items, and bringing one back.
+  trash: <path d="M4 5.5h12M8 5.5v-2h4v2M5.5 5.5l1 11h7l1-11" />,
+  restore: <path d="M5.5 8.5h7a4 4 0 0 1 0 8H9M8.5 5L5 8.5 8.5 12" />,
 }
 
 export function Icon({ name, size = 16, className = '' }) {
@@ -121,5 +144,21 @@ export const IconMerge = named('merge')
 export const IconMove = named('move')
 export const IconFixExt = named('fixExt')
 export const IconClose = named('close')
+export const IconFolderPlus = named('folderPlus')
+export const IconLink = named('link')
+export const IconHistory = named('history')
+export const IconPlayNext = named('playNext')
+export const IconTools = named('tools')
+export const IconChevron = named('chevron')
+export const IconOpenSet = named('right')
 export const IconTag = named('tag')
 export const IconAdd = named('add')
+export const IconFramingFill = named('framingFill')
+export const IconFramingPlace = named('framingPlace')
+export const IconPlaceFit = named('placeFit')
+export const IconPlaceFill = named('placeFill')
+export const IconPlaceActual = named('placeActual')
+export const IconPlaceCenter = named('placeCenter')
+export const IconTrim = named('trim')
+export const IconTrash = named('trash')
+export const IconRestore = named('restore')

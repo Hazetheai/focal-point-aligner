@@ -16,6 +16,7 @@ from aligner_core import (
     VIDEO_EXTENSIONS,
     extract_video_frame,
     ffmpeg_available,
+    place_preset_crop_scale,
     probe_video_meta,
 )
 from batch import BatchManager, MEDIA_EXTENSIONS as BATCH_MEDIA
@@ -251,3 +252,40 @@ def test_export_reports_missing_ffmpeg(mixed_folder, tmp_path, monkeypatch):
     # Still images may still export; video should error
     assert errors
     assert any("ffmpeg" in e.lower() for e in errors)
+
+
+@pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not on PATH")
+def test_export_place_video_is_hap_alpha(tmp_path):
+    import subprocess
+
+    src = tmp_path / "v"
+    src.mkdir()
+    _write_video(src / "clip.mp4", frames=8, w=64, h=48, fps=10)
+    out = tmp_path / "aligned"
+    core = FocalPointAlignerCore({
+        "input_folder": str(src), "output_folder": str(out),
+        "target_width": 128, "target_height": 72,
+    })
+    core.navigate_to(0)
+    # 1:1 scale, focal at the clip center placed at a quarter: right side of the canvas stays clear.
+    cs = place_preset_crop_scale("1:1", 64, 48, 128, 72)
+    core.set_focal_point(32, 24, crop_scale=cs, framing="place", place_x=0.25, place_y=0.5)
+    core.set_video_range(0, in_frame=0, out_frame=3)
+    assert core.export_aligned(out, orientation="landscape") == 1
+    mov = out / "0000.mov"
+    assert mov.is_file() and not (out / "0000.mp4").exists()
+
+    probe = json.loads(subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=codec_name,codec_tag_string,width,height,nb_frames", "-of", "json", str(mov)],
+        capture_output=True, text=True, check=True).stdout)["streams"][0]
+    assert probe["codec_name"] == "hap"
+    assert probe["codec_tag_string"] == "Hap5"            # HAP Alpha
+    assert (probe["width"], probe["height"]) == (128, 72)
+
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(mov), "-frames:v", "1", "-f", "rawvideo",
+         "-pix_fmt", "rgba", "-"], capture_output=True, check=True).stdout
+    frame = np.frombuffer(raw, dtype=np.uint8).reshape(72, 128, 4)
+    assert frame[:, 70:, 3].max() == 0          # clear right of the picture (it spans x 0..64)
+    assert frame[20:50, 10:50, 3].min() > 200   # picture is opaque

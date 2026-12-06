@@ -10,6 +10,8 @@ Hotkeys are **tab-scoped**: only the chips shown for the current tab do anything
 | X / Shift+middle click | Discard |
 | D | Duplicate (Original) |
 | T | Original: type tags for this file · Arrange: Tags popover for the selection |
+| F | Framing: switch this item between Fill and Place (Original, Preview) |
+| K | Trim tool (Original, Place only): drag a box, double-click clears |
 | Del | Clear focal (images) / clear all keyframes (videos) |
 | H / G / I | Home focal+scale / Grid / Mask |
 | C | Compare (Preview) |
@@ -17,7 +19,8 @@ Hotkeys are **tab-scoped**: only the chips shown for the current tab do anything
 | 0–6 | Arrange slots |
 | Backspace | Clear active numeric Arrange slot (confirm) |
 | P / O / A | Preview / Orient / Arrange |
-| R / E / Esc | Reset / Export / Opener |
+| R / E / Esc | Reset / Export / back to the set list |
+| Alt (while dragging in Place) | Move without snapping |
 
 Discard, Del, and Reset use destructive styling in the hotkey bar.
 

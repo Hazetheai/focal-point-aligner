@@ -89,6 +89,17 @@ export const api = {
   batchNext: () => req('/batch/next', { method: 'POST' }),
   merge: (body) => req('/batch/merge', { method: 'POST', body: JSON.stringify(body) }),
   fixExtensions: (body) => req('/media/fix-extensions', { method: 'POST', body: JSON.stringify(body) }),
+  workdir: () => req('/workdir'),
+  workdirOpen: (path) => req('/workdir/open', { method: 'POST', body: JSON.stringify({ path }) }),
+  workdirAdd: (paths, expand = false) => req('/workdir/add', { method: 'POST', body: JSON.stringify({ paths, expand }) }),
+  workdirRemove: (name) => req('/workdir/remove', { method: 'POST', body: JSON.stringify({ name }) }),
+  workdirOpenSet: (name) => req('/workdir/open-set', { method: 'POST', body: JSON.stringify({ name }) }),
+  workdirNext: (reset = false) => req('/workdir/next', { method: 'POST', body: JSON.stringify({ reset }) }),
+  workdirMerge: (names, destName, useAligned = true) => req('/workdir/merge', { method: 'POST', body: JSON.stringify({ names, dest_name: destName, use_aligned: useAligned }) }),
+  workdirFixExtensions: (dryRun = false) => req('/workdir/fix-extensions', { method: 'POST', body: JSON.stringify({ dry_run: dryRun }) }),
+  setFraming: (body) => req('/framing', { method: 'POST', body: JSON.stringify(body) }),
+  sessionDefaults: (body) => req('/session/defaults', { method: 'POST', body: JSON.stringify(body) }),
+  restoreDiscarded: (name) => req('/discard/restore', { method: 'POST', body: JSON.stringify({ name }) }),
   moveAligned: (root) => req(`/batch/move-aligned${root ? `?root=${encodeURIComponent(root)}` : ''}`, { method: 'POST' }),
   importDownload: (body) => req('/import/download', { method: 'POST', body: JSON.stringify(body) }),
   arrangeAuto: (body) => req('/arrange/auto', { method: 'POST', body: JSON.stringify(body) }),
@@ -124,6 +135,25 @@ export async function pickFolder(title = 'Select folder') {
     body: JSON.stringify({ title }),
   })
   return data.path || null
+}
+
+/** Several folders at once (macOS / zenity); one folder elsewhere. Returns [] when cancelled. */
+export async function pickFolders(title = 'Select folders') {
+  if (isTauri()) {
+    try {
+      const { open } = await import('@tauri-apps/plugin-dialog')
+      const picked = await open({ directory: true, multiple: true, title })
+      if (picked) return Array.isArray(picked) ? picked : [picked]
+      return []
+    } catch {
+      /* fall through to the local API picker */
+    }
+  }
+  const data = await req('/dialog/folder', {
+    method: 'POST',
+    body: JSON.stringify({ title, multiple: true }),
+  })
+  return data.paths || []
 }
 
 export async function pickFile(title = 'Select file', types = ['txt']) {

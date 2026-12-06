@@ -26,6 +26,8 @@ from batch import (
     move_aligned_outputs,
 )
 
+from project import Project  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 # FPA_PREFS points a second copy (tests, previews) at its own prefs file.
 PREFS_PATH = Path(os.environ["FPA_PREFS"]) if os.environ.get("FPA_PREFS") else ROOT / "config.json"
@@ -33,6 +35,9 @@ PREFS_PATH = Path(os.environ["FPA_PREFS"]) if os.environ.get("FPA_PREFS") else R
 _session: Optional[FocalPointAlignerCore] = None
 _batch: Optional[BatchManager] = None
 _batch_seen: set[str] = set()
+_project: Optional[Project] = None
+_project_seen: set[str] = set()
+RECENT_LIMIT = 8
 
 
 def _core() -> FocalPointAlignerCore:
@@ -90,6 +95,24 @@ class FocalBody(BaseModel):
     flip_h: Optional[bool] = None
     flip_v: Optional[bool] = None
     keyframe_frame: Optional[int] = None
+    framing: Optional[str] = None          # "fill" | "place"
+    place_x: Optional[float] = None
+    place_y: Optional[float] = None
+    trim: Optional[list[float]] = None
+    clear_trim: bool = False
+
+
+class FramingDefaultBody(BaseModel):
+    default_framing: str
+
+
+class FramingBody(BaseModel):
+    index: Optional[int] = None
+    framing: Optional[str] = None          # "fill" | "place"
+    place_x: Optional[float] = None
+    place_y: Optional[float] = None
+    trim: Optional[list[float]] = None      # [x, y, w, h] in oriented source px
+    clear_trim: bool = False
 
 
 class NavigateBody(BaseModel):
@@ -131,6 +154,7 @@ class BatchRootBody(BaseModel):
 
 class FolderDialogBody(BaseModel):
     title: Optional[str] = "Select folder"
+    multiple: bool = False
 
 
 class FileDialogBody(BaseModel):
@@ -199,6 +223,8 @@ class VideoKeyframeBody(BaseModel):
     focal_y: Optional[float] = None
     crop_scale: Optional[float] = None
     ease: Optional[str] = None
+    place_x: Optional[float] = None
+    place_y: Optional[float] = None
 
 
 class VideoKeyframeMoveBody(BaseModel):
@@ -277,6 +303,37 @@ def pick_folder_dialog(title: str = "Select folder") -> Optional[str]:
     return None
 
 
+def pick_folders_dialog(title: str = "Select folders") -> list[str]:
+    """Native multi-folder picker where the OS offers one (macOS, zenity); else a single pick."""
+    system = platform.system()
+    try:
+        if system == "Darwin":
+            prompt = title.replace(chr(34), "")
+            script = "\n".join([
+                f'set fs to (choose folder with prompt "{prompt}" with multiple selections allowed)',
+                'set out to ""',
+                "repeat with f in fs",
+                "set out to out & POSIX path of f & linefeed",
+                "end repeat",
+                "return out",
+            ])
+            proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, check=False)
+            if proc.returncode != 0:
+                return []
+            return [line.rstrip("/") for line in proc.stdout.splitlines() if line.strip()]
+        zenity = shutil.which("zenity")
+        if system != "Windows" and zenity:
+            proc = subprocess.run(
+                [zenity, "--file-selection", "--directory", "--multiple", "--separator=\n", f"--title={title}"],
+                capture_output=True, text=True, check=False,
+            )
+            return [line for line in (proc.stdout or "").splitlines() if line.strip()]
+    except (OSError, subprocess.SubprocessError):
+        return []
+    one = pick_folder_dialog(title)
+    return [one] if one else []
+
+
 def pick_file_dialog(title: str = "Select file", types: Optional[list[str]] = None) -> Optional[str]:
     system = platform.system()
     try:
@@ -350,6 +407,10 @@ def post_prefs(body: dict):
 def dialog_folder(body: Optional[FolderDialogBody] = None):
     """Native OS folder picker. Folder-only — never files."""
     title = (body.title if body else None) or "Select folder"
+    if body is not None and body.multiple:
+        paths = [str(Path(p).expanduser().resolve()) for p in pick_folders_dialog(title)]
+        paths = [p for p in paths if Path(p).is_dir()]
+        return {"path": paths[0] if paths else None, "paths": paths, "cancelled": not paths}
     path = pick_folder_dialog(title)
     if not path:
         return {"path": None, "cancelled": True}
@@ -607,8 +668,38 @@ def set_focal(body: FocalBody):
         flip_h=body.flip_h,
         flip_v=body.flip_v,
         keyframe_frame=body.keyframe_frame,
+        framing=body.framing,
+        place_x=body.place_x,
+        place_y=body.place_y,
+        trim=None if body.clear_trim else (body.trim if body.trim is not None else False),
     )
     core.save_focal_points()
+    return core.session_snapshot()
+
+
+@app.post("/framing")
+def set_item_framing(body: FramingBody):
+    """Change one item's framing / place / trim without touching its focal or keyframes."""
+    from aligner_core import clamp_crop_scale, normalize_framing
+
+    core = _core()
+    idx = core.current_idx if body.index is None else int(body.index)
+    if not 0 <= idx < len(core.image_files):
+        raise HTTPException(400, "Index out of range")
+    trim = None if body.clear_trim else (body.trim if body.trim is not None else False)
+    core.set_framing(idx, framing=body.framing, place_x=body.place_x, place_y=body.place_y,
+                     trim=trim, save=False)
+    if body.framing is not None and normalize_framing(body.framing) == "fill" and idx in core.crop_scales:
+        core.crop_scales[idx] = clamp_crop_scale(core.crop_scales[idx])
+    core.save_focal_points()
+    return core.session_snapshot()
+
+
+@app.post("/session/defaults")
+def session_defaults(body: FramingDefaultBody):
+    """Set the set's default framing (fill | place) for items without their own."""
+    core = _core()
+    core.set_default_framing(body.default_framing)
     return core.session_snapshot()
 
 
@@ -656,6 +747,20 @@ def discard(index: Optional[int] = None):
     return core.session_snapshot()
 
 
+class RestoreBody(BaseModel):
+    name: str
+
+
+@app.post("/discard/restore")
+def restore_discarded(body: RestoreBody):
+    """Bring a discarded file back (appended at the end)."""
+    core = _core()
+    ok, err = core.restore_discarded(body.name)
+    if not ok:
+        raise HTTPException(400, err or "Restore failed")
+    return core.session_snapshot()
+
+
 @app.post("/duplicate")
 def duplicate_current():
     """Copy the current image on disk and insert it after the current index."""
@@ -671,7 +776,7 @@ def get_tags():
     """Montage tags for the session folder (its montage.json): per-file tags, folder tags,
     and a vocabulary (tag -> count) from this folder plus Montage's library index."""
     core = _core()
-    folder = Path(core.input_folder)
+    folder = Path(core.sidecar_folder)
     info = montage_tags.folder_tags(folder, [p.name for p in core.image_files])
     library = montage_tags.library_vocabulary(montage_tags.library_index_path(load_prefs()))
     info["vocabulary"] = montage_tags.vocabulary(info, library)
@@ -691,7 +796,7 @@ def post_tags(body: TagsBody):
     if unknown:
         raise HTTPException(400, f"Not in this session: {', '.join(unknown[:5])}")
     try:
-        files = montage_tags.edit_tags(core.input_folder, body.files, body.add, body.remove)
+        files = montage_tags.edit_tags(core.sidecar_folder, body.files, body.add, body.remove)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     except montage_tags.SidecarError as e:
@@ -811,6 +916,8 @@ def export_images(body: ExportBody):
 def _media_file(path: Path, media_type: str = "image/jpeg", cache: bool = True):
     if not path.exists():
         raise HTTPException(404, f"Missing: {path.name}")
+    if media_type == "image/jpeg" and path.suffix.lower() == ".png":
+        media_type = "image/png"  # Place previews keep transparency
     headers = {} if cache else {"Cache-Control": "no-store"}
     return FileResponse(path, media_type=media_type, headers=headers)
 
@@ -928,6 +1035,14 @@ def video_keyframe_upsert(body: VideoKeyframeBody):
         ease=body.ease,
     ):
         raise HTTPException(400, "Could not set keyframe")
+    if body.place_x is not None or body.place_y is not None:
+        fr = core.framing_for(idx)
+        core.apply_keyframe_place(idx, body.frame, (
+            body.place_x if body.place_x is not None else fr["place_x"],
+            body.place_y if body.place_y is not None else fr["place_y"],
+        ))
+        core.preview_dirty.add(idx)
+        core.save_focal_points()
     return core.session_snapshot()
 
 
@@ -1056,6 +1171,163 @@ def media_fix_extensions(body: FixExtensionsBody):
 @app.get("/batch/is-aligned")
 def batch_is_aligned(folder: str, use_aligned: bool = True):
     return {"aligned": folder_is_aligned(folder, use_aligned=use_aligned)}
+
+
+
+# ---------- Working directory (project) ----------
+
+class WorkdirBody(BaseModel):
+    path: str
+
+
+class WorkdirAddBody(BaseModel):
+    paths: list[str]
+    expand: bool = False
+
+
+class WorkdirSetBody(BaseModel):
+    name: str
+
+
+class WorkdirNextBody(BaseModel):
+    reset: bool = False
+
+
+def _proj() -> Project:
+    if _project is None:
+        raise HTTPException(409, "No working directory. POST /workdir/open first.")
+    return _project
+
+
+def _workdir_payload(extra: Optional[dict] = None) -> dict:
+    proj = _proj()
+    out = {"workdir": str(proj.workdir), "sets": proj.list_sets()}
+    if extra:
+        out.update(extra)
+    return out
+
+
+def _open_project_set(name: str) -> dict:
+    global _session
+    proj = _proj()
+    prefs = load_prefs()
+    try:
+        cfg = proj.core_config(
+            name,
+            prefs.get("target_width", 2560),
+            prefs.get("target_height", 1440),
+            prefs.get("max_zoom", DEFAULT_MAX_ZOOM),
+        )
+    except KeyError:
+        raise HTTPException(404, f"No set named {name}")
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    try:
+        _session = FocalPointAlignerCore(cfg)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    try:
+        _session.ensure_thumbnails()
+    except Exception:
+        pass
+    return {"set": name, "session": _session.session_snapshot()}
+
+
+@app.post("/workdir/open")
+def workdir_open(body: WorkdirBody):
+    """Use a folder as the working directory (created if missing); remember it as recent."""
+    global _project, _project_seen
+    try:
+        _project = Project(body.path)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except OSError as e:
+        raise HTTPException(400, f"Cannot use {body.path}: {e}") from e
+    _project_seen = set()
+    key = str(_project.workdir)
+    recent = [p for p in load_prefs().get("recent_workdirs", []) if p != key]
+    save_prefs({"workdir": key, "recent_workdirs": [key, *recent][:RECENT_LIMIT]})
+    return _workdir_payload()
+
+
+@app.get("/workdir")
+def workdir_get():
+    if _project is None:
+        return {"workdir": None, "sets": []}
+    return _workdir_payload()
+
+
+@app.post("/workdir/add")
+def workdir_add(body: WorkdirAddBody):
+    """Reference folders from anywhere as sets (never written to)."""
+    try:
+        added = _proj().add_sources(body.paths, expand=body.expand)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return _workdir_payload({"added": added})
+
+
+@app.post("/workdir/remove")
+def workdir_remove(body: WorkdirSetBody):
+    """Forget an external folder; its outputs and focal data stay in the working directory."""
+    if not _proj().remove_source(body.name):
+        raise HTTPException(400, f"{body.name} is not an added folder")
+    return _workdir_payload()
+
+
+class WorkdirMergeBody(BaseModel):
+    names: list[str]
+    dest_name: str
+    use_aligned: bool = True
+
+
+class WorkdirFixBody(BaseModel):
+    dry_run: bool = False
+
+
+@app.post("/workdir/merge")
+def workdir_merge(body: WorkdirMergeBody):
+    """Copy sets into a new in-workdir set; nothing is deleted."""
+    if len(body.names) < 1:
+        raise HTTPException(400, "Choose at least one set")
+    try:
+        report = _proj().merge(body.names, body.dest_name, use_aligned=body.use_aligned)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return _workdir_payload({"report": report})
+
+
+@app.post("/workdir/fix-extensions")
+def workdir_fix_extensions(body: WorkdirFixBody):
+    """Fix extensions in in-workdir sets; external folders are never renamed."""
+    global _session
+    report = _proj().fix_extensions(dry_run=body.dry_run)
+    if not body.dry_run and report["renamed"]:
+        _session = None
+    return _workdir_payload({"report": report})
+
+
+@app.post("/workdir/open-set")
+def workdir_open_set(body: WorkdirSetBody):
+    _project_seen.add(body.name)
+    return _open_project_set(body.name)
+
+
+@app.post("/workdir/next")
+def workdir_next(body: WorkdirNextBody = WorkdirNextBody()):
+    """Open the next set that is not exported and not yet opened in this run."""
+    global _project_seen
+    proj = _proj()
+    if body.reset:
+        _project_seen = set()
+    for info in proj.list_sets():
+        if info["status"] == "exported" or not info["available"] or not info["media_count"]:
+            continue
+        if info["name"] in _project_seen:
+            continue
+        _project_seen.add(info["name"])
+        return _open_project_set(info["name"])
+    return {"done": True, "session": None}
 
 
 def run():
