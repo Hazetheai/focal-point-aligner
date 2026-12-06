@@ -1,0 +1,339 @@
+"""Montage tags: read and edit the ``montage.json`` sidecar beside the media.
+
+Montage (the TouchDesigner player in ``toolkit/montage``) builds its media library from
+one ``montage.json`` per media folder. Its scanner and CLI tagger are
+``bridge/library.py`` there; this module writes the same file so tags added while
+aligning reach Montage (and from there Resolve).
+
+Sidecar format (``library.py`` compatible)::
+
+    {"_meta": {"format": "montage.sidecar", "version": 0},
+     "tags": ["folder-level tags"],
+     "assets": {"<filename>": {"tags": ["lowercase", "sorted"], ...other keys...}}}
+
+Rules kept here:
+- tags are lowercase, stored sorted and unique; an asset entry left empty is removed;
+- every other key (asset ``sound`` / ``relations`` / ``thread`` / ``note`` / ``resolve``,
+  top-level keys) is preserved untouched;
+- writes are atomic (temp file in the same folder, then ``os.replace``), ``sort_keys``;
+- a sidecar that exists but cannot be read or parsed is never replaced (that would wipe
+  its tags), and a Dropbox online-only file (``SF_DATALESS``) is never read (reading
+  downloads it): both raise ``SidecarError``.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import os
+import re
+import threading
+from collections import Counter
+from pathlib import Path
+from typing import Iterable, Optional
+
+logger = logging.getLogger(__name__)
+
+SIDECAR = "montage.json"
+SIDECAR_META = {"format": "montage.sidecar", "version": 0}
+SF_DATALESS = 0x40000000  # macOS st_flags: content not on disk (cloud placeholder)
+
+# Montage's library index, used only to suggest tags. Env beats the pref, the pref beats
+# the default; an empty value turns the library vocabulary off.
+LIBRARY_INDEX_ENV = "FPA_MONTAGE_INDEX"
+LIBRARY_INDEX_PREF = "montage_index"
+DEFAULT_LIBRARY_INDEX = (
+    Path.home() / "Library" / "CloudStorage" / "Dropbox" / "_software" / "touchdesigner"
+    / "toolkit" / "montage" / "library" / "index.json"
+)
+# Derived index tags that are not worth suggesting (``kind:image`` etc. contain ':').
+LIBRARY_SKIP = {"offline", "discarded"}
+
+# Resolve sync state belongs to one clip in Resolve's media pool; a duplicate is not in it.
+RESOLVE_KEYS = ("resolve", "resolve_sent", "resolve_stale")
+
+# Montage's query language splits on whitespace and ( ) & | !; Resolve keywords split on , ;
+_SEPARATORS = re.compile(r"[,;]")
+_FORBIDDEN = re.compile(r"[()&|!]")
+
+_lock = threading.RLock()
+_library_cache: dict = {}
+
+
+class SidecarError(Exception):
+    """montage.json exists but cannot be used: online-only in Dropbox, unreadable or damaged."""
+
+
+def sidecar_path(folder) -> Path:
+    return Path(folder) / SIDECAR
+
+
+def is_online_only(path, st: Optional[os.stat_result] = None) -> bool:
+    """True for a Dropbox online-only placeholder (reading it would download it)."""
+    try:
+        st = st or os.stat(path)
+    except OSError:
+        return False
+    return bool(getattr(st, "st_flags", 0) & SF_DATALESS)
+
+
+def read_sidecar(folder) -> dict:
+    """The folder's sidecar ({} when there is none). Raises SidecarError when it exists but
+    cannot be used, so no writer ever replaces it with a fresh one."""
+    path = sidecar_path(folder)
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return {}
+    except OSError as err:
+        raise SidecarError(f"{path}: {err}") from err
+    if is_online_only(path, st):
+        raise SidecarError(f"{path} is online-only in Dropbox (make it available offline first)")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as err:
+        raise SidecarError(f"{path}: {err}") from err
+    if not isinstance(data, dict):
+        raise SidecarError(f"{path}: not a JSON object")
+    if not isinstance(data.get("assets", {}), dict):
+        raise SidecarError(f"{path}: 'assets' is not an object")
+    if not isinstance(data.get("tags", []), list):
+        raise SidecarError(f"{path}: 'tags' is not a list")
+    return data
+
+
+def write_sidecar(folder, data: dict) -> None:
+    """Write the whole sidecar or nothing (temp file beside it, then a rename), like
+    ``library.write_json_atomic(path, data, sort_keys=True)``."""
+    path = sidecar_path(folder)
+    tmp = path.parent / f".{SIDECAR}.tmp{os.getpid()}"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            f.write(json.dumps(data, indent=1, sort_keys=True))
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+# ---------------------------------------------------------------- tag values
+
+def normalize_tag(raw) -> str:
+    """Lowercase, trimmed, inner whitespace as '_' (Montage's queries split on spaces).
+    Raises ValueError for an empty tag or one with Montage query characters."""
+    tag = re.sub(r"\s+", "_", str(raw).strip().lower())
+    if not tag:
+        raise ValueError("Empty tag")
+    if _FORBIDDEN.search(tag):
+        raise ValueError(f"Tag {raw!r} cannot contain ( ) & | !")
+    return tag
+
+
+def parse_tags(values: Iterable) -> set:
+    """Normalized tags from a list of strings; each may hold several, split on ',' or ';'."""
+    out = set()
+    for value in values or []:
+        for part in _SEPARATORS.split(str(value)):
+            if part.strip():
+                out.add(normalize_tag(part))
+    return out
+
+
+def _entry_tags(entry) -> list:
+    if not isinstance(entry, dict):
+        return []
+    tags = entry.get("tags")
+    if not isinstance(tags, list):
+        return []
+    return sorted({str(t).lower() for t in tags if isinstance(t, str) and t.strip()})
+
+
+# ---------------------------------------------------------------- read / edit
+
+def folder_tags(folder, filenames: Iterable[str]) -> dict:
+    """``{available, error, folder_tags, files: {name: [tags]}}`` for the session's files.
+
+    An unusable sidecar gives ``available: False`` with the reason, never an exception."""
+    names = list(filenames)
+    try:
+        sc = read_sidecar(folder)
+    except SidecarError as err:
+        return {"available": False, "error": str(err), "folder_tags": [], "files": {n: [] for n in names}}
+    assets = sc.get("assets") or {}
+    return {
+        "available": True,
+        "error": None,
+        "folder_tags": sorted({str(t).lower() for t in sc.get("tags") or [] if isinstance(t, str)}),
+        "files": {n: _entry_tags(assets.get(n)) for n in names},
+    }
+
+
+def edit_tags(folder, filenames: Iterable[str], add: Iterable = (), remove: Iterable = ()) -> dict:
+    """Add then remove tags on each file's sidecar entry; returns ``{name: [tags]}``.
+
+    All or nothing: a bad tag (ValueError) or an unusable sidecar (SidecarError) raises
+    before anything is written. The file is written only when a tag set changed."""
+    names = list(dict.fromkeys(filenames))
+    add_set = parse_tags(add)
+    remove_set = set()
+    for value in remove or []:
+        for part in _SEPARATORS.split(str(value)):
+            if part.strip():
+                # Also match a legacy tag stored with spaces.
+                remove_set.add(part.strip().lower())
+                remove_set.add(re.sub(r"\s+", "_", part.strip().lower()))
+    for n in names:
+        if not n or "/" in n or "\\" in n or n in (".", ".."):
+            raise ValueError(f"Not a plain filename: {n!r}")
+    with _lock:
+        sc = read_sidecar(folder)
+        assets = sc.get("assets")
+        if assets is None:
+            assets = {}
+        result = {}
+        changed = False
+        for n in names:
+            entry = assets.get(n, {})
+            if not isinstance(entry, dict):
+                raise SidecarError(f"{sidecar_path(folder)}: entry for {n!r} is not an object")
+            before = set(_entry_tags(entry))
+            after = (before | add_set) - remove_set
+            if after != before:
+                entry = dict(entry)
+                if after:
+                    entry["tags"] = sorted(after)
+                else:
+                    entry.pop("tags", None)
+                if entry:
+                    assets[n] = entry
+                else:
+                    assets.pop(n, None)
+                changed = True
+            result[n] = sorted(after)
+        if changed:
+            sc.setdefault("_meta", dict(SIDECAR_META))
+            sc["assets"] = assets
+            write_sidecar(folder, sc)
+    return result
+
+
+def check_sidecar(folder) -> None:
+    """Raise SidecarError when the folder has a sidecar that cannot be read (callers about to
+    rename files check this first, so tags are never left on the old names)."""
+    read_sidecar(folder)
+
+
+def rename_keys(folder, renames: dict) -> bool:
+    """Move sidecar entries with renamed files (``{old: new}``). When the new name already
+    has an entry the two merge (tags united). Returns True when the file changed."""
+    if not renames or not sidecar_path(folder).exists():
+        return False
+    with _lock:
+        sc = read_sidecar(folder)
+        assets = sc.get("assets")
+        if not assets:
+            return False
+        changed = False
+        for old, new in renames.items():
+            if old == new or old not in assets:
+                continue
+            moved = assets.pop(old)
+            existing = assets.get(new)
+            if isinstance(existing, dict) and isinstance(moved, dict):
+                merged = {**existing, **moved}
+                tags = set(_entry_tags(existing)) | set(_entry_tags(moved))
+                if tags:
+                    merged["tags"] = sorted(tags)
+                moved = merged
+            assets[new] = moved
+            changed = True
+        if changed:
+            write_sidecar(folder, sc)
+        return changed
+
+
+def copy_key(folder, src: str, dst: str) -> bool:
+    """Give a duplicated file its source's sidecar entry (tags, sound, relations...), without
+    the Resolve sync state. Returns True when the file changed."""
+    if not sidecar_path(folder).exists():
+        return False
+    with _lock:
+        sc = read_sidecar(folder)
+        assets = sc.get("assets") or {}
+        entry = assets.get(src)
+        if not isinstance(entry, dict):
+            return False
+        new = {k: copy.deepcopy(v) for k, v in entry.items() if k not in RESOLVE_KEYS}
+        if not new or assets.get(dst) == new:
+            return False
+        assets[dst] = new
+        sc["assets"] = assets
+        write_sidecar(folder, sc)
+        return True
+
+
+# ---------------------------------------------------------------- vocabulary
+
+def library_index_path(prefs: Optional[dict] = None) -> Optional[Path]:
+    """Montage's library index: $FPA_MONTAGE_INDEX, else the ``montage_index`` pref, else the
+    default. None when set to an empty value."""
+    if LIBRARY_INDEX_ENV in os.environ:
+        value = os.environ[LIBRARY_INDEX_ENV].strip()
+    elif prefs and LIBRARY_INDEX_PREF in prefs:
+        value = str(prefs.get(LIBRARY_INDEX_PREF) or "").strip()
+    else:
+        return DEFAULT_LIBRARY_INDEX
+    return Path(value).expanduser() if value else None
+
+
+def library_vocabulary(path) -> Counter:
+    """Tag -> asset count from Montage's index.json (``assets[].tags``), without derived
+    ``field:value`` tags, ``offline`` and ``discarded``. Empty when the index is missing,
+    online-only or unreadable; cached per file mtime/size."""
+    if not path:
+        return Counter()
+    path = Path(path)
+    try:
+        st = os.stat(path)
+    except OSError:
+        return Counter()
+    if is_online_only(path, st):
+        return Counter()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    cached = _library_cache.get(str(path))
+    if cached and cached[0] == key:
+        return cached[1]
+    counts: Counter = Counter()
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        assets = data.get("assets") if isinstance(data, dict) else None
+        if isinstance(assets, dict):
+            assets = list(assets.values())
+        for a in assets or []:
+            if not isinstance(a, dict):
+                continue
+            for t in a.get("tags") or []:
+                if not isinstance(t, str):
+                    continue
+                t = t.strip().lower()
+                if t and ":" not in t and t not in LIBRARY_SKIP:
+                    counts[t] += 1
+    except (OSError, ValueError) as err:
+        logger.info("Montage library index not used (%s): %s", path, err)
+        counts = Counter()
+    _library_cache[str(path)] = (key, counts)
+    return counts
+
+
+def vocabulary(info: dict, library: Optional[Counter] = None) -> dict:
+    """Tag -> count, most used first: this folder's file tags (and folder tags) plus the
+    library's. A ranking for autocomplete, not an exact census (the folder may also be in
+    the library)."""
+    counts = Counter(library or {})
+    for tags in (info.get("files") or {}).values():
+        counts.update(tags)
+    counts.update(info.get("folder_tags") or [])
+    return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))

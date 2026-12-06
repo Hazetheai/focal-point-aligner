@@ -67,6 +67,7 @@ $PyFiles = @(
   "aligner_core.py",
   "arrange_auto.py",
   "batch.py",
+  "tags.py",
   "import_download.py",
   "cli.py",
   "__init__.py",

@@ -26,6 +26,8 @@ except ImportError:
     PIL_AVAILABLE = False
 import numpy as np
 
+import tags as montage_tags
+
 JSON_VERSION = "2.0"
 
 # Sensible framing for any image size. Tweak these if output framing feels wrong;
@@ -2258,6 +2260,11 @@ class FocalPointAlignerCore:
             shutil.copy2(src, dest)
         except Exception as e:
             return False, f"Could not copy image: {e}"
+        # Montage sidecar: the copy gets the source's tags (Resolve sync state excluded).
+        try:
+            montage_tags.copy_key(self.input_folder, src.name, dest.name)
+        except montage_tags.SidecarError as e:
+            logger.warning(f"montage.json tags not copied to {dest.name}: {e}")
 
         insert_at = self.current_idx + 1
         src_idx = self.current_idx

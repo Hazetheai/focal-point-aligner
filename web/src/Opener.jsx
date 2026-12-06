@@ -396,8 +396,13 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
       const items = tree
         ? (report.folders || []).flatMap((f) => (f.renamed || []).map((r) => ({ ...r, folder: f.folder })))
         : (report.renamed || []).map((r) => ({ ...r, folder: report.folder }))
+      // A folder whose montage.json cannot be read is skipped (its tags would be orphaned).
+      const problems = tree
+        ? (report.folders || []).filter((f) => f.error).map((f) => f.error)
+        : (report.error ? [report.error] : [])
+      if (problems.length) setError(problems.join(' · '))
       if (!items.length) {
-        setInfo('Every image extension already matches its contents')
+        if (!problems.length) setInfo('Every image extension already matches its contents')
         return
       }
       setFixPlan({ folder, tree, items })
@@ -415,7 +420,11 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
     try {
       const report = await api.fixExtensions({ folder: fixPlan.folder, tree: fixPlan.tree })
       const n = fixPlan.tree ? report.renamed : (report.renamed || []).length
-      setInfo(`Renamed ${n} file(s) to match their contents; focal points kept`)
+      setInfo(`Renamed ${n} file(s) to match their contents; focal points and tags kept`)
+      const sidecarErrors = fixPlan.tree
+        ? (report.folders || []).map((f) => f.sidecar_error || f.error).filter(Boolean)
+        : [report.sidecar_error || report.error].filter(Boolean)
+      if (sidecarErrors.length) setError(sidecarErrors.join(' · '))
       setFixPlan(null)
       if (fixPlan.tree) await loadBatch()
     } catch (e) {
@@ -746,7 +755,8 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
             <h2>Rename {fixPlan.items.length} file(s)?</h2>
             <p className="muted">
               These extensions do not match the file contents. Each file is renamed and its entry in
-              {' '}<code>focal_points.json</code> moves with it, so focal points are kept.
+              {' '}<code>focal_points.json</code> (and Montage's <code>montage.json</code>) moves with it, so
+              {' '}focal points and tags are kept.
             </p>
             <ul className="queue" style={{ marginTop: 'var(--space-3)' }}>
               {fixPlan.items.map((r) => (

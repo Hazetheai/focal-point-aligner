@@ -11,6 +11,7 @@ import os
 import shutil
 from pathlib import Path
 
+import tags as montage_tags
 from import_download import FORMAT_EXTENSIONS, extension_matches, sniff_image_format
 
 IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.bmp', '.webp', '.tiff'}
@@ -317,12 +318,21 @@ def fix_media_extensions(folder, dry_run=False) -> dict:
     Downloads used to take the extension from the URL, and CDNs often serve JPEG
     for a ``.webp`` or ``.png`` URL. The file is renamed to the extension its bytes
     call for, and its key in ``focal_points.json`` is renamed with it so the focal
-    point is kept. Returns ``{folder, renamed: [{from, to, format}], json_updated}``.
+    point is kept. Its entry in Montage's ``montage.json`` sidecar moves too; a sidecar
+    that exists but cannot be read (online-only, damaged) stops the folder with an
+    ``error`` and nothing renamed, so its tags are never left on the old names.
+    Returns ``{folder, renamed: [{from, to, format}], json_updated, sidecar_updated}``.
     """
     folder = Path(folder)
-    report = {"folder": str(folder), "renamed": [], "json_updated": False, "dry_run": bool(dry_run)}
+    report = {"folder": str(folder), "renamed": [], "json_updated": False,
+              "sidecar_updated": False, "dry_run": bool(dry_run)}
     if not folder.is_dir():
         report["error"] = f"Not a directory: {folder}"
+        return report
+    try:
+        montage_tags.check_sidecar(folder)
+    except montage_tags.SidecarError as e:
+        report["error"] = f"{e}; nothing renamed (its tags would stay on the old names)"
         return report
     plan = []
     taken = set()
@@ -350,6 +360,11 @@ def fix_media_extensions(folder, dry_run=False) -> dict:
         renames[src.name] = dst.name
     if renames:
         report["json_updated"] = _rename_in_focal_json(folder / "focal_points.json", renames)
+        try:
+            report["sidecar_updated"] = montage_tags.rename_keys(folder, renames)
+        except montage_tags.SidecarError as e:
+            report["sidecar_error"] = str(e)
+            logger.warning("montage.json tags not renamed: %s", e)
     return report
 
 

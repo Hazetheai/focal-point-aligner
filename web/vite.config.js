@@ -20,6 +20,7 @@ export default defineConfig({
       '/navigate': api,
       '/discard': api,
       '/duplicate': api,
+      '/tags': api,
       '/order': api,
       '/shift': api,
       '/mode': api,

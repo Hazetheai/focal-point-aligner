@@ -76,6 +76,8 @@ export const api = {
   navigate: (body) => req('/navigate', { method: 'POST', body: JSON.stringify(body) }),
   discard: (index) => req(`/discard${index != null ? `?index=${index}` : ''}`, { method: 'POST' }),
   duplicate: () => req('/duplicate', { method: 'POST' }),
+  tags: () => req('/tags'),
+  editTags: (body) => req('/tags', { method: 'POST', body: JSON.stringify(body) }),
   order: (order) => req('/order', { method: 'POST', body: JSON.stringify({ order }) }),
   shift: (direction) => req(`/shift?direction=${direction}`, { method: 'POST' }),
   setMode: (mode) => req('/mode', { method: 'POST', body: JSON.stringify({ mode }) }),

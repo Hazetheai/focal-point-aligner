@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
+import tags as montage_tags
 from aligner_core import DEFAULT_MAX_ZOOM, FocalPointAlignerCore
 from batch import (
     BatchManager,
@@ -72,6 +73,12 @@ class SessionCreate(BaseModel):
     target_width: int = 2560
     target_height: int = 1440
     max_zoom: float = DEFAULT_MAX_ZOOM
+
+
+class TagsBody(BaseModel):
+    files: list[str]
+    add: list[str] = []
+    remove: list[str] = []
 
 
 class FocalBody(BaseModel):
@@ -657,6 +664,41 @@ def duplicate_current():
     if not ok:
         raise HTTPException(400, err or "Duplicate failed")
     return core.session_snapshot()
+
+
+@app.get("/tags")
+def get_tags():
+    """Montage tags for the session folder (its montage.json): per-file tags, folder tags,
+    and a vocabulary (tag -> count) from this folder plus Montage's library index."""
+    core = _core()
+    folder = Path(core.input_folder)
+    info = montage_tags.folder_tags(folder, [p.name for p in core.image_files])
+    library = montage_tags.library_vocabulary(montage_tags.library_index_path(load_prefs()))
+    info["vocabulary"] = montage_tags.vocabulary(info, library)
+    info["sidecar"] = str(montage_tags.sidecar_path(folder))
+    return info
+
+
+@app.post("/tags")
+def post_tags(body: TagsBody):
+    """Add / remove tags on session files in montage.json; returns {files: {name: [tags]}}.
+    Refuses (409) when the sidecar exists but cannot be read, so its tags are never wiped."""
+    core = _core()
+    if not body.files:
+        raise HTTPException(400, "No files given")
+    names = {p.name for p in core.image_files}
+    unknown = [f for f in body.files if f not in names]
+    if unknown:
+        raise HTTPException(400, f"Not in this session: {', '.join(unknown[:5])}")
+    try:
+        files = montage_tags.edit_tags(core.input_folder, body.files, body.add, body.remove)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    except montage_tags.SidecarError as e:
+        raise HTTPException(409, f"Tags not saved: {e}") from e
+    except OSError as e:
+        raise HTTPException(500, f"Tags not saved: {e}") from e
+    return {"files": files}
 
 
 @app.post("/order")

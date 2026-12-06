@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   DndContext,
   PointerSensor,
@@ -57,6 +57,8 @@ import {
   IconArrangeManual,
   IconHelp,
   IconClose,
+  IconTag,
+  IconAdd,
 } from './icons.jsx'
 
 const PAGE_SIZE = 10
@@ -69,11 +71,11 @@ const RIGHT_DOUBLE_MS = 400
 /** Keys active on every tab. */
 const HOTKEYS_SHARED = new Set(['ArrowLeft', 'ArrowRight', 'x', 'X', 'p', 'P', 'o', 'O', 'a', 'A', 'e', 'E', 'Escape', 'r', 'R'])
 /** Extra keys on Original. */
-const HOTKEYS_ORIGINAL = new Set(['Enter', ' ', 'Delete', 'Backspace', 'h', 'H', 'g', 'G', 'i', 'I', 'd', 'D'])
+const HOTKEYS_ORIGINAL = new Set(['Enter', ' ', 'Delete', 'Backspace', 'h', 'H', 'g', 'G', 'i', 'I', 'd', 'D', 't', 'T'])
 /** Extra keys on Preview. */
 const HOTKEYS_PREVIEW = new Set(['c', 'C', 'Enter', '<', '>', ',', '.', ' '])
 /** Extra keys on Arrange. */
-const HOTKEYS_ARRANGE = new Set(['0', '1', '2', '3', '4', '5', '6', 'Backspace', 'Delete'])
+const HOTKEYS_ARRANGE = new Set(['0', '1', '2', '3', '4', '5', '6', 'Backspace', 'Delete', 't', 'T'])
 const ARRANGEMENT_SLOTS = ['original', '1', '2', '3', '4', '5', '6']
 const PREVIEW_WRAP_KEY = 'fpa-preview-wrap'
 const MASK_FIT_KEY = 'fpa-mask-fit'
@@ -164,7 +166,10 @@ function useDismissableOpen(initial = false) {
       if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false)
     }
     const onKey = (e) => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key !== 'Escape') return
+      // Esc closes the popover only; it must not also reach the Aligner hotkeys (Esc = opener).
+      e.stopPropagation()
+      setOpen(false)
     }
     document.addEventListener('pointerdown', onPointer, true)
     document.addEventListener('keydown', onKey, true)
@@ -2339,6 +2344,326 @@ function PreviewStage({
   )
 }
 
+// ------------------------------------------------------------------ Montage tags (montage.json)
+
+const EMPTY_TAGS = { loading: true, available: false, error: null, folder_tags: [], files: {}, vocabulary: {} }
+const TAG_SUGGESTIONS = 8
+
+/** Tags typed in an input: comma/semicolon separated, lowercase, inner spaces as '_' (server rule). */
+function splitTagInput(text) {
+  return String(text || '')
+    .split(/[,;]/)
+    .map((t) => t.trim().toLowerCase().replace(/\s+/g, '_'))
+    .filter(Boolean)
+}
+
+/** Suggestions for the segment being typed: prefix matches first, then word / substring
+ *  matches; tags already used in this folder rank above the library's. */
+function rankTags(vocabulary, localCounts, exclude, query, limit = TAG_SUGGESTIONS) {
+  const q = query.trim()
+  const rows = []
+  for (const [tag, total] of Object.entries(vocabulary || {})) {
+    if (exclude?.has(tag)) continue
+    let rank
+    if (!q) rank = localCounts[tag] ? 0 : 1
+    else if (tag === q) continue
+    else if (tag.startsWith(q)) rank = 0
+    else if (tag.includes(`_${q}`) || tag.includes(`-${q}`)) rank = 1
+    else if (tag.includes(q)) rank = 2
+    else continue
+    rows.push([tag, rank, localCounts[tag] || 0, Number(total) || 0])
+  }
+  rows.sort((a, b) => a[1] - b[1] || b[2] - a[2] || b[3] - a[3] || a[0].localeCompare(b[0]))
+  return rows.slice(0, limit).map((r) => ({ tag: r[0], here: r[2], total: r[3] }))
+}
+
+/** The session folder's montage.json tags, loaded per folder / file count, plus an edit call. */
+function useMontageTags(session, setError) {
+  const [info, setInfo] = useState(EMPTY_TAGS)
+  const folder = session?.input_folder
+  const count = session?.images?.length || 0
+  useEffect(() => {
+    if (!folder) return undefined
+    let alive = true
+    api.tags()
+      .then((data) => { if (alive) setInfo({ ...EMPTY_TAGS, ...data, loading: false }) })
+      .catch((err) => { if (alive) setInfo({ ...EMPTY_TAGS, loading: false, error: err.message }) })
+    return () => { alive = false }
+  }, [folder, count])
+
+  /** Resolves true when saved; on failure shows the toast and resolves false. */
+  const edit = useCallback(async (files, add = [], remove = []) => {
+    if (!files?.length || (!add.length && !remove.length)) return true
+    try {
+      const res = await api.editTags({ files, add, remove })
+      setInfo((prev) => {
+        const vocab = { ...prev.vocabulary }
+        for (const [name, tags] of Object.entries(res.files || {})) {
+          const before = new Set(prev.files?.[name] || [])
+          for (const t of tags) if (!before.has(t)) vocab[t] = (vocab[t] || 0) + 1
+        }
+        return { ...prev, files: { ...prev.files, ...res.files }, vocabulary: vocab }
+      })
+      return true
+    } catch (err) {
+      setError(err.message)
+      return false
+    }
+  }, [setError])
+
+  const localCounts = useMemo(() => {
+    const c = {}
+    for (const tags of Object.values(info.files || {})) for (const t of tags) c[t] = (c[t] || 0) + 1
+    return c
+  }, [info.files])
+
+  return { info, edit, localCounts }
+}
+
+/** Text field with autocomplete from the vocabulary. Enter adds (comma separates several),
+ *  ↑↓ pick a suggestion, Tab completes, Esc leaves. Keys never reach the Aligner hotkeys. */
+function TagInput({
+  vocabulary, localCounts, exclude, onAdd, onBackspaceEmpty, inputRef, disabled,
+  placeholder, label, dropUp = false, autoFocus = false,
+}) {
+  const [text, setText] = useState('')
+  const [open, setOpen] = useState(false)
+  const [hi, setHi] = useState(-1)
+  const listId = `tag-suggest-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
+  const segments = text.split(/[,;]/)
+  const query = segments[segments.length - 1].trim().toLowerCase().replace(/\s+/g, '_')
+  const head = segments.slice(0, -1).join(',')
+  const typed = useMemo(() => new Set(splitTagInput(head)), [head])
+  const suggestions = useMemo(() => {
+    const ex = new Set([...(exclude || []), ...typed])
+    return rankTags(vocabulary, localCounts, ex, query)
+  }, [vocabulary, localCounts, exclude, typed, query])
+  const showList = open && !disabled && suggestions.length > 0
+
+  const commit = async (raw) => {
+    const tags = splitTagInput(raw)
+    if (!tags.length) return
+    setHi(-1)
+    // Keep the text when the save is refused, so nothing typed is lost.
+    if ((await onAdd(tags)) !== false) setText('')
+  }
+  const withSegment = (tag) => [...segments.slice(0, -1), tag].join(', ')
+
+  const onKeyDown = (e) => {
+    e.stopPropagation()
+    const k = e.key
+    if (k === 'Escape') {
+      e.preventDefault()
+      setOpen(false)
+      e.currentTarget.blur()
+    } else if (k === 'ArrowDown' && suggestions.length) {
+      e.preventDefault()
+      setOpen(true)
+      setHi((h) => Math.min(suggestions.length - 1, h + 1))
+    } else if (k === 'ArrowUp' && suggestions.length) {
+      e.preventDefault()
+      setHi((h) => Math.max(-1, h - 1))
+    } else if (k === 'Tab' && showList && query) {
+      e.preventDefault()
+      setText(withSegment(suggestions[Math.max(0, hi)].tag))
+    } else if (k === 'Enter') {
+      e.preventDefault()
+      if (showList && hi >= 0 && suggestions[hi]) commit(withSegment(suggestions[hi].tag))
+      else commit(text)
+    } else if (k === 'Backspace' && !text && onBackspaceEmpty) {
+      e.preventDefault()
+      onBackspaceEmpty()
+    }
+  }
+
+  return (
+    <div className={`tag-input${dropUp ? ' drop-up' : ''}`}>
+      <input
+        ref={inputRef}
+        type="text"
+        value={text}
+        disabled={disabled}
+        placeholder={placeholder}
+        title={label}
+        aria-label={label}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={showList}
+        aria-controls={listId}
+        aria-activedescendant={showList && hi >= 0 ? `${listId}-${hi}` : undefined}
+        autoComplete="off"
+        spellCheck={false}
+        autoFocus={autoFocus}
+        onChange={(e) => { setText(e.target.value); setOpen(true); setHi(-1) }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onKeyDown={onKeyDown}
+        onKeyUp={(e) => e.stopPropagation()}
+      />
+      {showList && (
+        <ul className="tag-suggest" id={listId} role="listbox" aria-label="Tag suggestions">
+          {suggestions.map((s, i) => (
+            <li
+              key={s.tag}
+              id={`${listId}-${i}`}
+              role="option"
+              aria-selected={i === hi}
+              title={`${s.tag} — ${s.here ? `${s.here} here, ` : ''}${s.total} in library and folder`}
+              onMouseDown={(e) => { e.preventDefault(); commit(withSegment(s.tag)) }}
+              onMouseEnter={() => setHi(i)}
+            >
+              <span className="tag-suggest-name">{s.tag}</span>
+              <span className="tag-count">{s.here ? `${s.here} here` : s.total}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/** One tag. × removes it; a partial tag (some of the selection) also offers + to give it to all. */
+function TagChip({ tag, onRemove, removeTitle, onAddAll, addTitle, count, total, muted, title }) {
+  const partial = total != null && count < total
+  return (
+    <span
+      className={`tag-chip${muted ? ' muted' : ''}${partial ? ' partial' : ''}`}
+      title={title || (partial ? `${tag} — on ${count} of ${total}` : tag)}
+    >
+      <span className="tag-chip-name">{tag}</span>
+      {partial && <span className="tag-chip-count">{count}/{total}</span>}
+      {partial && onAddAll && (
+        <IconBtn icon={<IconAdd />} title={addTitle} label={addTitle} onClick={onAddAll} />
+      )}
+      {onRemove && (
+        <IconBtn icon={<IconClose />} title={removeTitle} label={removeTitle} onClick={onRemove} />
+      )}
+    </span>
+  )
+}
+
+/** Original tab: the current file's tags, an input (T) and the folder's own tags (read-only). */
+function TagStrip({ tagState, filename, inputRef }) {
+  const { info, edit, localCounts } = tagState
+  const tags = useMemo(() => (filename && info.files?.[filename]) || [], [info.files, filename])
+  const unavailable = !info.loading && !info.available
+  const exclude = useMemo(() => new Set(tags), [tags])
+  return (
+    <div className="tag-strip" role="group" aria-label="Montage tags for this file">
+      <span
+        className="tag-strip-label"
+        title={info.sidecar ? `Montage tags, saved in ${info.sidecar}` : 'Montage tags (montage.json)'}
+      >
+        <IconTag />
+        Tags
+      </span>
+      <TagInput
+        inputRef={inputRef}
+        vocabulary={info.vocabulary}
+        localCounts={localCounts}
+        exclude={exclude}
+        disabled={unavailable || info.loading || !filename}
+        dropUp
+        placeholder={unavailable ? 'Tags unavailable' : 'Add tag (T)'}
+        label="Add tags to this file (T) — Enter adds, comma separates, Esc leaves"
+        onAdd={(add) => edit([filename], add, [])}
+        onBackspaceEmpty={tags.length ? () => edit([filename], [], [tags[tags.length - 1]]) : undefined}
+      />
+      <div className="tag-chips">
+        {tags.map((t) => (
+          <TagChip
+            key={`t-${t}`}
+            tag={t}
+            removeTitle={`Remove tag “${t}”`}
+            onRemove={() => edit([filename], [], [t])}
+          />
+        ))}
+        {(info.folder_tags || []).map((t) => (
+          <TagChip
+            key={`f-${t}`}
+            tag={t}
+            muted
+            title={`${t} — folder tag in montage.json (applies to every file here)`}
+          />
+        ))}
+        {unavailable && (
+          <span className="tag-status" title={info.error || ''}>
+            {info.error || 'Tags unavailable'}
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Arrange tab: the multi-selection's tags (all / some), remove from all, add to all. */
+function ArrangeTagsPanel({ tagState, files, open, setOpen, rootRef }) {
+  const { info, edit, localCounts } = tagState
+  const n = files.length
+  const unavailable = !info.loading && !info.available
+  const rows = useMemo(() => {
+    const c = {}
+    for (const f of files) for (const t of info.files?.[f] || []) c[t] = (c[t] || 0) + 1
+    // Alphabetical, so adding or removing a tag never reorders the chips under the pointer.
+    return Object.entries(c).sort((a, b) => a[0].localeCompare(b[0]))
+  }, [files, info.files])
+  const onAll = useMemo(() => new Set(rows.filter(([, c]) => c === n).map(([t]) => t)), [rows, n])
+  const what = n === 1 ? '1 selected' : `${n} selected`
+  return (
+    <div className="image-facts tags-panel" ref={rootRef}>
+      <button
+        type="button"
+        className="facts-toggle"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        title={`Tags of the ${what} (T)`}
+        aria-label={`Tags of the ${what} (T)`}
+      >
+        <span className="facts-role">Tags</span>
+        <span>{what}</span>
+        <span className="facts-caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
+      </button>
+      {open && (
+        <div className="facts-panel tags-facts-panel">
+          <div>
+            <div className="panel-section-label">On the {what}</div>
+            <div className="tag-chips wrap">
+              {rows.map(([t, c]) => (
+                <TagChip
+                  key={t}
+                  tag={t}
+                  count={c}
+                  total={n}
+                  title={c === n ? `${t} — on all ${what}` : `${t} — on ${c} of ${n}`}
+                  addTitle={`Add “${t}” to all ${what}`}
+                  onAddAll={() => edit(files, [t], [])}
+                  removeTitle={`Remove “${t}” from all ${what}`}
+                  onRemove={() => edit(files, [], [t])}
+                />
+              ))}
+              {!rows.length && <span className="muted">{unavailable ? '—' : 'No tags yet'}</span>}
+            </div>
+          </div>
+          <div>
+            <div className="panel-section-label">Add to all</div>
+            <TagInput
+              vocabulary={info.vocabulary}
+              localCounts={localCounts}
+              exclude={onAll}
+              disabled={unavailable || info.loading || !n}
+              autoFocus
+              placeholder={unavailable ? 'Tags unavailable' : 'Tag, tag…'}
+              label={`Add tags to all ${what} — Enter adds, comma separates, Esc closes`}
+              onAdd={(add) => edit(files, add, [])}
+            />
+          </div>
+          {unavailable && <div className="tag-status" role="alert">{info.error || 'Tags unavailable'}</div>}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function Aligner({ session, setSession, batchMode, onFinished, theme = 'dark', onToggleTheme, onOpenHelp }) {
   const [tab, setTab] = useState('original')
   const [pending, setPending] = useState(null)
@@ -2382,6 +2707,9 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   const arrangeAnchorRef = useRef(null)
   const [arrangeDragging, setArrangeDragging] = useState(null)
   const [arrangeMenuOpen, setArrangeMenuOpen, arrangeMenuRef] = useDismissableOpen(false)
+  const [tagsOpen, setTagsOpen, tagsMenuRef] = useDismissableOpen(false)
+  const tagInputRef = useRef(null)
+  const tagState = useMontageTags(session, setError)
   const workspaceRef = useRef(null)
   const colsRef = useRef(cols)
   const dragOrigin = useRef(cols)
@@ -2432,6 +2760,12 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   }, [tab, session.current_idx])
 
   const ids = useMemo(() => session.images.map((im) => im.filename), [session])
+  const arrangeTagFiles = useMemo(() => {
+    const names = session.images.map((im) => im.filename).filter((n) => arrangeSelected.has(n))
+    if (names.length) return names
+    const cur = session.images[session.current_idx]?.filename
+    return cur ? [cur] : []
+  }, [session, arrangeSelected])
 
   const apply = (next) => {
     setSession(next)
@@ -2793,6 +3127,10 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       else if (k === 'h' || k === 'H') {
         e.preventDefault()
         await homeFocal()
+      } else if (k === 't' || k === 'T') {
+        e.preventDefault()
+        if (tab === 'arrange') setTagsOpen(true)
+        else tagInputRef.current?.focus()
       } else if (k === 'r' || k === 'R') setResetOpen(true)
       else if (k === 'g' || k === 'G') {
         e.preventDefault()
@@ -3136,6 +3474,13 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
               disabled={arrangeBusy}
               onClick={() => runAutoArrange('faces')}
             />
+            <ArrangeTagsPanel
+              tagState={tagState}
+              files={arrangeTagFiles}
+              open={tagsOpen}
+              setOpen={setTagsOpen}
+              rootRef={tagsMenuRef}
+            />
             <div className="image-facts arrange-menu" ref={arrangeMenuRef}>
               <button
                 type="button"
@@ -3225,6 +3570,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
               onError={(msg) => setError(msg)}
             />
           )}
+          <TagStrip tagState={tagState} filename={img?.filename} inputRef={tagInputRef} />
         </div>
       )}
 
@@ -3394,6 +3740,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             <Hotkey kbd="Enter" label="Save" onClick={async () => { try { await confirmPt(focalFromImage(img, pending)) } catch (err) { setError(err.message) } }} />
             <Hotkey kbd="Space" label="Skip" onClick={() => step(1)} />
             <Hotkey kbd="D" label="Duplicate" onClick={() => duplicateCurrent().catch((err) => setError(err.message))} />
+            <Hotkey kbd="T" label="Tag" title="Add tags to this file (T)" onClick={() => tagInputRef.current?.focus()} />
           </>
         )}
         <Hotkey kbd="X" label="Discard" title="Discard (X, or Shift+middle-click)" danger onClick={() => discardCurrent().catch((err) => setError(err.message))} />
@@ -3457,6 +3804,9 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
               onClick={() => previewCompareRef.current?.stepNeighbor?.(0.1)}
             />
           </>
+        )}
+        {tab === 'arrange' && (
+          <Hotkey kbd="T" label="Tags" title="Tags of the selection (T)" onClick={() => setTagsOpen(true)} />
         )}
         {tab === 'arrange' && (
           <Hotkey

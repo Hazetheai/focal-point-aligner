@@ -881,6 +881,114 @@ button.hotkey.danger:hover:not(:disabled) { background: var(--red-wash); border-
 .progress { height: 4px; background: var(--field); border: 1px solid var(--edge); overflow: hidden; }
 .progress > div { height: 100%; background: var(--amber); }
 
+/* ------------------------------------------------------------------ Montage tags (montage.json) */
+/* Original: one fixed-height row under the stage. The input keeps its place; chips scroll
+   sideways after it, so adding or removing a tag never moves anything else. */
+.tag-strip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) var(--space-3);
+  background: var(--bg1);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.tag-strip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.tag-input { position: relative; flex: 0 0 220px; min-width: 0; }
+.tag-input input { width: 100%; font: 12px var(--mono); }
+.tag-suggest {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  left: 0;
+  z-index: var(--layer-overlay);
+  min-width: 100%;
+  max-width: 360px;
+  max-height: 288px;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-1) 0;
+  list-style: none;
+  background: var(--bg1);
+  border: 1px solid var(--edge);
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
+}
+.tag-input.drop-up .tag-suggest { top: auto; bottom: calc(100% + var(--space-1)); }
+.tag-suggest li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--hit-target);
+  padding: 0 var(--space-2);
+  font: 12px var(--mono);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tag-suggest li[aria-selected="true"] { background: var(--bg3); outline: 1px solid var(--blue); outline-offset: -1px; }
+.tag-suggest li:hover { background: var(--bg3); }
+.tag-suggest-name { overflow: hidden; text-overflow: ellipsis; }
+.tag-count { flex: none; color: var(--faint); font-size: 11px; }
+.tag-chips {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+  height: var(--hit-target);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+.tag-chips.wrap { flex-wrap: wrap; height: auto; max-height: 232px; overflow: auto; }
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: var(--hit-target);
+  padding-left: var(--space-2);
+  background: var(--bg2);
+  border: 1px solid var(--edge);
+  border-radius: var(--r);
+  color: var(--text);
+  font: 12px var(--mono);
+  white-space: nowrap;
+}
+.tag-chip.partial { border-style: dashed; color: var(--dim); }
+.tag-chip.muted { padding-right: var(--space-2); background: transparent; border-style: dashed; color: var(--dim); }
+.tag-chip-count { margin-left: var(--space-1); color: var(--faint); font-size: 11px; }
+.tag-chip .icon-btn {
+  width: 28px;
+  height: 30px;
+  min-width: 0;
+  min-height: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--dim);
+}
+.tag-chip .icon-btn svg { width: 12px; height: 12px; }
+.tag-chip .icon-btn:hover:not(:disabled) { background: var(--bg3); border-color: transparent; color: var(--text); }
+.tag-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--red); font-size: 12px; }
+/* Arrange: popover from the action bar. No overflow clip on the panel itself, so the
+   suggestion list can hang below the input. */
+.action-bar .tags-panel .facts-panel { right: 0; left: auto; }
+.tags-facts-panel { display: flex; flex-direction: column; gap: var(--space-3); min-width: 320px; max-width: min(440px, 90vw); }
+.tags-facts-panel > div { display: block; grid-template-columns: none; }
+.tags-facts-panel .tag-input { flex: none; width: 100%; }
+.tags-facts-panel .tag-status { white-space: normal; overflow-wrap: anywhere; }
+
 /* Notices float in their own layer, so they never push the layout. */
 .toast {
   position: fixed;

@@ -9,6 +9,7 @@ Hotkeys are **tab-scoped**: only the chips shown for the current tab do anything
 | ← → | Navigate (Preview can Wrap) |
 | X / Shift+middle click | Discard |
 | D | Duplicate (Original) |
+| T | Original: type tags for this file · Arrange: Tags popover for the selection |
 | Del | Clear focal (images) / clear all keyframes (videos) |
 | H / G / I | Home focal+scale / Grid / Mask |
 | C | Compare (Preview) |
@@ -19,3 +20,5 @@ Hotkeys are **tab-scoped**: only the chips shown for the current tab do anything
 | R / E / Esc | Reset / Export / Opener |
 
 Discard, Del, and Reset use destructive styling in the hotkey bar.
+
+While you type in a tag field the other hotkeys are off: **Enter** adds the tag (commas add several), **↑ ↓** pick a suggestion, **Tab** completes it, **Backspace** in an empty field removes the last tag, **Esc** leaves the field. Esc on an open popover closes only the popover.

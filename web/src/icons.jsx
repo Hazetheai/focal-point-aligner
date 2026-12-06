@@ -36,6 +36,10 @@ const P = {
   fixExt: <g><path d="M5 2.5h6.5L15 6v4M11.5 2.5V6H15M5 2.5v15h5" /><path d="M11.5 15l2 2 4-4.5" /></g>,
   play2: <path d="M6 4.5v11l9-5.5z" fill="currentColor" stroke="none" />,
   close: <path d="M5 5l10 10M15 5L5 15" />,
+  // Tag: a label with a hole (Montage tags in montage.json).
+  tag: <g><path d="M3 3.5h6.5l7.5 7.5-6 6-8-7.5z" /><circle cx="6.5" cy="7" r="1.2" /></g>,
+  // Add to all: a plus (give every selected item this tag).
+  add: <path d="M10 4v12M4 10h12" />,
   // Arrange views
   viewOriginal: <g><path d="M3 4.5h14v11H3z" /><path d="M3 13l4-4 3 3 2-2 5 5" /></g>,
   viewAligned: <g><path d="M3 4.5h14v11H3z" /><path d="M10 7.5v5M7.5 10h5" /></g>,
@@ -117,3 +121,5 @@ export const IconMerge = named('merge')
 export const IconMove = named('move')
 export const IconFixExt = named('fixExt')
 export const IconClose = named('close')
+export const IconTag = named('tag')
+export const IconAdd = named('add')

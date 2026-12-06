@@ -17,6 +17,7 @@ Workflow:
 5. **E** / Export writes `{idx:04d}.jpg` for images and `{idx:04d}.mp4` for videos (ffmpeg required for video; live SSE progress; focals JSON is kept).
 6. **Esc** (or Done) returns to the opener; in batch mode it opens the next pending folder.
 7. Original **D** duplicates the current media on disk (`name__dup.ext`) and inserts it after the current index with the same focal/crop settings (videos deepcopy keyframes).
+8. **Tags** (Montage `montage.json`): Original has a tag row under the stage (**T** focuses its input); Arrange has a **Tags** popover on the action bar for the multi-selection. See "Tags (montage.json)".
 
 ## One command for the GUI
 
@@ -81,6 +82,20 @@ Opener **Browse** buttons open a native **folder** picker (via `POST /dialog/fol
 - `document.documentElement[data-theme]` drives CSS variables in `web/src/index.css` (surfaces, panels/popovers, danger/error reds, checkerboard, wells). Early boot script in `web/index.html` avoids FOUC.
 - Primary / accent-selected buttons use light text; secondary buttons keep theme text color. Destructive hotkeys (Discard, Del, Reset) use `--error` / `--danger-surface`.
 
+## Tags (montage.json)
+
+Montage (`toolkit/montage`, TouchDesigner player) builds its media library from one `montage.json` per media folder; its scanner and CLI tagger are `bridge/library.py` there (`load_sidecar`, `edit_tags`, `write_json_atomic`). `tags.py` writes the same file so tags added while aligning flow into Montage and on to Resolve. Keep it compatible with `library.py`.
+
+- File: `<input_folder>/montage.json` (the folder the session has open, beside `focal_points.json`). Format `{"_meta": {"format": "montage.sidecar", "version": 0}, "tags": [folder tags], "assets": {"<filename>": {"tags": [...], ...}}}`. Keys are plain filenames.
+- Tags: lowercase, inner whitespace → `_`, sorted + unique; `( ) & | !` refused (Montage query syntax); input splits on `,` / `;` (Resolve keyword separators). An asset entry left empty is removed; every other key (`sound`, `relations`, `thread`, `note`, `resolve*`, top-level keys) is preserved. Folder-level `tags` are shown read-only (dashed chips), never edited here.
+- Writes: atomic (`.montage.json.tmp<pid>` in the same folder → `os.replace`), `indent=1, sort_keys=True`; only when a tag set changed; one module lock serialises edits.
+- Refusals: a sidecar that exists but cannot be read / parsed, or is a Dropbox online-only file (`st_flags & SF_DATALESS 0x40000000`, never opened), raises `SidecarError`: `GET /tags` answers `available: false` + `error`, `POST /tags` answers **409** and nothing is written (replacing it would wipe its tags).
+- File operations keep keys in step: `batch.fix_media_extensions` moves entries with `rename_keys` (and refuses the folder, with `error`, when its sidecar is unreadable, so tags are never orphaned); `duplicate_current` copies the entry with `copy_key` minus the Resolve sync keys (`resolve`, `resolve_sent`, `resolve_stale`). Discard leaves the entry. Merge does not carry sidecars (it does not carry `focal_points.json` either).
+- Vocabulary (autocomplete): this folder's file + folder tags plus Montage's library index `assets[].tags` (without tags containing `:` and `offline` / `discarded`), cached per mtime. Index path: env `FPA_MONTAGE_INDEX` > pref `montage_index` > default `~/Library/CloudStorage/Dropbox/_software/touchdesigner/toolkit/montage/library/index.json`; empty value disables; missing / online-only / unreadable is skipped silently.
+- API: `GET /tags` → `{available, error, folder_tags, files: {name: [tags]}, vocabulary: {tag: count}, sidecar}`; `POST /tags {files, add, remove}` → `{files: {name: [tags]}}` (400 for bad tags / names outside the session, 409 unreadable sidecar). Vite proxies `/tags`.
+- UI: `TagStrip` (Original, fixed-height row under the stage, input never moves, chips scroll sideways; Backspace in an empty input removes the last tag), `ArrangeTagsPanel` (popover; chips alphabetical so clicks never land on a reordered chip; `n/N` + **+** for tags on some of the selection), `TagInput` (autocomplete list is absolute; key events stop at the input so Enter / Space / arrows / X / D… never reach the Aligner hotkeys; Esc blurs). Esc on any `useDismissableOpen` popover closes only the popover (it no longer also returns to the opener).
+- Tests: `tests/test_tags.py`.
+
 ## AutoArrange & history
 
 - `arrange_auto.py`: color (HSV white/gray/black + hue buckets), depth (ONNX Runtime CPU + Depth-Anything ONNX cached in `.fpa_models/`), lead ORB match (uses **selected** image as lead), faces (YuNet / `FaceDetectorYN`, L→R by face center).
@@ -127,7 +142,7 @@ Opener **Browse** buttons open a native **folder** picker (via `POST /dialog/fol
 | `scripts/build_windows.ps1` | Unsigned Tauri Windows NSIS build |
 | `scripts/pack_windows_portable.ps1` | Portable zip: exe + Python + venv for sharing |
 | `docs/user/` | End-user Help guides (Tauri resources + `web/public/docs/user`) |
-| `api/app.py` | FastAPI: session, focals, navigate, discard, order, export SSE, media, batch/merge, import, arrange, dialogs |
+| `api/app.py` | FastAPI: session, focals, navigate, discard, order, export SSE, media, batch/merge, import, arrange, tags, dialogs |
 | `web/src/Opener.jsx` | Single / Batch / Import, size presets, merge/move, import naming pattern |
 | `web/src/Aligner.jsx` | Original / Preview / Arrange, AutoArrange, slots, nav dots, hotkeys |
 | `web/src/Help.jsx` | In-app Help viewer (markdown from docs/user) |
@@ -139,6 +154,7 @@ Opener **Browse** buttons open a native **folder** picker (via `POST /dialog/fol
 | `arrange_auto.py` | Color / depth / lead-match / faces sort helpers |
 | `aligner_core.py` | **UI-free core** — state, persistence, crop, discard, reorder, export |
 | `batch.py` | **UI-free batch** — discovery, done-detection, `merge_folders()`, `move_aligned_outputs()` |
+| `tags.py` | **UI-free Montage tags** — `montage.json` read / edit / rename / copy, library vocabulary |
 | `cli.py` / `focalpoint` | CLI over the core |
 | `src-tauri/` | Tauri 2 shell (macOS + Windows; spawns FastAPI from project venv) |
 
@@ -178,9 +194,9 @@ Montage (TouchDesigner player, `toolkit/montage` in Dropbox; `MontageEngine.py` 
 
 ## Keyboard
 
-`Enter` save+next (Original) / commit draft (Preview when dirty) · `Space` skip (Original) / play·pause (Preview video) · `←→` navigate (no wrap) · `X` / **Shift+MMB** discard · `D` duplicate (Original) · `Del` clear focal (images) / clear all keyframes (videos) · `P` preview · `O` orientation · `A` arrange · `H` home focal+scale · `G` grid · `I` mask · `R` reset · `E` export · `Esc` opener / next batch · Preview `<` / `,` previous neighbor · `>` / `.` next neighbor (clamped) · Arrange `0`–`6` slots · `C` compare slots.
+`Enter` save+next (Original) / commit draft (Preview when dirty) · `Space` skip (Original) / play·pause (Preview video) · `←→` navigate (no wrap) · `X` / **Shift+MMB** discard · `D` duplicate (Original) · `T` tag input (Original) / Tags popover (Arrange) · `Del` clear focal (images) / clear all keyframes (videos) · `P` preview · `O` orientation · `A` arrange · `H` home focal+scale · `G` grid · `I` mask · `R` reset · `E` export · `Esc` opener / next batch · Preview `<` / `,` previous neighbor · `>` / `.` next neighbor (clamped) · Arrange `0`–`6` slots · `C` compare slots.
 
-Hotkey chips are **tab-scoped**: Original shows save/duplicate/grid/mask/home; Preview shows Enter·Commit (when draft dirty and not comparing), Space·Play/Pause (videos), Compare (C), and `<`/`>` neighbor; Arrange shows slot digits. Keys that are not shown for the current tab do nothing. Discard / Del / Reset use `.hotkey.danger` styling.
+Hotkey chips are **tab-scoped**: Original shows save/duplicate/tag/grid/mask/home; Preview shows Enter·Commit (when draft dirty and not comparing), Space·Play/Pause (videos), Compare (C), and `<`/`>` neighbor; Arrange shows slot digits and T·Tags. Keys that are not shown for the current tab do nothing. Discard / Del / Reset use `.hotkey.danger` styling.
 Preview can toggle **Wrap** so ←→ loop the list; with Wrap off, navigation stops at the ends.
 
 Mouse on Original: left click/drag pending · wheel crop size · left double save+next · right click center pending · right double center save+next · Shift+middle discard · **H** home.
@@ -238,6 +254,7 @@ Mouse on Preview: left-drag pan focal · middle-drag or wheel zoom · Flip X (up
 - `tests/test_keyframes.py` — ease/lerp, keyframe seed/persist, trim clamp, AutoArrange uses `in_frame`, `.hap` extension.
 - `tests/test_vfr_frames.py` — builds a VFR clip; frame n is the n-th decoded frame for extract / iterate / ffmpeg pipe / MP4 export; `fps` is the average rate (skips without ffmpeg).
 - `tests/test_extensions.py` — content sniffing, downloads named from contents, fix-extensions keeps focals, tree skips `_aligned`, API endpoint.
+- `tests/test_tags.py` — `montage.json` format, other keys preserved, atomic write, refuses unreadable / online-only, rename + duplicate key moves, vocabulary + index path override, `/tags` routes.
 - Run: `./venv/bin/python -m pytest tests/ -v`
 
 ## Building
