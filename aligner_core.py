@@ -1294,6 +1294,8 @@ class FocalPointAlignerCore:
         self.preview_dirty = set()
         self._cancel_preview_generation = False
         self._preview_generation_lock = threading.Lock()
+        # Saves come from the request thread and from preview threads: one at a time.
+        self._save_lock = threading.RLock()
 
         # Arrangement history: "original" + "1".."6" filename lists
         self.arrangements = {}
@@ -2251,6 +2253,10 @@ class FocalPointAlignerCore:
         return entry
 
     def save_focal_points(self):
+        with self._save_lock:
+            self._save_focal_points_locked()
+
+    def _save_focal_points_locked(self):
         stale_indices = [idx for idx in self.focal_points.keys() if idx >= len(self.image_files)]
         for idx in stale_indices:
             del self.focal_points[idx]
@@ -2314,7 +2320,10 @@ class FocalPointAlignerCore:
             }
         
         try:
-            tmp_path = self.json_path.with_suffix(".json.tmp")
+            # Own temp name per writer, so a save from another process never loses its file.
+            tmp_path = self.json_path.with_name(
+                f".{self.json_path.name}.tmp{os.getpid()}-{threading.get_ident()}"
+            )
             with open(tmp_path, 'w') as f:
                 json.dump(data, f, indent=2)
             tmp_path.replace(self.json_path)

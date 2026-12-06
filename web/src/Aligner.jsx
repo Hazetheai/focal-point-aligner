@@ -3899,6 +3899,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             icon={<IconHelp />}
             title="Help"
             label="Help"
+            data-tour="help"
             onClick={() => onOpenHelp?.('README.md')}
           />
           <IconBtn
@@ -3912,6 +3913,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             icon={<IconExport />}
             title="Export aligned media (E)"
             label="Export"
+            data-tour="export"
             disabled={exporting}
             onClick={() => { setExportOpen(true); setExportDone(false); setProgress(null); setExportError('') }}
           />
@@ -3919,6 +3921,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             icon={<IconDone />}
             title={batchMode ? 'Done — next folder (Esc)' : 'Done — back to opener (Esc)'}
             label="Done"
+            data-tour="done"
             onClick={onFinished}
           />
         </div>

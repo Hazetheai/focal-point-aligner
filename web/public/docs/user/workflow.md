@@ -1,62 +1,37 @@
-# Workflow
+# Step by step: your first set
 
-## Start: working directory and sets
+## 1. Pick where your work goes
 
-1. **Choose working directory**: where exports and focal data go.
-2. **Add folders** from anywhere (or **Add from URLs**). Each folder is a set; originals are never changed.
-3. Open a set, or **Work through** the sets that are not exported yet.
+On the start screen, press **Choose working directory** and pick (or create) an empty folder, for example *Aligned work* in your Documents. Everything the app makes goes in there. Your original pictures stay exactly as they are.
 
-Change the canvas size in the Aligner's **Size** menu (it is remembered per set). See [Working directory & import](import-batch.md).
+## 2. Add your pictures
 
-## Original
+Press **Add folders** and pick one or more folders of photos or videos. Each becomes a set in the list. You can also drag folders onto the window (desktop app), or download pictures with **Add from URLs**.
 
-- Left click / drag sets a pending focal; wheel grows or shrinks the crop box.
-- **Enter** or double-click saves and advances.
-- **X** or **Shift+middle-click** discards.
-- **D** duplicates the current item and inserts it after the current index (in a set from elsewhere this is a link in the working directory).
-- **K** (Place only): **Trim** — drag a box on the photo to keep only that part; double-click clears it.
-- Videos: scrubber under the stage sets work / in / out; **Shift+click** the track adds a keyframe.
-- **Tags** row under the stage: **T** jumps to the tag field, type a tag and press **Enter** (commas add several; suggestions come from this folder and the Montage library). **×** on a chip removes it. Dashed chips are folder tags (they apply to every file in the folder and are edited in `montage.json` itself). **Esc** leaves the field, then **Enter** saves the focal as usual.
+Got a folder with several subfolders? Pick the top folder: each subfolder becomes its own set.
 
-## Preview
+## 3. Open the set and set the size
 
-Aligned crop of the **same** image as Original.
+Click the set. In the action bar, **Size** sets the output size — for example *16:9 · 1920×1080* for video, or *1:1* for square posts. You can change it later; everything updates.
 
-- **Fill**: drag to pan the focal; middle-drag or wheel to zoom.
-- **Place**: drag to move the picture on the canvas (it snaps to edges, center and thirds; hold **Alt** to move freely); wheel or middle-drag scales it around the focal. **Fit**, **Fill size**, **1:1** and **Center** set the size in one click.
-- **Flip X** / **Flip Y**, Overlay neighbors, **Compare** (C), **Commit** (Enter when dirty).
-- Videos: **Play** / **Space** loops the trim with interpolated keyframes.
+## 4. Click a focal point on each picture
 
-## Arrange
+On **Original**, click the important spot. The white box shows the crop. Scroll to zoom. Press **Enter** to save and jump to the next picture.
 
-- Original / Aligned thumbs, Reverse, slots **0–6**, Zoom.
-- AutoArrange: Color / Depth / Lead / Faces on the action bar.
-- Drag thumbnails to reorder (multi-select with Cmd/Ctrl or Shift).
-- **Discarded** (trash count on the action bar) lists discarded files; the restore button brings one back at the end, with its focal and framing.
-- **Tags** popover on the action bar (or **T**): lists the tags of the selected thumbnails. A plain chip is on all of them; a dashed chip shows `n/N` and its **+** gives it to all. **×** removes a tag from all selected. Type in **Add to all** to tag the whole selection.
+- Not happy? Click again.
+- **H** puts the point back in the middle.
+- Picture not wanted? **X** discards it (you can bring it back from Arrange).
 
-## Framing: Fill or Place
+## 5. Check the result
 
-The **Framing** menu on the action bar (or **F**) switches the current item:
+Press **P** for **Preview**: the exact exported frame. Drag to nudge, scroll to zoom, **Enter** to save. Use the overlay buttons to check the picture lines up with its neighbours.
 
-- **Fill** (default): the picture covers the whole canvas with the focal in the middle; zoom stays inside the picture. Like *Fill* in Final Cut Pro or Figma, or CSS `object-fit: cover`.
-- **Place**: the picture keeps its shape and can sit anywhere on the canvas at any size; whatever it does not cover is transparent (checkerboard on screen). The focal is the anchor: it is where the picture is positioned and what it scales around. Switching from Fill keeps the current look, then you move and scale it on Preview.
-- **Trim** (K, on Original) masks a Place picture to a box, like *Crop* on a Figma image.
-- **Default for this set** in the same menu sets the framing of every item that has not chosen its own.
+## 6. Put them in order
 
-## Tags (Montage)
+Press **A** for **Arrange** and drag the thumbnails, or let **Color / Depth / Lead / Faces** sort them.
 
-Tags are saved in the set's `montage.json` (in a working directory: `.fpa/sets/<set>/montage.json`, next to `focal_points.json`), the file Montage reads to build its library; they travel on to Resolve from there. Tags are lowercase, spaces become `_`, and `( ) & | !` are not allowed. If `montage.json` cannot be read (damaged, or online-only in Dropbox) the tag field shows why and nothing is saved, so its tags are never overwritten; make the file available offline or fix it, then reopen the folder. **Fix extensions** and **Duplicate** carry a file's tags to its new name.
+## 7. Export
 
-## Export
+Press **E**, then **Landscape** (or **Portrait**). The files land in `<working directory>/<set>_aligned`. Press **Done** to go back to your sets.
 
-**E** or the Export button writes into `<working dir>/<set>_aligned/`:
-
-| | Fill | Place (transparent canvas) |
-|---|---|---|
-| Photo | `{idx:04d}.jpg` | `{idx:04d}.png` |
-| Video | `{idx:04d}.mp4` (H.264) | `{idx:04d}.mov` (HAP Alpha) |
-
-The dialog shows how many of each it will write. Focal data stays in the working directory.
-
-**Esc** (or Done) returns to the set list; while working through sets it opens the next one.
+Your progress is saved as you go: you can close the app and carry on later.

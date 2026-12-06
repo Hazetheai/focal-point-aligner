@@ -1,0 +1,58 @@
+// Longer explanations for Help level "High", keyed by a control's aria-label (or title).
+// Short and plain: what it is and when to use it. The control's own title is shown above.
+
+export const HELP_TEXT = {
+  // Start screen
+  'Choose working directory': 'Pick the folder where everything you make is saved: finished exports and your progress. Your original pictures are never changed.',
+  'Recent working directories': 'Go back to a working directory you used before.',
+  Help: 'The user guide, the on-screen tour, the help level and a setup check.',
+  'Add folders from anywhere as sets. They are only read, never changed.': 'Each folder becomes one row in the list below. Tick Subfolders as sets to give every subfolder its own row. You can pick several folders at once.',
+  'Download images from URL lists into the working directory as new sets': 'Paste web links to pictures, or pick a text file of links. Each list is downloaded into a new set.',
+  'Folder tools': 'Merge several sets into one, or fix files whose type does not match their name.',
+  'Open each set that is not exported yet, one after another': 'Opens the first unfinished set. When you press Done, the next one opens, until all are exported.',
+  'Refresh the set list': 'Look at the folders again, for example after adding pictures to one of them.',
+  // Aligner header
+  'Original: place the focal point (P toggles Preview)': 'Click the most important spot of the picture. The white box shows what will be kept.',
+  'Preview: the aligned crop (P)': 'The finished frame, exactly as it will be exported. Drag and scroll to fine-tune.',
+  'Arrange: export order (A)': 'Put the pictures in order. Exported files are numbered in this order.',
+  Export: 'Write the finished files into the set’s _aligned folder in the working directory.',
+  Done: 'Leave this set and go back to the list of sets. Your progress is saved.',
+  'Light mode': 'Switch to a light screen.',
+  'Dark mode': 'Switch to a dark screen.',
+  // Action bar
+  'Target size': 'The size of every exported picture. Pick a shape (16:9, 1:1 …) and a resolution. Changing it updates everything.',
+  'Framing: Fill covers the canvas, Place puts the picture anywhere on a clear canvas (F switches)': 'Fill: the picture covers the whole frame. Place: the picture keeps its shape and can sit anywhere on a transparent background.',
+  'Composition guides': 'Show a rule-of-thirds grid, or your own black-and-white mask, to help with composition.',
+  'Image details': 'Size, file type and where the file is stored.',
+  'Select a keyframe to edit': 'Jump to one of the clip’s keyframes to change its focal point or position.',
+  Duplicate: 'Add a copy of this picture right after it, to use it twice with different framing.',
+  Trim: 'Keep only part of the picture: drag a box over the part to keep. Double-click removes the trim. Works in Place framing.',
+  'Discarded items': 'Pictures you discarded. Bring one back with the arrow button; it keeps its focal point.',
+  // Preview
+  Compare: 'Flip between the saved framing and your new change, to see which is better.',
+  Commit: 'Save your change to the framing.',
+  'Flip X (upside down)': 'Mirror the picture top to bottom.',
+  'Flip Y (left ↔ right)': 'Mirror the picture left to right.',
+  'Zoom out': 'Show more of the picture (Place: make it smaller).',
+  'Zoom in': 'Show less of the picture, larger (Place: make it bigger).',
+  Fit: 'Make the whole picture fit inside the frame and center it.',
+  'Fill size': 'Make the picture just cover the frame and center it.',
+  'Actual size': 'Show the picture pixel for pixel, without resizing.',
+  Center: 'Move the picture to the middle of the frame.',
+  'Previous overlay': 'Fade in the previous picture on top, to check they line up. Click again for more.',
+  'Next overlay': 'Fade in the next picture on top, to check they line up. Click again for more.',
+  'Clear overlay': 'Hide the faded neighbour picture.',
+  Play: 'Play the trimmed part of the clip with its movement.',
+  Pause: 'Stop playback on this frame.',
+  'Wrap on': 'Arrow keys loop from the last picture back to the first. Click to stop at the ends.',
+  'Wrap off': 'Arrow keys stop at the first and last picture. Click to loop instead.',
+  // Arrange
+  'Original view': 'Show thumbnails of the original pictures.',
+  'Aligned view': 'Show thumbnails of the finished frames.',
+  'Reverse order': 'Turn the current order around.',
+  Color: 'Sort by colour: whites, greys and blacks, then by hue.',
+  Depth: 'Sort from near to far, judged from the picture. The first run downloads a small model.',
+  Lead: 'Sort by how similar each picture is to the selected one.',
+  Faces: 'Sort by where faces are, from left to right.',
+  'AutoArrange info': 'What each sorting method does.',
+}

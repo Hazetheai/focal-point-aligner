@@ -1,38 +1,44 @@
-# Troubleshooting
+# Something not working?
 
-## API / ports
+Start with **Check setup** above: it tests what the app needs and tells you what to fix.
 
-- Dev API listens on **8765**; Vite on **5173**.
-- If the UI cannot reach the API, stop other processes on those ports and run `npm run dev` again (Windows: PowerShell, not WSL).
-- Confirm the venv works: `./venv/bin/python -m api.app` (macOS/Linux) or `venv\Scripts\python -m api.app` (Windows).
+## The app will not open (Mac)
 
-## Desktop app cannot find the project
+The app is not signed by Apple, so the first time macOS may say it *cannot be opened*. In Finder, **right-click** the app → **Open** → **Open**. After that it opens normally.
 
-The Tauri app expects this checkout + `./venv`.
+## Windows says "Windows protected your PC"
 
-- Launch via `./scripts/open-app.sh` (macOS) or `.\scripts\open-app.ps1` (Windows), which set `FPA_ROOT`.
-- Or set `FPA_ROOT` to the repo path and optionally `FPA_PYTHON` to the venv Python.
+Click **More info** → **Run anyway**. This appears once because the app is not signed.
 
-## macOS Gatekeeper
+## "Cannot reach the app" / the start screen stays empty
 
-Unsigned builds: Finder → right-click the `.app` → **Open** the first time.
+The app runs a small helper program in the background. Close the app completely and open it again. If it keeps happening, run **Check setup** and send the result to whoever set the app up for you.
 
-## Windows SmartScreen
+## Videos do not export, or will not show
 
-Unsigned NSIS installers may show “Windows protected your PC”. Use **More info** → **Run anyway** if you built the installer yourself.
+Videos need a free program called **ffmpeg**.
 
-## Video / ffmpeg
+- Mac: install [Homebrew](https://brew.sh), then run `brew install ffmpeg` in Terminal.
+- Windows: install ffmpeg and add it to the PATH (or ask whoever set up the app).
 
-Export and some codecs need system **ffmpeg** on `PATH`. Install it, reopen the terminal / app, and retry.
+Restart the app afterwards. **Check setup** shows whether it is found.
 
-## Missing Python packages
+## A set says its folder is missing
 
-```bash
-./venv/bin/pip install -r requirements.txt
-```
+The folder was moved, renamed, or is on a drive that is not connected. Reconnect the drive, or remove the set (×) and add the folder again from its new place — your work is kept.
 
-Windows:
+## Tags are greyed out
 
-```bat
-venv\Scripts\pip install -r requirements.txt
-```
+The set's tag file cannot be read. With Dropbox, it is probably *online-only*: right-click it in Finder → **Make available offline**, then reopen the set.
+
+## A picture is the wrong way round
+
+Pictures are shown the way the camera recorded them. Use the **Flip** buttons on Preview to mirror one.
+
+## Depth sorting is slow the first time
+
+**Depth** downloads a small model the first time you use it. After that it is quick.
+
+## Still stuck?
+
+Open the **Developer** tab of this window for technical details, or share the **Check setup** result.

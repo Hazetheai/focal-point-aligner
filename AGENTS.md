@@ -41,7 +41,8 @@ Opener pickers use `POST /dialog/folder` (`multiple: true` → osascript "with m
 - `./scripts/open-app.sh` / `.\scripts\open-app.ps1` set `FPA_ROOT` and open the built app
 - First open: macOS Finder → right-click → **Open** (Gatekeeper); Windows may show SmartScreen (unsigned)
 - Dev/checkout shell embeds the web UI and spawns project venv Python `-m api.app` (needs this checkout + venv, or `FPA_ROOT` / `FPA_PYTHON`); portable zip embeds its own `venv` next to the exe
-- User docs: `docs/user/` bundled as Tauri resources; native **Help** menu emits `open-docs`; `web/src/Help.jsx` viewer (+ Help button in browser)
+- Engine lifecycle (`src-tauri/src/lib.rs`): the shell passes `FPA_PARENT_PID`, and `api.app.exit_with_parent()` exits the engine when the app process ends (even a crash / force quit). On quit the shell also kills it (`RunEvent::Exit`; managed state is not dropped). At start, if port 8765 answers `/health` with `pid` + `root` of this same checkout, the leftover engine is stopped first; anything else on the port is left alone (logged).
+- User docs: `docs/user/` bundled as Tauri resources; native **Help** menu emits `open-docs`; `web/src/Help.jsx` viewer (+ Help button in browser). See "Help, help levels, tour"
 - Dev shell: `npm run desktop`
 
 ## Working directory (`project.py`)
@@ -113,6 +114,15 @@ Vocabulary follows editors (FCP Spatial Conform Fit/Fill + Transform, Figma Fill
 - Aligner layout: header bar (file meta · tabs · Export/Done) → action bar (`left tools | nav dots + page chips | right tools`) → main stage → bottom hotkey strip. Errors are a fixed `.toast`, not a row in the layout.
 - Opener layout: top bar (title · working-dir path · choose · menu with Recent / Help / theme) → sets panel (actions row, `.set-head`, `.set-row`s: name · source with link icon · media · focal · status chip · open / remove) → `.statusbar`. Dialogs (import, merge, fix) are overlays.
 
+## Help, help levels, tour
+
+- Pages: `docs/user/*.md`, plain language for non-technical users. **Guide** tab: `README.md` (Welcome), `screens.md`, `workflow.md`, `framing.md`, `import-batch.md`, `video-keyframes.md`, `keyboard.md`, `troubleshooting.md`. **Developer** tab: `developer.md`, `getting-started.md` (Install & build), About. The Tauri Help menu opens `README.md` / `keyboard.md` / `troubleshooting.md` / `about` by name, so keep those names. After editing, copy to `web/public/docs/user` (`rm -rf web/public/docs/user && cp -R docs/user web/public/docs/user`).
+- **Check setup** (`SetupCheck` in `Help.jsx`, shown under the title of `troubleshooting.md`): `GET /diagnostics` → `{version, status, checks: [{id, label, status ok|warn|error, detail, fix}], report}` (engine, OpenCV / NumPy / Pillow, ONNX Runtime, ffmpeg + libx264 + hap encoders, ffprobe, sorting models, working directory, Montage index). Copy result copies `report`. Vite proxies `/diagnostics`.
+- Help levels (`web/src/helpLevel.js`, localStorage `fpa-help-level`, event `fpa-help-level`; switch in the Help header): **High** explains every control at once, **Medium** = the browser's own `title` tooltips, **Low** = name only after 2.5 s. `HelpTips.jsx` (mounted once in `App.jsx`) lifts `title` off the hovered control into `data-fpa-title` for High / Low and draws `.help-tip`. High's explanation: `data-help` on the element, else `HELP_TEXT` (`web/src/helpText.js`) keyed by `aria-label`, `title`, or the label without a `: …` / `(…)` suffix. New controls only need a good `title` + `aria-label`; add a `HELP_TEXT` line when the title alone does not explain the purpose.
+- Tour (`Tour.jsx`, steps in `tourSteps.js`: `OPENER_TOUR`, `ALIGNER_TOUR`): started from Help → Take the tour (or the Opener's empty state) for the current screen. Steps target CSS selectors / `data-tour="…"` (`workdir`, `add-folders`, `add-urls`, `sets`, `work-through`, `help`, `export`, `done`); a step whose target is not on screen is skipped. While the tour or Help is open, no key reaches the app hotkeys (window capture listener stops propagation).
+- Folder naming in Add from URLs is a `<details class="naming">` with a chevron, a live example and a Customize cue.
+- Screenshots: `docs/user/img/*.webp` (2× WebP, numbered amber markers explained by the list under each picture). The viewer rewrites relative `img/…` to `/docs/user/img/…` (served from the web bundle, also in Tauri; the Tauri resource glob is `../docs/user/*.md` only) and opens a clicked picture full size (`.help-zoom`, Esc closes it first). Re-shoot after UI changes: `./venv/bin/python scripts/make_help_demo.py <dir>` (generated balloon pictures + a clip, three sets, `prefs.json`), run a copy on it (`FPA_PREFS=<dir>/prefs.json FPA_API_PORT=8775 ./venv/bin/python -m api.app` and `FPA_API_PORT=8775 FPA_WEB_PORT=5183 npm --prefix web run dev`), then `node scripts/capture_help_screens.mjs http://localhost:5183 docs/user/img <dir>` (headless Chrome over the DevTools protocol, no extra packages; markers and crops are defined per shot there) and re-sync `web/public/docs/user`.
+
 ## Theme
 
 - `web/src/theme.js` — `getThemePreference` / `resolveTheme` / `toggleTheme` / `initTheme`. Preference `light` | `dark` | `system` in `localStorage` key `fpa-theme`.
@@ -175,6 +185,7 @@ Montage (`toolkit/montage`, TouchDesigner player) builds its media library from 
 | `scripts/open-app.ps1` | Open latest Windows release exe with `FPA_ROOT` |
 | `scripts/release.sh` | Local unsigned macOS release into `releases/` |
 | `scripts/release.ps1` | Local unsigned Windows NSIS copy into `releases/` |
+| `scripts/make_help_demo.py` / `capture_help_screens.mjs` | Demo working directory + Help screenshots (`docs/user/img`) |
 | `build_macos.sh` | Unsigned Tauri macOS build |
 | `scripts/build_windows.ps1` | Unsigned Tauri Windows NSIS build |
 | `scripts/pack_windows_portable.ps1` | Portable zip: exe + Python + venv for sharing |
@@ -182,7 +193,9 @@ Montage (`toolkit/montage`, TouchDesigner player) builds its media library from 
 | `api/app.py` | FastAPI: session, focals, navigate, discard, order, export SSE, media, batch/merge, import, arrange, tags, dialogs |
 | `web/src/Opener.jsx` | Working directory + set list, add folders / URLs, merge, fix extensions, import naming |
 | `web/src/Aligner.jsx` | Original / Preview / Arrange, AutoArrange, slots, nav dots, hotkeys |
-| `web/src/Help.jsx` | In-app Help viewer (markdown from docs/user) |
+| `web/src/Help.jsx` | In-app Help viewer (Guide / Developer tabs, help level, Check setup) |
+| `web/src/HelpTips.jsx` / `helpLevel.js` / `helpText.js` | Help-level tooltips (High / Medium / Low) and their explanations |
+| `web/src/Tour.jsx` / `tourSteps.js` | On-screen tour for the Opener and the Aligner |
 | `web/src/theme.js` | Light / dark / system theme preference |
 | `web/src/icons.jsx` | Shared icon set (Animator/TDXFrame grid) |
 | `web/src/crop.js` | JS port of `compute_crop` / `compute_crop_frame` + keyframe ease/lerp |
@@ -203,6 +216,7 @@ Montage (`toolkit/montage`, TouchDesigner player) builds its media library from 
 - `completed: set[int]`, `auto_center_flags`, `image_dimensions`, `preview_dirty`.
 - `discarded: set[str]` — filenames.
 - `current_idx: int` — shared across Original / Preview / Arrange. Tab switches must not change it.
+- Saves (`save_focal_points`) come from the request thread and preview threads: serialised by `_save_lock`, each writer has its own temp file (`.focal_points.json.tmp<pid>-<thread>`) before `os.replace`.
 - `json_path` = `<state_folder>/focal_points.json` (`state_folder` defaults to `input_folder`; migrates from `<output_folder>/focal_points.json` once if needed, plain sessions only). Export cleanup does **not** delete it.
 - `framing: dict[int, dict]` (framing / place_x / place_y / trim per index; remapped with every other index dict), `default_framing`, `discarded_entries`.
 - Session images also expose `bytes`, `dpi`, `format`, `mode`, `megapixels`, `auto_center`, `focal_at_center`, `crop_scale`, `flip_h`, `flip_v`, `media_kind`, and for videos `fps` / `frame_count` / `duration_ms` / `in_frame` / `out_frame` / `work_frame` / `keyframes`.
@@ -288,7 +302,7 @@ The GUI uses the working directory; these rules still hold for `/batch*` and the
 
 - `tests/test_cli.py` — CLI subprocess (venv Python).
 - `tests/test_crop_math.py` — crop / render_aligned.
-- `tests/test_api.py` — FastAPI session, media, export, navigate no-op at ends.
+- `tests/test_api.py` — FastAPI session, media, export, navigate no-op at ends, `/diagnostics` checks, `/health` pid/root, engine exits with its parent (`FPA_PARENT_PID`).
 - `tests/test_core_io.py` — header probe, EXIF size, filename-keyed cache, confirm does not write full-res.
 - `tests/test_batch.py` — discovery, merge, move-aligned.
 - `tests/test_arrange_order.py` — discard → reorder → persist; **current_idx follows the file**.

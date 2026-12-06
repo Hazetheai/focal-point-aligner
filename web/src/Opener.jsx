@@ -85,7 +85,7 @@ function Menu({ label, title, icon, children, align = 'right', disabled }) {
   )
 }
 
-export default function Opener({ onStart, onBatchSession, theme = 'dark', onToggleTheme, onOpenHelp }) {
+export default function Opener({ onStart, onBatchSession, theme = 'dark', onToggleTheme, onOpenHelp, onStartTour }) {
   const [workdir, setWorkdir] = useState('')
   const [sets, setSets] = useState([])
   const [recent, setRecent] = useState([])
@@ -408,6 +408,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
           <button
             type="button"
             className="secondary icon-btn"
+            data-tour="workdir"
             title="Choose working directory"
             aria-label="Choose working directory"
             onClick={chooseWorkdir}
@@ -423,7 +424,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
           </Menu>
         </div>
         <div className="opener-header-actions">
-          <button type="button" className="secondary icon-btn" title="Help" aria-label="Help" onClick={() => onOpenHelp?.('README.md')}>
+          <button type="button" className="secondary icon-btn" data-tour="help" title="Help" aria-label="Help" onClick={() => onOpenHelp?.('README.md')}>
             <IconHelp />
           </button>
           <button
@@ -453,6 +454,11 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                     <button type="button" onClick={chooseWorkdir}>
                       <IconFolder /> Choose working directory
                     </button>
+                    {onStartTour && (
+                      <button type="button" className="secondary" onClick={onStartTour} title="A short walk around this screen">
+                        New here? Take the tour
+                      </button>
+                    )}
                   </div>
                   {recent.length > 0 && (
                     <>
@@ -479,13 +485,13 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
               </div>
               <div className="panel-body">
                 <div className="btnrow sets-actions">
-                  <button type="button" className="secondary" disabled={busy} onClick={() => addFolders()} title="Add folders from anywhere as sets. They are only read, never changed.">
+                  <button type="button" className="secondary" disabled={busy} data-tour="add-folders" onClick={() => addFolders()} title="Add folders from anywhere as sets. They are only read, never changed.">
                     <IconFolderPlus /> Add folders
                   </button>
                   <label className="muted" title="Add each subfolder of a chosen folder as its own set, even when the folder has loose files too">
                     <input type="checkbox" checked={splitSubfolders} onChange={(e) => setSplitSubfolders(e.target.checked)} /> Subfolders as sets
                   </label>
-                  <button type="button" className="secondary" disabled={busy} onClick={() => setDialog('import')} title="Download images from URL lists into the working directory as new sets">
+                  <button type="button" className="secondary" disabled={busy} data-tour="add-urls" onClick={() => setDialog('import')} title="Download images from URL lists into the working directory as new sets">
                     <IconDownload /> Add from URLs
                   </button>
                   <span className="grow" />
@@ -507,7 +513,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                   </Menu>
                 </div>
 
-                <ul className="sets" aria-label="Sets">
+                <ul className="sets" aria-label="Sets" data-tour="sets">
                   {sets.length > 0 && (
                     <li className="set-head" aria-hidden="true">
                       <span>Set</span><span>Source</span><span className="r">Media</span><span className="r">Focal</span><span>Status</span><span />
@@ -561,7 +567,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                 <div className="btnrow">
                   <span className="muted mono" title="Exports go to <working dir>/<set>_aligned">Exports → {shortPath(workdir)}/&lt;set&gt;_aligned</span>
                   <span className="grow" />
-                  <button type="button" disabled={busy || !pending.length} onClick={workThrough} title="Open each set that is not exported yet, one after another">
+                  <button type="button" disabled={busy || !pending.length} data-tour="work-through" onClick={workThrough} title="Open each set that is not exported yet, one after another">
                     <IconPlayNext /> Work through {pending.length ? `(${pending.length})` : ''}
                   </button>
                 </div>
@@ -625,7 +631,16 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
               </div>
             </div>
             <details className="naming">
-              <summary>Naming</summary>
+              <summary title="Show the naming options: how list files are matched and how new set folders are named">
+                <IconChevron className="naming-chevron" />
+                <span className="naming-label">Folder naming</span>
+                <span className="muted mono naming-example">{importNameExample}</span>
+                <span className="naming-cue">Customize</span>
+              </summary>
+              <p className="muted naming-help">
+                Each list file becomes a set. The part of its file name in place of <span className="mono">{'{name}'}</span> names the set folder.
+                Use the buttons to add a number or the whole file name.
+              </p>
               <div className="field-row import-pattern-row" title="Prefix/suffix around {name} in .txt list filenames">
                 <span className="rl">List file</span>
                 <div className="rc">
@@ -650,7 +665,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                   </span>
                 </div>
               </div>
-              <p className="muted import-pattern-example">{importNameExample}</p>
+              <p className="muted import-pattern-example">Example: {importNameExample}</p>
             </details>
             <div className="import-progress" aria-live="polite">
               <div className="row" style={{ justifyContent: 'space-between' }}>

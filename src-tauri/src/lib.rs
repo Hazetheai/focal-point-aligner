@@ -1,20 +1,89 @@
 use std::fs;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use tauri::menu::{Menu, MenuItem, MenuItemKind, HELP_SUBMENU_ID};
 use tauri::{Emitter, Manager};
 
+const API_PORT: u16 = 8765;
+
 struct ApiChild(Mutex<Option<Child>>);
 
-impl Drop for ApiChild {
-    fn drop(&mut self) {
+impl ApiChild {
+    fn stop(&self) {
         if let Ok(mut guard) = self.0.lock() {
             if let Some(mut child) = guard.take() {
                 let _ = child.kill();
+                let _ = child.wait();
             }
         }
+    }
+}
+
+impl Drop for ApiChild {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn api_addr() -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], API_PORT))
+}
+
+/// GET /health from whatever answers on the API port (None when nothing does).
+fn api_health() -> Option<serde_json::Value> {
+    let mut stream = TcpStream::connect_timeout(&api_addr(), Duration::from_millis(300)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_millis(1500))).ok()?;
+    stream
+        .write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        .ok()?;
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).ok()?;
+    let body = raw.split("\r\n\r\n").nth(1)?;
+    serde_json::from_str(body).ok()
+}
+
+fn port_in_use() -> bool {
+    TcpStream::connect_timeout(&api_addr(), Duration::from_millis(300)).is_ok()
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+/// An engine from an earlier run of this checkout still holds the port (the app was killed,
+/// or an older build did not stop it): stop it so this launch runs the current code.
+/// Engines from another checkout, or anything else on the port, are left alone.
+fn stop_leftover_api(root: &Path) {
+    let Some(health) = api_health() else { return };
+    let pid = health.get("pid").and_then(|v| v.as_u64());
+    let theirs = health.get("root").and_then(|v| v.as_str()).map(PathBuf::from);
+    let (Some(pid), Some(theirs)) = (pid, theirs) else {
+        eprintln!("Focal Point Aligner: port {API_PORT} is taken by an older engine; quit it to use this version");
+        return;
+    };
+    if !same_dir(&theirs, root) {
+        eprintln!(
+            "Focal Point Aligner: port {API_PORT} is used by an engine from {}; leaving it",
+            theirs.display()
+        );
+        return;
+    }
+    eprintln!("Focal Point Aligner: stopping leftover engine (pid {pid})");
+    #[cfg(windows)]
+    let _ = Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status();
+    #[cfg(not(windows))]
+    let _ = Command::new("kill").arg(pid.to_string()).status();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while port_in_use() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -120,6 +189,7 @@ fn spawn_api() -> Result<Child, String> {
         ));
     }
     let py = python_bin(&root)?;
+    stop_leftover_api(&root);
     eprintln!(
         "Starting API with {} in {}",
         py.display(),
@@ -128,7 +198,9 @@ fn spawn_api() -> Result<Child, String> {
     Command::new(py)
         .current_dir(&root)
         .args(["-m", "api.app"])
-        .env("FPA_API_PORT", "8765")
+        .env("FPA_API_PORT", API_PORT.to_string())
+        // The engine exits by itself when this process ends (even on a crash or force quit).
+        .env("FPA_PARENT_PID", std::process::id().to_string())
         .spawn()
         .map_err(|e| format!("failed to start API: {e}"))
 }
@@ -247,6 +319,14 @@ pub fn run() {
                 let _ = app.emit("open-docs", serde_json::json!({ "page": page }));
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Managed state is not dropped when the app quits, so stop the engine here.
+            if let tauri::RunEvent::Exit = event {
+                if let Some(api) = app.try_state::<ApiChild>() {
+                    api.stop();
+                }
+            }
+        });
 }

@@ -1,27 +1,56 @@
 # Keyboard shortcuts
 
-Hotkeys are **tab-scoped**: only the chips shown for the current tab do anything.
+The strip at the bottom of the window always shows the shortcuts that work in the current tab — click them or press the key. Red ones remove or reset something.
 
-| Key | Action |
-|-----|--------|
-| Enter | Original: save+next · Preview: commit draft (when dirty) |
-| Space | Original: skip · Preview video: play/pause |
-| ← → | Navigate (Preview can Wrap) |
-| X / Shift+middle click | Discard |
-| D | Duplicate (Original) |
-| T | Original: type tags for this file · Arrange: Tags popover for the selection |
-| F | Framing: switch this item between Fill and Place (Original, Preview) |
-| K | Trim tool (Original, Place only): drag a box, double-click clears |
-| Del | Clear focal (images) / clear all keyframes (videos) |
-| H / G / I | Home focal+scale / Grid / Mask |
-| C | Compare (Preview) |
-| `<` `>` or `,` `.` | Overlay neighbor (Preview) |
-| 0–6 | Arrange slots |
-| Backspace | Clear active numeric Arrange slot (confirm) |
-| P / O / A | Preview / Orient / Arrange |
-| R / E / Esc | Reset / Export / back to the set list |
+![The shortcut strip on the Original tab](img/hotkeys.webp)
+
+## Everywhere
+
+| Key | Does |
+|-----|------|
+| ← → | Previous / next picture |
+| P | Preview tab (again: back to Original) |
+| A | Arrange tab |
+| X | Discard the picture (bring it back from Arrange) |
+| E | Export |
+| R | Reset all focal points of the set (asks first) |
+| O | Switch between landscape and portrait output |
+| Esc | Back to your sets |
+
+## Original
+
+| Key | Does |
+|-----|------|
+| Click | Set the focal point |
+| Scroll | Bigger / smaller crop |
+| Enter or double-click | Save and go to the next picture |
+| Space | Skip to the next picture |
+| H | Focal point back to the middle |
+| D | Duplicate the picture |
+| T | Type tags for the file |
+| F | Switch Fill / Place |
+| K | Trim (Place only) |
+| Del | Remove the focal point (videos: all keyframes) |
+| G / I | Grid / composition mask |
+
+## Preview
+
+| Key | Does |
+|-----|------|
+| Drag / scroll | Nudge / zoom (Place: move / resize) |
+| Enter | Save your change |
+| C | Compare saved and changed |
+| Space | Play / pause a video |
+| < > | Fade in the previous / next picture |
+| F | Switch Fill / Place |
 | Alt (while dragging in Place) | Move without snapping |
 
-Discard, Del, and Reset use destructive styling in the hotkey bar.
+## Arrange
 
-While you type in a tag field the other hotkeys are off: **Enter** adds the tag (commas add several), **↑ ↓** pick a suggestion, **Tab** completes it, **Backspace** in an empty field removes the last tag, **Esc** leaves the field. Esc on an open popover closes only the popover.
+| Key | Does |
+|-----|------|
+| 0–6 | Recall a saved order |
+| Backspace | Clear the current saved order (asks first) |
+| T | Tags of the selected pictures |
+
+While you type in a text field, shortcuts are off. **Esc** leaves the field; on an open menu, **Esc** closes just the menu.

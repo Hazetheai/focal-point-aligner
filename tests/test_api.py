@@ -1,6 +1,8 @@
 """HTTP contract tests for the FastAPI session layer."""
 
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import cv2
@@ -271,3 +273,66 @@ def test_duplicate_inserts_after_current(client, tmp_path):
     assert dup["focal"][1] == 44
     assert data["images"][2]["filename"] == before["images"][1]["filename"]
     assert (src / "focal_points.json").exists()
+
+
+def test_diagnostics_reports_checks(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import api.app as api_app
+
+    monkeypatch.setattr(api_app, "PREFS_PATH", tmp_path / "prefs.json")
+    data = TestClient(api_app.app).get("/diagnostics").json()
+    ids = {c["id"] for c in data["checks"]}
+    assert {"engine", "cv2", "numpy", "PIL", "ffmpeg", "workdir"} <= ids
+    assert data["status"] in {"ok", "warn", "error"}
+    assert all(c["status"] in {"ok", "warn", "error"} for c in data["checks"])
+    assert "Focal Point Aligner" in data["report"]
+
+
+def test_health_identifies_the_engine():
+    from fastapi.testclient import TestClient
+    import api.app as api_app
+
+    data = TestClient(api_app.app).get("/health").json()
+    assert data["ok"] is True
+    assert data["pid"] == os.getpid()
+    assert Path(data["root"]) == Path(__file__).resolve().parent.parent
+    assert data["version"]
+
+
+def test_engine_exits_when_its_parent_ends(tmp_path):
+    """FPA_PARENT_PID: a leftover engine must not keep running after the app is gone."""
+    import sys
+    import time
+
+    root = Path(__file__).resolve().parent.parent
+    pid_file = tmp_path / "child.pid"
+    child_code = (
+        "import os, sys, time; sys.path.insert(0, %r);"
+        "import api.app as a; a.PARENT_POLL_S = 0.1;"
+        "assert a.exit_with_parent();"
+        "open(%r, 'w').write(str(os.getpid())); time.sleep(30)"
+    ) % (str(root), str(pid_file))
+    # The middle process starts the engine-like child with its own pid, then ends.
+    middle_code = (
+        "import os, subprocess, sys, time;"
+        "env = dict(os.environ, FPA_PARENT_PID=str(os.getpid()));"
+        "subprocess.Popen([sys.executable, '-c', %r], env=env);"
+        "deadline = time.time() + 20\n"
+        "while not os.path.exists(%r) and time.time() < deadline: time.sleep(0.05)"
+    ) % (child_code, str(pid_file))
+    subprocess.run([sys.executable, "-c", middle_code], check=True, timeout=30)
+    child = int(pid_file.read_text())
+
+    def alive(pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    deadline = time.time() + 10
+    while alive(child) and time.time() < deadline:
+        time.sleep(0.1)
+    if alive(child):
+        os.kill(child, 9)
+    assert not alive(child)

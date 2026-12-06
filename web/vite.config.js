@@ -13,6 +13,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/health': api,
+      '/diagnostics': api,
       '/prefs': api,
       '/session': api,
       '/focal': api,

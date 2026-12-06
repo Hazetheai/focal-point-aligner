@@ -98,6 +98,7 @@ export const api = {
   workdirMerge: (names, destName, useAligned = true) => req('/workdir/merge', { method: 'POST', body: JSON.stringify({ names, dest_name: destName, use_aligned: useAligned }) }),
   workdirFixExtensions: (dryRun = false) => req('/workdir/fix-extensions', { method: 'POST', body: JSON.stringify({ dry_run: dryRun }) }),
   setFraming: (body) => req('/framing', { method: 'POST', body: JSON.stringify(body) }),
+  diagnostics: () => req('/diagnostics'),
   sessionDefaults: (body) => req('/session/defaults', { method: 'POST', body: JSON.stringify(body) }),
   restoreDiscarded: (name) => req('/discard/restore', { method: 'POST', body: JSON.stringify({ name }) }),
   moveAligned: (root) => req(`/batch/move-aligned${root ? `?root=${encodeURIComponent(root)}` : ''}`, { method: 'POST' }),

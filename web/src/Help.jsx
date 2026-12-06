@@ -1,28 +1,104 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { marked } from 'marked'
 import { invoke } from '@tauri-apps/api/core'
-import { isTauriApp } from './api.js'
+import { api, isTauriApp } from './api.js'
+import { HELP_LEVELS, useHelpLevel } from './helpLevel.js'
 
-const HELP_PAGES = [
-  { id: 'README.md', label: 'Overview', file: 'README.md' },
-  { id: 'getting-started.md', label: 'Getting started', file: 'getting-started.md' },
-  { id: 'workflow.md', label: 'Workflow', file: 'workflow.md' },
-  { id: 'keyboard.md', label: 'Keyboard', file: 'keyboard.md' },
-  { id: 'video-keyframes.md', label: 'Video & keyframes', file: 'video-keyframes.md' },
-  { id: 'import-batch.md', label: 'Working directory & import', file: 'import-batch.md' },
-  { id: 'troubleshooting.md', label: 'Troubleshooting', file: 'troubleshooting.md' },
+const GUIDE_PAGES = [
+  { id: 'README.md', label: 'Welcome' },
+  { id: 'screens.md', label: 'The screens' },
+  { id: 'workflow.md', label: 'Step by step' },
+  { id: 'framing.md', label: 'Fill or Place' },
+  { id: 'import-batch.md', label: 'Folders & downloads' },
+  { id: 'video-keyframes.md', label: 'Videos' },
+  { id: 'keyboard.md', label: 'Keyboard shortcuts' },
+  { id: 'troubleshooting.md', label: 'Something not working?' },
+]
+
+const DEVELOPER_PAGES = [
+  { id: 'developer.md', label: 'For developers' },
+  { id: 'getting-started.md', label: 'Install & build' },
+  { id: 'about', label: 'About' },
 ]
 
 const ABOUT_MD = `# About Focal Point Aligner
 
-**Focal Point Aligner** aligns a folder of photos and videos around a focal point, then exports them to a shared frame size.
+**Focal Point Aligner** lines up photos and videos around a focal point and exports them at one shared size.
 
-Version **0.3.1**
-
-Desktop builds use a Tauri shell around the React + FastAPI UI. The app still needs this project checkout and \`./venv\` (or \`FPA_ROOT\` / \`FPA_PYTHON\`).
-
-Open **User Guide** from the Help menu for the full documentation.
+React + FastAPI, with an optional Tauri desktop shell. The desktop app needs its project checkout and \`./venv\` (or \`FPA_ROOT\` / \`FPA_PYTHON\`).
 `
+
+const STATUS_MARK = { ok: '✓', warn: '!', error: '✕' }
+
+/** Help → Something not working?: runs GET /diagnostics and lists what the app needs. */
+function SetupCheck() {
+  const [state, setState] = useState({ loading: true, data: null, error: '' })
+  const [copied, setCopied] = useState(false)
+
+  const run = useCallback(() => {
+    setState((s) => ({ ...s, loading: true, error: '' }))
+    api.diagnostics()
+      .then((data) => setState({ loading: false, data, error: '' }))
+      .catch((e) => setState({
+        loading: false,
+        data: null,
+        error: `The app's engine did not answer (${e.message || e}). Close the app completely and open it again.`,
+      }))
+  }, [])
+
+  useEffect(() => { run() }, [run])
+
+  const { data } = state
+  const summary = !data ? '' : data.status === 'ok'
+    ? 'Everything the app needs is in place.'
+    : data.status === 'warn'
+      ? 'The app works; some extras are missing (see below).'
+      : 'Something the app needs is missing. The fix is listed below.'
+
+  return (
+    <section className="setup-check" aria-label="Check setup">
+      <div className="setup-check-head">
+        <h3>Check setup</h3>
+        {data?.version && <span className="muted mono">v{data.version}</span>}
+        <span className="grow" />
+        <button type="button" className="secondary" disabled={state.loading} onClick={run}>
+          {state.loading ? 'Checking…' : 'Check again'}
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          disabled={!data}
+          title="Copy the result as text, to send to whoever helps you"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(data.report)
+              setCopied(true)
+              setTimeout(() => setCopied(false), 1500)
+            } catch { /* ignore */ }
+          }}
+        >
+          {copied ? 'Copied' : 'Copy result'}
+        </button>
+      </div>
+      {state.error && <p className="error">{state.error}</p>}
+      {data && (
+        <>
+          <p className={`setup-summary ${data.status}`}>{summary}</p>
+          <ul className="setup-list">
+            {data.checks.map((c) => (
+              <li key={c.id} className={c.status}>
+                <span className="setup-mark" aria-label={c.status}>{STATUS_MARK[c.status]}</span>
+                <span className="setup-label">{c.label}</span>
+                <span className="setup-detail muted" title={c.detail}>{c.detail}</span>
+                {c.fix && <span className="setup-fix">{c.fix}</span>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  )
+}
 
 function normalizePage(page) {
   if (!page || page === 'about' || page === 'About') return 'about'
@@ -48,32 +124,54 @@ async function loadDocMarkdown(page) {
   return res.text()
 }
 
-/** Rewrite relative .md links in rendered HTML to stay inside the viewer. */
+/**
+ * Rewrite relative .md links in rendered HTML to stay inside the viewer, and point relative
+ * images (img/…) at the docs copy bundled with the web UI (browser and desktop alike).
+ */
 function rewriteDocLinks(html) {
-  return html.replace(/href="([^"]+\.md)"/g, (_m, href) => {
-    const file = href.split('/').pop()
-    return `href="#" data-doc="${file}"`
-  })
+  return html
+    .replace(/href="([^"]+\.md)"/g, (_m, href) => {
+      const file = href.split('/').pop()
+      return `href="#" data-doc="${file}"`
+    })
+    .replace(/<img src="(?![a-z]+:|\/)([^"]+)"/g, (_m, src) => (
+      `<img loading="lazy" title="Click to enlarge" src="/docs/user/${src}"`
+    ))
 }
 
-export default function Help({ open, page = 'README.md', onClose, onNavigate }) {
+/** Split rendered markdown after its first <h1> (or nothing when there is none). */
+function splitTitle(html) {
+  const end = html.indexOf('</h1>')
+  return end < 0 ? ['', html] : [html.slice(0, end + 5), html.slice(end + 5)]
+}
+
+export default function Help({ open, page = 'README.md', onClose, onNavigate, onStartTour }) {
   const [markdown, setMarkdown] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [zoom, setZoom] = useState(null)
   const active = normalizePage(page)
+  const [level, setLevel] = useHelpLevel()
+  const developer = DEVELOPER_PAGES.some((p) => p.id === active)
+  const pages = developer ? DEVELOPER_PAGES : GUIDE_PAGES
 
   useEffect(() => {
     if (!open) return undefined
     function onKey(ev) {
+      // No key reaches the app behind Help (arrows would change pictures, X would discard…).
+      // Default actions stay, so arrows / Page Down scroll and Tab moves focus here.
+      ev.stopPropagation()
       if (ev.key === 'Escape') {
         ev.preventDefault()
-        ev.stopPropagation()
-        onClose?.()
+        if (zoom) setZoom(null)
+        else onClose?.()
       }
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [open, onClose])
+  }, [open, onClose, zoom])
+
+  useEffect(() => setZoom(null), [active, open])
 
   useEffect(() => {
     if (!open) return
@@ -104,6 +202,11 @@ export default function Help({ open, page = 'README.md', onClose, onNavigate }) 
   if (!open) return null
 
   function onBodyClick(ev) {
+    const img = ev.target.closest('.help-markdown img')
+    if (img) {
+      setZoom({ src: img.getAttribute('src'), alt: img.getAttribute('alt') || '' })
+      return
+    }
     const a = ev.target.closest('a[data-doc]')
     if (!a) return
     ev.preventDefault()
@@ -116,37 +219,90 @@ export default function Help({ open, page = 'README.md', onClose, onNavigate }) 
       <div className="help-card">
         <div className="help-header">
           <h2>Help</h2>
+          <div className="help-level" role="group" aria-label="Help level">
+            <span className="help-level-label">Help level</span>
+            {HELP_LEVELS.map((l) => (
+              <button
+                key={l.id}
+                type="button"
+                className={level === l.id ? '' : 'secondary'}
+                aria-pressed={level === l.id}
+                title={l.title}
+                onClick={() => setLevel(l.id)}
+              >
+                {l.label}
+              </button>
+            ))}
+          </div>
+          <span className="grow" />
+          {onStartTour && (
+            <button type="button" onClick={onStartTour} title="A short walk around this screen">
+              Take the tour
+            </button>
+          )}
           <button type="button" className="secondary" onClick={onClose}>Close</button>
         </div>
         <div className="help-body">
           <nav className="help-toc" aria-label="Topics">
-            {HELP_PAGES.map((p) => (
+            <div className="help-sections" role="tablist" aria-label="Guide or developer notes">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!developer}
+                className={developer ? 'secondary' : ''}
+                onClick={() => onNavigate?.('README.md')}
+              >
+                Guide
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={developer}
+                className={developer ? '' : 'secondary'}
+                title="Installing, building and technical details"
+                onClick={() => onNavigate?.('developer.md')}
+              >
+                Developer
+              </button>
+            </div>
+            {pages.map((p) => (
               <button
                 key={p.id}
                 type="button"
                 className={active === p.id ? 'help-toc-active' : 'secondary'}
-                onClick={() => onNavigate?.(p.file)}
+                onClick={() => onNavigate?.(p.id)}
               >
                 {p.label}
               </button>
             ))}
-            <button
-              type="button"
-              className={active === 'about' ? 'help-toc-active' : 'secondary'}
-              onClick={() => onNavigate?.('about')}
-            >
-              About
-            </button>
           </nav>
           <div className="help-content" onClick={onBodyClick}>
             {loading && <p className="muted">Loading…</p>}
             {error && <p className="error">{error}</p>}
-            {!loading && !error && (
+            {!loading && !error && (active === 'troubleshooting.md' ? (
+              // Page title first, then the setup check, then the rest of the page.
+              <>
+                <div className="help-markdown" dangerouslySetInnerHTML={{ __html: splitTitle(html)[0] }} />
+                <SetupCheck />
+                <div className="help-markdown" dangerouslySetInnerHTML={{ __html: splitTitle(html)[1] }} />
+              </>
+            ) : (
               <div className="help-markdown" dangerouslySetInnerHTML={{ __html: html }} />
-            )}
+            ))}
           </div>
         </div>
       </div>
+      {zoom && (
+        <button
+          type="button"
+          className="help-zoom"
+          title="Close the picture (Esc)"
+          aria-label="Close the picture"
+          onClick={() => setZoom(null)}
+        >
+          <img src={zoom.src} alt={zoom.alt} />
+        </button>
+      )}
     </div>
   )
 }

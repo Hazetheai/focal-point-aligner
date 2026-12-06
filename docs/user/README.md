@@ -1,14 +1,34 @@
-# Focal Point Aligner — User Guide
+# Welcome
 
-Click a focal point on each photo or video frame. Export aligned media at one shared size: **Fill** keeps the focal in the middle and covers the canvas; **Place** puts the picture anywhere on a clear canvas.
+**Focal Point Aligner** lines up a collection of photos and videos so they all fit one frame size, with the important part of each picture where you want it.
 
-## Contents
+You do one thing per picture: **click the spot that matters** — a face, an eye, a horizon. That spot is the *focal point*. The app keeps it in place when it crops, resizes and exports, so every picture in the set lines up.
 
-1. [Getting started](getting-started.md) — install, venv, first run (macOS & Windows)
-2. [Workflow](workflow.md) — working directory, Original, Preview, Arrange, Framing, Export
-3. [Keyboard shortcuts](keyboard.md)
-4. [Video & keyframes](video-keyframes.md)
-5. [Working directory & import](import-batch.md)
-6. [Troubleshooting](troubleshooting.md)
+## How it works, in four steps
 
-Use **Help** in the app menu (desktop) or the in-app Help button to reopen this guide.
+1. **Choose a working directory.** This is the folder where everything you make is saved. Your original photos and videos are never changed.
+2. **Add folders.** Each folder of pictures becomes a *set*. Folders can stay wherever they are.
+3. **Click a focal point on each picture**, check the result, and put the pictures in the order you want.
+4. **Export.** The finished files are written to a new folder next to your work, numbered in order.
+
+## Where to go next
+
+- [The screens](screens.md) — what each part of the app is for
+- [Step by step](workflow.md) — your first set, from start to export
+- [Fill or Place](framing.md) — fill the frame, or place a picture anywhere on a clear background
+- [Folders & downloads](import-batch.md) — working directory, sets, downloading from web links
+- [Videos](video-keyframes.md) — trimming clips and moving the focal point over time
+- [Keyboard shortcuts](keyboard.md)
+- [Something not working?](troubleshooting.md) — common problems and **Check setup**
+
+**New here?** Use **Take the tour** at the top of this window for a quick walk around the screen.
+
+## Help level
+
+At the top of this window, **Help level** chooses how much the buttons explain themselves when you point at them:
+
+- **High**: every button explains what it does, straight away.
+- **Medium**: the button's name, after a moment (the usual).
+- **Low**: no pop-ups, only the name after a few seconds.
+
+![A button explaining itself at the High help level](img/help-level-high.webp)

@@ -390,7 +390,135 @@ def pick_file_dialog(title: str = "Select file", types: Optional[list[str]] = No
 
 @app.get("/health")
 def health():
-    return {"ok": True, "has_session": _session is not None}
+    # pid + root let the desktop shell recognise (and replace) an engine left over from an
+    # earlier run of this same checkout instead of silently talking to old code.
+    return {
+        "ok": True,
+        "has_session": _session is not None,
+        "version": _app_version(),
+        "pid": os.getpid(),
+        "root": str(ROOT.resolve()),
+    }
+
+
+def _app_version() -> str:
+    try:
+        return json.loads((ROOT / "package.json").read_text()).get("version", "")
+    except (OSError, ValueError):
+        return ""
+
+
+@app.get("/diagnostics")
+def diagnostics():
+    """Setup check for Help → Troubleshooting: what the app needs, in plain words.
+
+    Each check: {id, label, status: ok|warn|error, detail, fix}. Never raises.
+    """
+    import importlib
+    import sys
+
+    checks = []
+
+    def add(cid, label, status, detail="", fix=""):
+        checks.append({"id": cid, "label": label, "status": status, "detail": detail, "fix": fix})
+
+    add("engine", "App engine", "ok",
+        f"Running · Python {platform.python_version()} · {platform.system()} {platform.machine()}")
+
+    packages = [
+        ("cv2", "Picture decoding (OpenCV)", True, ""),
+        ("numpy", "Number crunching (NumPy)", True, ""),
+        ("PIL", "Image files (Pillow)", True, ""),
+        ("onnxruntime", "Depth and face sorting (ONNX Runtime)", False,
+         "Only needed for Depth sorting in Arrange."),
+    ]
+    for mod, label, required, note in packages:
+        try:
+            m = importlib.import_module(mod)
+            add(mod, label, "ok", f"Version {getattr(m, '__version__', '?')}")
+        except Exception as e:  # noqa: BLE001
+            add(mod, label, "error" if required else "warn", f"Not available ({e.__class__.__name__}). {note}".strip(),
+                f"Reinstall the app's Python packages: {sys.executable} -m pip install -r requirements.txt")
+
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    install_ffmpeg = ("Install ffmpeg (Mac: brew install ffmpeg; Windows: install ffmpeg and add it to PATH), "
+                      "then restart the app.")
+    if not ffmpeg:
+        add("ffmpeg", "Video tools (ffmpeg)", "error",
+            "Not found. Videos cannot be shown accurately or exported.", install_ffmpeg)
+    else:
+        version = ""
+        encoders = ""
+        try:
+            out = subprocess.run([ffmpeg, "-hide_banner", "-version"], capture_output=True, text=True, timeout=10)
+            version = (out.stdout.splitlines() or [""])[0].split(" Copyright")[0]
+            enc = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=10)
+            encoders = enc.stdout
+        except (OSError, subprocess.SubprocessError) as e:
+            version = f"Found at {ffmpeg} but it did not run ({e.__class__.__name__})"
+        add("ffmpeg", "Video tools (ffmpeg)", "ok" if encoders else "warn", version or ffmpeg,
+            "" if encoders else install_ffmpeg)
+        if encoders:
+            add("libx264", "MP4 video export (H.264)", "ok" if " libx264 " in encoders else "error",
+                "Available" if " libx264 " in encoders else "This ffmpeg cannot write H.264 MP4.",
+                "" if " libx264 " in encoders else "Install a full ffmpeg build (Mac: brew install ffmpeg).")
+            has_hap = " hap " in encoders
+            add("hap", "Transparent video export (HAP Alpha)", "ok" if has_hap else "warn",
+                "Available" if has_hap else "This ffmpeg cannot write HAP, so Place videos will not export.",
+                "" if has_hap else "Install an ffmpeg build with the HAP encoder (Mac: brew install ffmpeg).")
+    if not ffprobe:
+        add("ffprobe", "Video frame index (ffprobe)", "warn" if ffmpeg else "error",
+            "Not found. Frames of phone videos may be off by a few.", install_ffmpeg)
+    else:
+        add("ffprobe", "Video frame index (ffprobe)", "ok", ffprobe)
+
+    try:
+        from arrange_auto import MODEL_CACHE
+        models = sorted(f.name for f in MODEL_CACHE.glob("*.onnx")) if MODEL_CACHE.is_dir() else []
+        add("models", "Sorting models", "ok" if models else "warn",
+            ", ".join(models) if models else "Not downloaded yet; Depth and Faces download them on first use.")
+    except Exception as e:  # noqa: BLE001
+        add("models", "Sorting models", "warn", str(e))
+
+    prefs = load_prefs()
+    wd = prefs.get("workdir")
+    if not wd:
+        add("workdir", "Working directory", "warn", "None chosen yet.", "Choose one on the start screen.")
+    else:
+        path = Path(wd)
+        if not path.is_dir():
+            add("workdir", "Working directory", "error", f"Missing: {wd}",
+                "Reconnect the drive, or choose another working directory.")
+        elif not os.access(path, os.W_OK):
+            add("workdir", "Working directory", "error", f"Cannot write to {wd}",
+                "Choose a folder you can write to.")
+        else:
+            add("workdir", "Working directory", "ok", wd)
+
+    try:
+        index = montage_tags.library_index_path(prefs)
+        if index is None:
+            add("montage", "Montage tag suggestions", "ok", "Turned off")
+        elif index.is_file():
+            add("montage", "Montage tag suggestions", "ok", str(index))
+        else:
+            add("montage", "Montage tag suggestions", "warn",
+                f"Library index not found ({index}). Tags still work, without library suggestions.")
+    except Exception as e:  # noqa: BLE001
+        add("montage", "Montage tag suggestions", "warn", str(e))
+
+    worst = "error" if any(c["status"] == "error" for c in checks) else (
+        "warn" if any(c["status"] == "warn" for c in checks) else "ok")
+    return {
+        "version": _app_version(),
+        "status": worst,
+        "checks": checks,
+        "report": "\n".join(
+            [f"Focal Point Aligner {_app_version()} · {platform.platform()}"]
+            + [f"[{c['status']}] {c['label']}: {c['detail']}" for c in checks]
+        ),
+    }
 
 
 @app.get("/prefs")
@@ -1330,8 +1458,43 @@ def workdir_next(body: WorkdirNextBody = WorkdirNextBody()):
     return {"done": True, "session": None}
 
 
+PARENT_POLL_S = 1.0
+
+
+def exit_with_parent(parent_pid: int | None = None) -> bool:
+    """Exit this process when the program that started it ends (env ``FPA_PARENT_PID``).
+
+    The desktop shell sets it, so the engine never outlives the app window (a leftover engine
+    keeps port 8765 and the next launch would talk to old code). Returns whether a watcher runs.
+    """
+    import threading
+    import time
+
+    if parent_pid is None:
+        raw = os.environ.get("FPA_PARENT_PID", "").strip()
+        if not raw.isdigit():
+            return False
+        parent_pid = int(raw)
+
+    def watch() -> None:
+        if os.name == "nt":
+            import ctypes
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(0x00100000, False, parent_pid)  # SYNCHRONIZE
+            if handle:
+                kernel32.WaitForSingleObject(handle, 0xFFFFFFFF)
+        else:
+            while os.getppid() == parent_pid:
+                time.sleep(PARENT_POLL_S)
+        os._exit(0)
+
+    threading.Thread(target=watch, name="exit-with-parent", daemon=True).start()
+    return True
+
+
 def run():
     import uvicorn
+    exit_with_parent()
     port = int(os.environ.get("FPA_API_PORT", "8765"))
     reload = os.environ.get("FPA_API_RELOAD", "").strip().lower() in ("1", "true", "yes")
     uvicorn.run("api.app:app", host="127.0.0.1", port=port, reload=reload)

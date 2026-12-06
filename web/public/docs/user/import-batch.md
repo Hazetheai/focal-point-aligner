@@ -1,39 +1,39 @@
-# Working directory & import
+# Folders & downloads
 
-## Working directory
+## The working directory
 
-Everything you make goes into one **working directory**: exports, focal points, tags and caches. Your original folders are only read, never changed.
+One folder holds **everything you make**: finished exports, your focal points, tags and some temporary files. Your original folders are only read, never changed — even when you discard, duplicate or rename things in the app.
 
-- **Choose working directory** (top bar) or pick one from **Recent**.
-- Each **set** is a folder of photos or videos:
-  - folders **inside** the working directory (for example URL downloads) are sets automatically;
-  - **Add folders** adds folders from anywhere. They stay where they are and are only referenced (link icon). Tick **Subfolders as sets** to add each subfolder of a chosen folder as its own set. A folder without loose files but with media subfolders always adds its subfolders.
-  - On the desktop app you can also drop folders onto the window.
-- Each set exports to `<working dir>/<set>_aligned/`. Its focal data lives in `<working dir>/.fpa/sets/<set>/`.
-- When a folder already has a `focal_points.json` or `montage.json` from earlier work, it is **copied** in the first time, so earlier focals carry over and the original stays as it was.
-- Status per set: **New**, **In progress** (some focals), **Exported** (`<set>_aligned` has files).
-- **Work through** opens each set that is not exported yet, one after another (**Esc** / Done moves on).
-- The remove button forgets an external folder. Its exports and focal data stay in the working directory.
+Inside it you will find:
 
-In a set from elsewhere, **Discard** hides a file (Arrange → Discarded brings it back with its focal) and **Duplicate** adds a link in the working directory; the original folder never changes.
+- `<set>_aligned` — the finished files of each set
+- `.fpa` — your progress (hidden on most computers; leave it alone)
+- any folders of downloaded pictures
 
-## Add from URLs
+## Sets
 
-Paste URLs, pick a `.txt` list, or a folder of lists. Each list downloads into a new folder in the working directory, which shows up as a set.
+Each folder of pictures is a **set**.
 
-**Naming** (collapsed): the list pattern uses `{name}` (default `image_urls--{name}` → e.g. `image_urls--cats.txt` → folder from `{name}`). The folder template (default `{name}`) supports:
+- **Add folders** picks folders from anywhere. They stay where they are; a link icon shows they live elsewhere.
+- A folder with only subfolders adds each subfolder as its own set. Tick **Subfolders as sets** to do that even when the folder has pictures of its own.
+- Drag folders onto the window to add them (desktop app).
+- The **×** on a row removes the set from the list. Its exports and progress stay in the working directory, so adding it again picks up where you left off.
+- Work done earlier with an older version of the app is picked up automatically.
 
-| Token | Meaning |
-|-------|---------|
-| `{name}` | Name captured from the list filename |
-| `{n}` / `{nn}` | 1-based job index (`1`, `01`, …) |
-| `{stem}` | Full list filename without `.txt` |
+## Add from URLs (downloading)
 
-Each download gets the extension its contents call for (a JPEG served from a `.webp` URL is saved as `.jpg`).
+Paste web links to pictures (one per line), or pick a `.txt` file of links, or a folder of such files. Each list is downloaded into a new set in the working directory.
+
+![The Add from URLs window with Folder naming open](img/add-from-urls.webp)
+
+1. Paste links here, one per line (or pick a `.txt` file or a folder of them below).
+2. **Folder naming**: click the row to open it. It shows an example of the name your new set will get.
+
+**Folder naming** controls how list files are named and how the new folders are called. The default turns `image_urls--cats.txt` into a set called `cats`. The buttons add a number (`{n}`, `{nn}`) or the whole file name (`{stem}`) to the folder name.
+
+Downloaded files get the right file type for what they really are, even when the link says otherwise.
 
 ## Tools
 
-- **Merge sets…** copies the chosen sets into a new set in the working directory (file names get a `<set>_` prefix). With **Use exports** a set's `_aligned` files are used when it has any. Nothing is deleted.
-- **Fix extensions…** renames files whose extension does not match their contents (a JPEG named `.webp`), in sets inside the working directory only. It lists the renames first. Each file keeps its focal, crop, framing and tags; a taken name gets `_2`, `_3`, …
-
-From a terminal: `./focalpoint fix-extensions <folder> [--tree] [--dry-run]`.
+- **Merge sets…** copies several sets into one new set (file names get the set's name in front). Nothing is deleted.
+- **Fix extensions…** fixes files whose type does not match their name (for example a JPEG called `.webp`). It shows the list first and keeps all your work on those files.
