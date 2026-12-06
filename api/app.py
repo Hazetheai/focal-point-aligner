@@ -16,10 +16,18 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from aligner_core import DEFAULT_MAX_ZOOM, FocalPointAlignerCore
-from batch import BatchManager, folder_is_aligned, merge_folders, move_aligned_outputs
+from batch import (
+    BatchManager,
+    fix_media_extensions,
+    fix_media_extensions_tree,
+    folder_is_aligned,
+    merge_folders,
+    move_aligned_outputs,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
-PREFS_PATH = ROOT / "config.json"
+# FPA_PREFS points a second copy (tests, previews) at its own prefs file.
+PREFS_PATH = Path(os.environ["FPA_PREFS"]) if os.environ.get("FPA_PREFS") else ROOT / "config.json"
 
 _session: Optional[FocalPointAlignerCore] = None
 _batch: Optional[BatchManager] = None
@@ -102,6 +110,12 @@ class MergeBody(BaseModel):
     dest: str
     use_aligned: bool = True
     delete_sources: bool = False
+
+
+class FixExtensionsBody(BaseModel):
+    folder: str
+    tree: bool = False
+    dry_run: bool = False
 
 
 class BatchRootBody(BaseModel):
@@ -975,6 +989,26 @@ def batch_move(root: Optional[str] = None):
     else:
         raise HTTPException(400, "No batch root")
     return move_aligned_outputs(path)
+
+
+@app.post("/media/fix-extensions")
+def media_fix_extensions(body: FixExtensionsBody):
+    """Rename images whose extension does not match their contents (keeps focal points)."""
+    global _session
+    folder = Path(body.folder).expanduser().resolve()
+    if not folder.is_dir():
+        raise HTTPException(400, f"Not a directory: {folder}")
+    if body.tree:
+        report = fix_media_extensions_tree(folder, dry_run=body.dry_run)
+        touched = [Path(r["folder"]).resolve() for r in report["folders"] if r.get("renamed")]
+    else:
+        report = fix_media_extensions(folder, dry_run=body.dry_run)
+        touched = [folder] if report.get("renamed") else []
+    # An open session on a renamed folder holds stale paths: drop it (Start reopens it).
+    if not body.dry_run and _session is not None and Path(_session.input_folder).resolve() in touched:
+        _session = None
+        report["session_closed"] = True
+    return report
 
 
 @app.get("/batch/is-aligned")

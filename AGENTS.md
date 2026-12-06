@@ -10,7 +10,7 @@ Current GUI: **React (Vite) + FastAPI**, with an optional **Tauri** desktop shel
 
 Workflow:
 
-1. Opener: Single / Batch / **Import** → target size (ratio + resolution presets, or manual W×H) → Start. Import pastes URLs or picks `.txt` / folder-of-lists, downloads into a batch root, then continues as Batch (align → Merge / Move aligned). Header **theme** toggle (light / dark / system) via `web/src/theme.js` (`data-theme` + `fpa-theme` in localStorage). **Help** opens the in-app guide (`docs/user/`; native Help menu in the Tauri shell).
+1. Opener: Single / Batch / **Import** → target size (ratio + resolution presets, or manual W×H) → Start. Import pastes URLs or picks `.txt` / folder-of-lists, downloads into a batch root, then continues as Batch (align → Merge / Move aligned). Header **theme** toggle (light / dark / system) via `web/src/theme.js` (`data-theme` + `fpa-theme` in localStorage). **Help** opens the in-app guide (`docs/user/`; native Help menu in the Tauri shell). Single and Batch have **Fix extensions** (dry run → confirm dialog → rename). Opener messages go to the bottom status line (never inserted into the page flow).
 2. **Original**: click/drag focal; wheel resizes crop box; Enter / double-click saves and advances; **X** / **Shift+middle-click** discards. Stage background is a **theme-aware checkerboard** (light tiles in light mode, dark in dark). Header can change target size mid-session (live crop/preview retarget). Action-bar **Duplicate** is right-aligned. For **videos**, a scrubber under the stage sets work/in/out frames; **Shift+click** the track (between In/Out) adds a **keyframe** at the current focal+crop_scale; click a diamond marker for ease (linear / ease-in / ease-out / ease-in-out) or Delete; drag markers to retime. Focal moves write the keyframe at the playhead. **Del** clears all keyframes (and the focal) for that clip (destructive hotkey styling).
 3. **Preview**: aligned crop of the **same** `current_idx`. Drag to pan focal; middle-drag / wheel / Zoom ± to change `crop_scale`; **Flip X** (upside down) / **Flip Y** (left ↔ right) icon toggles (draft dirty includes flips; pan deltas negate under flips); neighbor Overlay (±0.1 opacity, clamped when no neighbor) is **screen-centered** in the toolbar (grid `1fr auto 1fr`); Compare (C) + Commit (**Enter** when draft is dirty and not comparing). For videos: **Play** / **Space** loops the trim with interpolated keyframes; a right-aligned **Keyframes** action-bar popover (same row as Size / Guides / Details) shows `selected/total` and selects by ordinal (1…N); progress shows `i/N` of the trimmed span. Toolbar is one row of compact icon buttons (tooltips on hover): left Compare/Commit/flips/Zoom · center Overlay · right Play/Wrap.
 4. **Arrange**: one toolbar row — Original/Aligned + Reverse + slots 0–6 + Zoom. AutoArrange Color/Depth/Lead/Faces icons live on the action bar with an Info popover; progress floats above that cluster. Drag thumbnails to reorder; video thumbs show a small ▶ badge; Reverse toggles order in the active slot (button stays lit while reversed); hotkeys `0`–`6` recall slots; Manual DnD commits to a slot when leaving Arrange.
@@ -25,6 +25,8 @@ npm run dev
 ```
 
 (`npm run dev` → `scripts/run-dev.mjs` → `dev.sh` on Unix / `dev.ps1` on native Windows.) Creates `./venv` if needed, installs Python + `web/` deps, starts FastAPI on **8765**, Vite on **5173**, opens the browser. Requires Node.js and Python 3. Windows desktop/dev should use PowerShell, not WSL.
+
+Dev env overrides: `FPA_PREFS` (prefs JSON path instead of `config.json`), `FPA_API_PORT` (Vite proxy target, default 8765), `FPA_WEB_PORT` (Vite port, default 5173). Use these to run a second copy beside a running `npm run dev` without touching its prefs.
 
 Opener **Browse** buttons open a native **folder** picker (via `POST /dialog/folder`, or Tauri when running as a desktop shell). Import can also pick a `.txt` via `POST /dialog/file`. In batch mode, Browse + Refresh load the subfolder queue; Merge / Move aligned / Start Batch use that queue.
 
@@ -53,14 +55,25 @@ Opener **Browse** buttons open a native **folder** picker (via `POST /dialog/fol
 - Original stage uses `GET /media/frame/{idx}?frame=N` (cached under `.fpa_cache/frames/`). Thumbs / Preview load the **work_frame**. **AutoArrange samples `in_frame`** (trim start).
 - Scrubber: In/Out handles + work playhead; Shift+click adds keyframe; marker click → ease popover / Delete; drag to retime (no neighbor crossing). Range: `POST /video/range`. Keyframes: `POST /video/keyframe`, `/move`, `/ease`, `/delete`.
 - Keyframes store focal + `crop_scale` (flips stay clip-wide). `ease` on keyframe *i* governs i→i+1. First focal on a video seeds In/Out (+ work) keyframes. Export interpolates per frame; Preview play uses the same curves client-side (`crop.js`).
-- Frame decode: OpenCV first; **ffmpeg fallback** for HAP / codecs OpenCV cannot open (`probe` via ffprobe). Aligned export still pipes BGR24 → ffmpeg `libx264`.
+- **Frame n = the n-th decoded frame** (presentation order), also on VFR phone clips. Do not seek with OpenCV `CAP_PROP_POS_FRAMES` (it converts n to a time with the average fps and lands frames off on VFR). `video_frame_times()` reads the packet pts table with ffprobe (no decode, cached per file/mtime); `extract_video_frame` / `iter_video_frames` seek ffmpeg to the midpoint between frames n−1 and n and read PPM via `image2pipe` with `-fps_mode passthrough`. Without ffmpeg they decode sequentially from frame 0 with OpenCV. `fps` stays the **average** rate (`avg_frame_rate`); Montage reads it, along with `frame_count` / `in_frame` / `out_frame` / `work_frame` / `keyframes`, so keep those fields stable.
+- Frame / thumb cache names carry a `d` tag (`_d{n}.jpg`, `_vd{n}.jpg`, preview tag `u8d`) so stale seek-based JPEGs are not reused.
+- Frame decode: ffmpeg path above (also covers HAP / codecs OpenCV cannot open; `probe` via ffprobe). Aligned export still pipes BGR24 → ffmpeg `libx264`.
 - Aligned export: images → `{idx:04d}.jpg`; videos → `{idx:04d}.mp4` (decode in..out inclusive, apply flips + interpolated focal/scale + `render_aligned`, pipe BGR24 to ffmpeg `libx264` / `yuv420p`). Requires system **ffmpeg** on `PATH` (no new pip dep). Missing ffmpeg → per-item SSE `item_error`.
 - Persist `in_frame` / `out_frame` / `work_frame` / `keyframes` on video entries in `focal_points.json`.
 
 ## Import download
 
-- `import_download.py` — vendored imgtools download helpers (httpx). List naming uses a `{name}` pattern (default `image_urls--{name}` → e.g. `image_urls--cats.txt` → `cats/`). Folder name template (default `{name}`) supports `{name}`, `{n}` / `{nn}` (job index), `{stem}`; persisted as `import_name_pattern` / `import_folder_template` in prefs. `POST /import/download` accepts both.
+- `import_download.py` — vendored imgtools download helpers (httpx). Saved extension comes from the **contents** (`sniff_image_format` / `image_extension_for`: magic bytes, PIL fallback; `.jpg`≈`.jpeg`, `.tif`≈`.tiff`), not the URL or Content-Type.
+- Fix existing folders: `batch.fix_media_extensions(folder, dry_run)` / `fix_media_extensions_tree(root, dry_run)` (root + subfolders, skips `*_aligned`, dot-folders, `discarded`). Renames files and moves their `focal_points.json` keys, `order`, `discarded` and `arrangements` entries (atomic write); name clashes get `_2`, `_3`. Exposed as `POST /media/fix-extensions {folder, tree?, dry_run?}` (closes the open session if its folder changed), CLI `focalpoint fix-extensions <folder> [--tree] [--dry-run]`, and the Opener button. List naming uses a `{name}` pattern (default `image_urls--{name}` → e.g. `image_urls--cats.txt` → `cats/`). Folder name template (default `{name}`) supports `{name}`, `{n}` / `{nn}` (job index), `{stem}`; persisted as `import_name_pattern` / `import_folder_template` in prefs. `POST /import/download` accepts both.
 - `POST /import/download` with `{ dest, name?, name_pattern?, folder_template?, urls? | url_file? | url_folder? }` → SSE progress events, final `{ complete, root, folders }` for batch handoff. Opener shows download progress + action log.
+
+## UI style
+
+- Matches the Animator web editor of **TDXFrame** so the creative tools read as one family, plus the shared design system (`~/Dev/design-system`): descriptive icon buttons with matching `title` + `aria-label`, spacing tokens `--space-1…8` (4/8/12/16/24/32/48/64), 32px hit targets with 16px glyphs, popovers absolute (out of flow), layers `--layer-*`.
+- Look: flat panels, 2px radius, hairline borders, 12.5px system UI font, mono numerics, uppercase 10.5px section heads. **Amber** (`--amber`) = selected / on / primary action and the current nav dot; **blue** (`--blue`) = focus and Arrange multi-select; red = destructive / errors; green = saved / ok.
+- Icons: `web/src/icons.jsx` (20×20 viewBox, stroke 1.6, `currentColor`, named by meaning). Add new glyphs there; do not inline SVG in components.
+- Aligner layout: header bar (file meta · tabs · Export/Done) → action bar (`left tools | nav dots + page chips | right tools`) → main stage → bottom hotkey strip. Errors are a fixed `.toast`, not a row in the layout.
+- Opener layout: top bar (title · mode tabs · Help/theme) → centered column of `.panel`s with `.field-row`s → `.statusbar`.
 
 ## Theme
 
@@ -119,6 +132,7 @@ Opener **Browse** buttons open a native **folder** picker (via `POST /dialog/fol
 | `web/src/Aligner.jsx` | Original / Preview / Arrange, AutoArrange, slots, nav dots, hotkeys |
 | `web/src/Help.jsx` | In-app Help viewer (markdown from docs/user) |
 | `web/src/theme.js` | Light / dark / system theme preference |
+| `web/src/icons.jsx` | Shared icon set (Animator/TDXFrame grid) |
 | `web/src/crop.js` | JS port of `compute_crop` / `compute_crop_frame` + keyframe ease/lerp |
 | `web/src/presets.js` | Target size ratio + resolution presets |
 | `import_download.py` | URL-list download (paste / .txt / folder-of-.txt) + `{name}` list patterns |
@@ -144,6 +158,14 @@ Opener **Browse** buttons open a native **folder** picker (via `POST /dialog/fol
 - Top-level: `discarded`, `order` (filenames), `current_idx`, `alignment_mode`, `preview_state`, `_meta`, `arrangements`, `arrangement_active`, `arrangement_methods`, `arrangement_reversed`.
 - `load_focal_points()` re-applies `order` via `_reorder_files_by_names()`.
 - Thumbs/previews: `<input>/.fpa_cache/` keyed by **filename**, not index (reorder must not reuse the wrong JPEG). Media URLs should cache-bust with `?n=<filename>`.
+### Montage reads `focal_points.json`
+
+Montage (TouchDesigner player, `toolkit/montage` in Dropbox; `MontageEngine.py` `source_rect` / `_fpa_crop` / `focal_at`, tests in `bridge/tests/test_engine.py`) rebuilds the crop at play time. Keep these stable or change Montage too:
+- `order` (export index = position), `discarded`, `arrangements` / `arrangement_active`
+- per file: `focal_x`, `focal_y`, `original_width`, `original_height`, `crop_scale`, `flip_h`, `flip_v`, `media_kind`
+- videos: `fps` (average rate), `frame_count`, `in_frame` / `out_frame` (inclusive, decode-order indices), `keyframes` (`frame`, `focal_x`, `focal_y`, `crop_scale`, `ease` from that key to the next; keys outside in..out ignored, focal held before first / after last)
+- crop rule: `compute_crop` / `render_aligned` (centred on focal, cover × crop_scale, zoom in until it fits, whole-pixel crop, Lanczos resize; flips applied first, focal mirrored by `transform_focal_for_flips`)
+
 - `config.json` at repo root: opener prefs (`mode`, paths, target size, `import_name_pattern`, etc.). Gitignored.
 
 ## Arrange / reorder invariants
@@ -183,7 +205,8 @@ Mouse on Preview: left-drag pan focal · middle-drag or wheel zoom · Flip X (up
 ## Pagination
 
 - Pages of **10** images. Page chips first, then the 10 dots for the current page.
-- Dot states: unset (gray), focal set (green), center/default focal (gray with green core), current (blue).
+- Dot states (square): unset (gray), focal set (green), center/default focal (gray with green core), current (amber).
+- Dots and page chips sit in the center column of the action bar (hidden on Arrange).
 - Center = `auto_center` or `focal_at_center` (focal within 1px of image center).
 
 ## Tab / selection sync
@@ -213,6 +236,8 @@ Mouse on Preview: left-drag pan focal · middle-drag or wheel zoom · Flip X (up
 - `tests/test_presets_import_arrange.py` — size retarget, import SSE, list naming patterns, AutoArrange SSE, reverse lit state.
 - `tests/test_video_media.py` — mixed discovery, video JSON fields, frame extract, trim/split, MP4 export (skips when ffmpeg missing).
 - `tests/test_keyframes.py` — ease/lerp, keyframe seed/persist, trim clamp, AutoArrange uses `in_frame`, `.hap` extension.
+- `tests/test_vfr_frames.py` — builds a VFR clip; frame n is the n-th decoded frame for extract / iterate / ffmpeg pipe / MP4 export; `fps` is the average rate (skips without ffmpeg).
+- `tests/test_extensions.py` — content sniffing, downloads named from contents, fix-extensions keeps focals, tree skips `_aligned`, API endpoint.
 - Run: `./venv/bin/python -m pytest tests/ -v`
 
 ## Building

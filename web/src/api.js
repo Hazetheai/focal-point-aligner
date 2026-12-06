@@ -86,6 +86,7 @@ export const api = {
   getBatch: () => req('/batch'),
   batchNext: () => req('/batch/next', { method: 'POST' }),
   merge: (body) => req('/batch/merge', { method: 'POST', body: JSON.stringify(body) }),
+  fixExtensions: (body) => req('/media/fix-extensions', { method: 'POST', body: JSON.stringify(body) }),
   moveAligned: (root) => req(`/batch/move-aligned${root ? `?root=${encodeURIComponent(root)}` : ''}`, { method: 'POST' }),
   importDownload: (body) => req('/import/download', { method: 'POST', body: JSON.stringify(body) }),
   arrangeAuto: (body) => req('/arrange/auto', { method: 'POST', body: JSON.stringify(body) }),

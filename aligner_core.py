@@ -506,7 +506,7 @@ def probe_video_meta_ffmpeg(video_path):
     cmd = [
         "ffprobe", "-v", "error",
         "-select_streams", "v:0",
-        "-show_entries", "stream=width,height,r_frame_rate,nb_frames,duration,codec_name",
+        "-show_entries", "stream=width,height,r_frame_rate,avg_frame_rate,nb_frames,duration,codec_name",
         "-show_entries", "format=duration",
         "-of", "json",
         str(path),
@@ -529,17 +529,20 @@ def probe_video_meta_ffmpeg(video_path):
     height = int(stream.get("height") or 0)
     if width <= 0 or height <= 0:
         return None
-    fps = 30.0
-    rate = stream.get("r_frame_rate") or "30/1"
-    try:
-        if "/" in str(rate):
-            num, den = str(rate).split("/", 1)
-            den_f = float(den) or 1.0
-            fps = float(num) / den_f
-        else:
-            fps = float(rate)
-    except (TypeError, ValueError, ZeroDivisionError):
-        fps = 30.0
+    # fps is the *average* rate (frames / duration), like OpenCV's CAP_PROP_FPS.
+    # r_frame_rate is the base rate and is wrong for variable-frame-rate files.
+    fps = 0.0
+    for rate in (stream.get("avg_frame_rate"), stream.get("r_frame_rate")):
+        try:
+            if rate and "/" in str(rate):
+                num, den = str(rate).split("/", 1)
+                fps = float(num) / float(den) if float(den) else 0.0
+            elif rate:
+                fps = float(rate)
+        except (TypeError, ValueError, ZeroDivisionError):
+            fps = 0.0
+        if math.isfinite(fps) and fps > 0:
+            break
     if not math.isfinite(fps) or fps <= 0:
         fps = 30.0
     frame_count = 0
@@ -635,90 +638,257 @@ def probe_media_meta(path):
     return None
 
 
-def extract_video_frame_ffmpeg(path, frame_idx, fps=None, width=None, height=None) -> Optional[np.ndarray]:
-    """Decode a single frame with ffmpeg (HAP-safe). Returns BGR uint8 or None."""
-    if not ffmpeg_available():
+# ---------------------------------------------------------------------------
+# Video frames by decode index
+#
+# "Frame n" always means the n-th frame the decoder outputs (presentation
+# order), never n / fps seconds. OpenCV's CAP_PROP_POS_FRAMES seek converts n to
+# a time with the *average* rate, so on variable-frame-rate files (phone
+# recordings) it lands several frames off and the error drifts along the clip;
+# its reported timestamps after a seek are also unreliable with B-frames.
+#
+# So: read every frame's real timestamp once per clip (ffprobe packet scan, no
+# decoding), and let ffmpeg seek to that exact timestamp and decode forward.
+# Without ffmpeg, OpenCV decodes in order from frame 0, which is slow for late
+# frames but exact.
+# ---------------------------------------------------------------------------
+
+_FRAME_TIMES_CACHE: dict = {}
+_FRAME_TIMES_LOCK = threading.Lock()
+
+
+def _file_cache_key(path: Path):
+    try:
+        st = path.stat()
+        return (str(path.resolve()), st.st_mtime_ns, st.st_size)
+    except OSError:
         return None
-    path = Path(path)
-    frame_idx = max(0, int(frame_idx))
 
-    def _run(c):
+
+def _frame_times_ffprobe(path: Path) -> Optional[list]:
+    """Times of every video frame in output order, in seconds from the file start.
+
+    "File start" is the container's start time, which is what ffmpeg's input
+    ``-ss`` counts from.
+    """
+    if not shutil.which("ffprobe"):
+        return None
+    cmd = [
+        "ffprobe", "-v", "error",
+        "-select_streams", "v:0",
+        "-show_entries", "format=start_time:packet=pts_time,dts_time,flags",
+        "-of", "json",
+        str(path),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    except OSError:
+        return None
+    if proc.returncode != 0 or not proc.stdout:
+        return None
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None
+    times = []
+    for pkt in payload.get("packets") or []:
+        if "D" in str(pkt.get("flags") or ""):
+            continue  # discarded by the container's edit list; never output
+        t = pkt.get("pts_time")
+        if t in (None, "N/A"):
+            t = pkt.get("dts_time")
         try:
-            return subprocess.run(c, capture_output=True, check=False)
-        except OSError:
+            tf = float(t)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(tf):
+            times.append(tf)
+    if not times:
+        return None
+    times.sort()  # packets arrive in decode order; frames come out in pts order
+    try:
+        start = float((payload.get("format") or {}).get("start_time"))
+    except (TypeError, ValueError):
+        start = None
+    if start is None or not math.isfinite(start):
+        start = times[0]
+    return [t - start for t in times]
+
+
+def video_frame_times(path) -> Optional[list]:
+    """Cached per clip: element n is frame n's time in seconds from the file start."""
+    path = Path(path)
+    key = _file_cache_key(path)
+    if key is None:
+        return None
+    with _FRAME_TIMES_LOCK:
+        if key in _FRAME_TIMES_CACHE:
+            return _FRAME_TIMES_CACHE[key]
+    times = _frame_times_ffprobe(path)
+    with _FRAME_TIMES_LOCK:
+        _FRAME_TIMES_CACHE[key] = times
+    return times
+
+
+def _ffmpeg_seek_seconds(times: list, n: int) -> float:
+    """Input ``-ss`` whose first output frame is frame n.
+
+    ffmpeg decodes from the keyframe before ``-ss`` and drops frames earlier than
+    it, so aim halfway between frame n-1 and frame n.
+    """
+    if n <= 0:
+        return 0.0
+    return max(0.0, times[n] - (times[n] - times[n - 1]) / 2.0)
+
+
+def _read_exact(stream, size: int) -> bytes:
+    chunks = []
+    while size > 0:
+        b = stream.read(size)
+        if not b:
+            break
+        chunks.append(b)
+        size -= len(b)
+    return b"".join(chunks)
+
+
+def _read_ppm_frame(stream) -> Optional[np.ndarray]:
+    """Read one binary PPM (P6) frame from an ffmpeg image2pipe stream."""
+    fields = []
+    token = b""
+    while len(fields) < 4:
+        c = stream.read(1)
+        if not c:
             return None
+        if c == b"#":
+            while c not in (b"\n", b""):
+                c = stream.read(1)
+            continue
+        if c.isspace():
+            if token:
+                fields.append(token)
+                token = b""
+            continue
+        token += c
+    if fields[0] != b"P6":
+        return None
+    w, h, maxval = int(fields[1]), int(fields[2]), int(fields[3])
+    if maxval > 255:
+        return None
+    buf = _read_exact(stream, w * h * 3)
+    if len(buf) < w * h * 3:
+        return None
+    rgb = np.frombuffer(buf, dtype=np.uint8).reshape((h, w, 3))
+    return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
-    meta = None
-    if fps is None or not width or not height:
-        meta = probe_video_meta_ffmpeg(path) or {}
-        fps = float(fps or meta.get("fps") or 30.0)
-        width = int(width or meta.get("width") or 0)
-        height = int(height or meta.get("height") or 0)
 
-    if width > 0 and height > 0 and fps and fps > 0:
-        ss = frame_idx / fps
-        seek_cmd = [
-            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-            "-ss", f"{ss:.6f}",
-            "-i", str(path),
-            "-frames:v", "1",
-            "-f", "rawvideo",
-            "-pix_fmt", "bgr24",
-            "pipe:1",
-        ]
-        proc = _run(seek_cmd)
-        if proc is not None and proc.returncode == 0 and proc.stdout:
-            expected = width * height * 3
-            if len(proc.stdout) >= expected:
-                arr = np.frombuffer(proc.stdout[:expected], dtype=np.uint8).reshape((height, width, 3))
-                return _to_uint8_bgr(arr.copy())
+def iter_video_frames_ffmpeg(path, start, end):
+    """Yield BGR frames start..end inclusive (decode index) from one ffmpeg pipe.
 
-    vf = f"select=eq(n\\,{frame_idx})"
-    jpg_cmd = [
-        "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-        "-i", str(path),
-        "-vf", vf,
-        "-vframes", "1",
-        "-f", "image2pipe",
-        "-vcodec", "mjpeg",
+    Frames are PPM so the size comes from ffmpeg itself (rotation metadata can
+    swap width and height). HAP-safe. Yields fewer frames if the clip ends early
+    or ffmpeg fails.
+    """
+    path = Path(path)
+    if not ffmpeg_available():
+        return
+    start = max(0, int(start))
+    end = max(start, int(end))
+    count = end - start + 1
+    times = video_frame_times(path)
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
+    if times and start < len(times):
+        cmd += ["-ss", f"{_ffmpeg_seek_seconds(times, start):.6f}", "-i", str(path), "-map", "0:v:0"]
+    else:
+        # No timestamp table: count decoded frames instead (exact, decodes from 0).
+        cmd += ["-i", str(path), "-map", "0:v:0", "-vf", f"select=gte(n\\,{start})"]
+    cmd += [
+        "-fps_mode", "passthrough",
+        "-frames:v", str(count),
+        "-f", "image2pipe", "-vcodec", "ppm",
         "pipe:1",
     ]
-    proc = _run(jpg_cmd)
-    if proc is None or proc.returncode != 0 or not proc.stdout:
-        return None
-    arr = np.frombuffer(proc.stdout, dtype=np.uint8)
-    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-    if img is None:
-        return None
-    return _to_uint8_bgr(img)
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return
+    try:
+        for _ in range(count):
+            frame = _read_ppm_frame(proc.stdout)
+            if frame is None:
+                break
+            yield _to_uint8_bgr(frame)
+    finally:
+        try:
+            proc.stdout.close()
+        except Exception:
+            pass
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        proc.wait()
+
+
+def iter_video_frames_opencv(path, start, end):
+    """Yield BGR frames start..end inclusive by decoding in order from frame 0."""
+    cap = cv2.VideoCapture(str(path))
+    if not cap.isOpened():
+        return
+    try:
+        for _ in range(max(0, int(start))):
+            if not cap.grab():
+                return
+        for _ in range(max(0, int(end) - int(start) + 1)):
+            ok, frame = cap.read()
+            if not ok or frame is None or frame.size == 0:
+                return
+            yield _to_uint8_bgr(frame)
+    finally:
+        cap.release()
+
+
+def iter_video_frames(path, start, end):
+    """Yield (index, BGR frame or None) for frames start..end inclusive, decoded in order.
+
+    One decoder and at most one seek, so frame k is decoded frame start + k even on
+    variable-frame-rate files; also far faster than a seek per frame. Uses ffmpeg
+    when installed (HAP-safe), else OpenCV from frame 0.
+    """
+    path = Path(path)
+    start = max(0, int(start))
+    end = max(start, int(end))
+    i = start
+    for frame in iter_video_frames_ffmpeg(path, start, end):
+        yield i, frame
+        i += 1
+    if i == start:
+        for frame in iter_video_frames_opencv(path, start, end):
+            yield i, frame
+            i += 1
+    while i <= end:
+        yield i, None
+        i += 1
+
+
+def extract_video_frame_ffmpeg(path, frame_idx, fps=None, width=None, height=None) -> Optional[np.ndarray]:
+    """Decode frame ``frame_idx`` (decode index) with ffmpeg. Returns BGR uint8 or None."""
+    for frame in iter_video_frames_ffmpeg(path, frame_idx, frame_idx):
+        return frame
+    return None
 
 
 def extract_video_frame(path, frame_idx) -> Optional[np.ndarray]:
-    """Return a single video frame as BGR uint8, or None on failure.
-
-    Tries OpenCV first; falls back to ffmpeg (required for HAP and similar codecs).
-    """
+    """Return frame ``frame_idx`` (the n-th decoded frame) as BGR uint8, or None."""
     path = Path(path)
     frame_idx = max(0, int(frame_idx))
-    cap = cv2.VideoCapture(str(path))
-    if cap.isOpened():
-        try:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, float(frame_idx))
-            ok, frame = cap.read()
-            if not ok or frame is None or frame.size == 0:
-                cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                for i in range(frame_idx + 1):
-                    ok, frame = cap.read()
-                    if not ok or frame is None:
-                        frame = None
-                        break
-                    if i == frame_idx:
-                        break
-            if frame is not None and frame.size > 0:
-                return _to_uint8_bgr(frame)
-        finally:
-            cap.release()
-    return extract_video_frame_ffmpeg(path, frame_idx)
+    frame = extract_video_frame_ffmpeg(path, frame_idx)
+    if frame is not None:
+        return frame
+    for frame in iter_video_frames_opencv(path, frame_idx, frame_idx):
+        return frame
+    return None
 
 
 def default_video_range(frame_count: int):
@@ -1004,7 +1174,8 @@ class FocalPointAlignerCore:
 
     def frame_cache_path(self, img_file, frame_idx) -> Path:
         frames_dir = self.cache_root / "frames"
-        return frames_dir / f"{Path(img_file).stem}_{int(frame_idx)}.jpg"
+        # `_d` = decode-index frame numbering (older caches used OpenCV's seek guess).
+        return frames_dir / f"{Path(img_file).stem}_d{int(frame_idx)}.jpg"
 
     def ensure_frame_jpeg(self, idx, frame_idx=None):
         """Return a cached JPEG path for a video frame (or image itself)."""
@@ -1365,7 +1536,11 @@ class FocalPointAlignerCore:
 
         dest = self._unique_part_path(src)
         start_frame = at_frame + 1
-        start_sec = start_frame / fps if fps > 0 else 0.0
+        times = video_frame_times(src)
+        if times and start_frame < len(times):
+            start_sec = _ffmpeg_seek_seconds(times, start_frame)
+        else:
+            start_sec = start_frame / fps if fps > 0 else 0.0
         cmd = [
             "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
             "-ss", f"{start_sec:.6f}",
@@ -2194,7 +2369,7 @@ class FocalPointAlignerCore:
                     idx = i
                     break
             wf = self.work_frame_for(idx) if idx is not None else 0
-            return self.thumb_folder / f"{stem}_v{wf}.jpg"
+            return self.thumb_folder / f"{stem}_vd{wf}.jpg"
         return self.thumb_folder / f"{stem}.jpg"
 
     def preview_path(self, img_file, orientation="landscape"):
@@ -2207,7 +2382,8 @@ class FocalPointAlignerCore:
                 fh = 1 if self.flip_h.get(i) else 0
                 fv = 1 if self.flip_v.get(i) else 0
                 break
-        return self.preview_cache_folder / f"{Path(img_file).stem}_{orientation}_u8_f{fh}{fv}.jpg"
+        tag = "u8d" if is_video_path(img_file) else "u8"  # `d`: decode-index video frames
+        return self.preview_cache_folder / f"{Path(img_file).stem}_{orientation}_{tag}_f{fh}{fv}.jpg"
 
     def ensure_thumbnail(self, idx):
         """Write a ~512px JPEG thumb for idx if missing. Returns path or None."""
@@ -2857,8 +3033,9 @@ class FocalPointAlignerCore:
             return False, str(e)
 
         try:
-            for fi, frame_idx in enumerate(range(in_f, out_f + 1)):
-                frame = extract_video_frame(img_file, frame_idx)
+            # Decode in..out in order with one reader: frame k of the export is decoded
+            # frame in_f + k, also on variable-frame-rate files.
+            for fi, (frame_idx, frame) in enumerate(iter_video_frames(img_file, in_f, out_f)):
                 if frame is None:
                     frame = np.full((target_h, target_w, 3), 0, dtype=np.uint8)
                 h0, w0 = frame.shape[:2]

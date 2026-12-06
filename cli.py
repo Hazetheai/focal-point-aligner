@@ -355,6 +355,16 @@ def cmd_move_aligned(args):
     return 0
 
 
+def cmd_fix_extensions(args):
+    from batch import fix_media_extensions, fix_media_extensions_tree
+    if args.tree:
+        report = fix_media_extensions_tree(Path(args.folder), dry_run=args.dry_run)
+    else:
+        report = fix_media_extensions(Path(args.folder), dry_run=args.dry_run)
+    output_success(report, args.json)
+    return 0
+
+
 def cmd_batch_list(args):
     from batch import BatchManager
     mgr = BatchManager(Path(args.root))
@@ -698,6 +708,14 @@ def main():
     p = subparsers.add_parser("move-aligned", help="Move *_aligned folders beside the root")
     p.add_argument("--root", required=True)
 
+    p = subparsers.add_parser(
+        "fix-extensions",
+        help="Rename images whose extension does not match their contents (keeps focal points)",
+    )
+    p.add_argument("folder")
+    p.add_argument("--tree", action="store_true", help="Also fix each subfolder (batch root)")
+    p.add_argument("--dry-run", action="store_true", help="List the renames without doing them")
+
     p = subparsers.add_parser("batch-list", help="List batch queue for a root folder")
     p.add_argument("--root", required=True)
 
@@ -749,6 +767,7 @@ def main():
         "merge": cmd_merge,
         "move-aligned": cmd_move_aligned,
         "batch-list": cmd_batch_list,
+        "fix-extensions": cmd_fix_extensions,
         "stats": cmd_stats,
         "list-images": cmd_list_images,
         "get-image": cmd_get_image,

@@ -5,9 +5,13 @@ Provides discovery / done-detection / ordering for batch (root-folder) mode,
 plus the merge and move-aligned operations.
 """
 
+import json
 import logging
+import os
 import shutil
 from pathlib import Path
+
+from import_download import FORMAT_EXTENSIONS, extension_matches, sniff_image_format
 
 IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.bmp', '.webp', '.tiff'}
 VIDEO_EXTENSIONS = {'.mp4', '.mov', '.m4v', '.webm', '.hap'}
@@ -251,3 +255,117 @@ def move_aligned_outputs(root: Path) -> dict:
         moved.append(str(target))
 
     return {"moved": moved, "dest": str(dest)}
+
+
+def _unique_rename_target(folder: Path, stem: str, ext: str, taken: set) -> Path:
+    candidate = folder / f"{stem}{ext}"
+    n = 2
+    while candidate.exists() or candidate.name in taken:
+        candidate = folder / f"{stem}_{n}{ext}"
+        n += 1
+    return candidate
+
+
+def _rename_in_focal_json(json_path: Path, renames: dict) -> bool:
+    """Rename filename keys in focal_points.json so focal points follow the files.
+
+    Updates the per-file entries, ``order``, ``discarded`` and every list in
+    ``arrangements``. Returns True when the file changed.
+    """
+    if not renames or not json_path.is_file():
+        return False
+    try:
+        data = json.loads(json_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        logger.warning("Could not read %s; focal points not renamed", json_path)
+        return False
+    if not isinstance(data, dict):
+        return False
+    changed = False
+    out = {}
+    for key, val in data.items():
+        if key in renames:
+            out[renames[key]] = val
+            changed = True
+        else:
+            out[key] = val
+    for list_key in ("order", "discarded"):
+        lst = out.get(list_key)
+        if isinstance(lst, list):
+            new = [renames.get(n, n) if isinstance(n, str) else n for n in lst]
+            if new != lst:
+                out[list_key] = new
+                changed = True
+    arrangements = out.get("arrangements")
+    if isinstance(arrangements, dict):
+        for slot, lst in arrangements.items():
+            if isinstance(lst, list):
+                new = [renames.get(n, n) if isinstance(n, str) else n for n in lst]
+                if new != lst:
+                    arrangements[slot] = new
+                    changed = True
+    if changed:
+        tmp = json_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(out, indent=2), encoding="utf-8")
+        os.replace(tmp, json_path)
+    return changed
+
+
+def fix_media_extensions(folder, dry_run=False) -> dict:
+    """Rename images whose extension does not match their contents.
+
+    Downloads used to take the extension from the URL, and CDNs often serve JPEG
+    for a ``.webp`` or ``.png`` URL. The file is renamed to the extension its bytes
+    call for, and its key in ``focal_points.json`` is renamed with it so the focal
+    point is kept. Returns ``{folder, renamed: [{from, to, format}], json_updated}``.
+    """
+    folder = Path(folder)
+    report = {"folder": str(folder), "renamed": [], "json_updated": False, "dry_run": bool(dry_run)}
+    if not folder.is_dir():
+        report["error"] = f"Not a directory: {folder}"
+        return report
+    plan = []
+    taken = set()
+    for f in sorted(folder.iterdir()):
+        if not f.is_file() or f.suffix.lower() not in IMAGE_EXTENSIONS:
+            continue
+        try:
+            with open(f, "rb") as fh:
+                head = fh.read(16)
+        except OSError:
+            continue
+        fmt = sniff_image_format(head)
+        wanted = FORMAT_EXTENSIONS.get(fmt or "")
+        if not wanted or extension_matches(f.suffix, wanted):
+            continue
+        target = _unique_rename_target(folder, f.stem, wanted, taken)
+        taken.add(target.name)
+        plan.append((f, target, fmt))
+    renames = {}
+    for src, dst, fmt in plan:
+        report["renamed"].append({"from": src.name, "to": dst.name, "format": fmt})
+        if dry_run:
+            continue
+        src.rename(dst)
+        renames[src.name] = dst.name
+    if renames:
+        report["json_updated"] = _rename_in_focal_json(folder / "focal_points.json", renames)
+    return report
+
+
+def fix_media_extensions_tree(root, dry_run=False) -> dict:
+    """``fix_media_extensions`` on ``root`` and each media subfolder (not ``*_aligned``)."""
+    root = Path(root)
+    folders = [root] + [
+        sub for sub in sorted(root.iterdir())
+        if sub.is_dir() and not sub.name.lower().endswith("_aligned")
+        and not sub.name.startswith(".") and sub.name != "discarded"
+    ] if root.is_dir() else [root]
+    reports = [fix_media_extensions(f, dry_run=dry_run) for f in folders]
+    reports = [r for r in reports if r.get("renamed") or r.get("error")]
+    return {
+        "root": str(root),
+        "folders": reports,
+        "renamed": sum(len(r.get("renamed") or []) for r in reports),
+        "dry_run": bool(dry_run),
+    }

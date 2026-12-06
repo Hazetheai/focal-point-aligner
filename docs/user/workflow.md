@@ -6,7 +6,7 @@
 2. Set target size (ratio chips + resolution presets, or manual width × height).
 3. Pick folders / URLs, then **Start**.
 
-Header **theme** toggles light / dark / system preference.
+Header **Help** and **theme** icons sit top right. The status line at the bottom shows progress and errors.
 
 ## Original
 

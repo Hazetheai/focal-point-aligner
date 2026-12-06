@@ -26,6 +26,38 @@ import {
   DEFAULT_KEYFRAME_EASE,
 } from './crop.js'
 import { SIZE_RATIOS, matchRatio, sizeLabel } from './presets.js'
+import {
+  IconSun,
+  IconMoon,
+  IconInfo,
+  IconPlay,
+  IconPause,
+  IconWrap,
+  IconFlipX,
+  IconFlipY,
+  IconCommit,
+  IconChevronLeft,
+  IconChevronRight,
+  IconZoomOut,
+  IconZoomIn,
+  IconDuplicate,
+  IconExport,
+  IconDone,
+  IconViewOriginal,
+  IconViewAligned,
+  IconSwap,
+  IconShowSlot,
+  IconOverlayPrev,
+  IconOverlayClear,
+  IconOverlayNext,
+  IconArrangeColor,
+  IconArrangeDepth,
+  IconArrangeLead,
+  IconArrangeFaces,
+  IconArrangeManual,
+  IconHelp,
+  IconClose,
+} from './icons.jsx'
 
 const PAGE_SIZE = 10
 const COLS_KEY = 'fpa-original-cols'
@@ -262,300 +294,19 @@ function NavDots({ session, onGo }) {
   )
 }
 
-function Hotkey({ kbd, label, onClick, danger, disabled }) {
+function Hotkey({ kbd, label, onClick, danger, disabled, title }) {
   return (
     <button
       type="button"
       className={`hotkey ${danger ? 'danger' : ''} ${disabled ? 'disabled' : ''}`}
       onClick={onClick}
       disabled={disabled}
-      title={`${label} (${kbd})${disabled ? ' — unavailable' : ''}`}
+      title={`${title || `${label} (${kbd})`}${disabled ? ' — unavailable' : ''}`}
+      aria-label={`${title || `${label} (${kbd})`}`}
     >
       <span className="hotkey-kbd">{kbd}</span>
       <span className="hotkey-label">{label}</span>
     </button>
-  )
-}
-
-function IconSun() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <circle cx="8" cy="8" r="2.6" fill="none" stroke="currentColor" strokeWidth="1.35" />
-      <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function IconMoon() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <path d="M12.8 9.6A5.2 5.2 0 0 1 6.4 3.2 5.4 5.4 0 1 0 12.8 9.6z" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function IconInfo() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <circle cx="8" cy="8" r="5.4" fill="none" stroke="currentColor" strokeWidth="1.35" />
-      <path d="M8 7.2v4.2M8 4.6v.2" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function IconPlay() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <path d="M4.5 2.8v10.4L13.2 8z" fill="currentColor" />
-    </svg>
-  )
-}
-
-function IconPause() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <rect x="3.5" y="2.5" width="3.2" height="11" rx="0.6" fill="currentColor" />
-      <rect x="9.3" y="2.5" width="3.2" height="11" rx="0.6" fill="currentColor" />
-    </svg>
-  )
-}
-
-function IconWrap() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <path
-        d="M3.5 5.5h7.2a2.8 2.8 0 0 1 0 5.6H6"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-      />
-      <path d="M5.2 8.8 3.2 11l2 2.1" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-      <path
-        d="M12.5 10.5H5.3a2.8 2.8 0 0 1 0-5.6H10"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        opacity="0.35"
-      />
-    </svg>
-  )
-}
-
-/** Flip over the X axis (upside down). */
-function IconFlipX() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <rect x="4" y="1.5" width="8" height="4.5" rx="0.7" fill="currentColor" opacity="0.35" />
-      <rect x="4" y="10" width="8" height="4.5" rx="0.7" fill="none" stroke="currentColor" strokeWidth="1.25" />
-      <line x1="2" y1="8" x2="14" y2="8" stroke="currentColor" strokeWidth="1.1" strokeDasharray="2 1.5" />
-      <path d="M8 6.2v3.6M6.4 8.2 8 9.8l1.6-1.6" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-/** Flip over the Y axis (left ↔ right). */
-function IconFlipY() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <rect x="1.5" y="4" width="4.5" height="8" rx="0.7" fill="currentColor" opacity="0.35" />
-      <rect x="10" y="4" width="4.5" height="8" rx="0.7" fill="none" stroke="currentColor" strokeWidth="1.25" />
-      <line x1="8" y1="2" x2="8" y2="14" stroke="currentColor" strokeWidth="1.1" strokeDasharray="2 1.5" />
-      <path d="M6.2 8h3.6M7.8 6.4 9.4 8l-1.6 1.6" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function IconCommit() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <path d="M3.2 8.2 6.4 11.4 12.8 4.6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function IconChevronLeft() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <path d="M10.2 3.2 5.4 8l4.8 4.8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function IconChevronRight() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <path d="M5.8 3.2 10.6 8 5.8 12.8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function IconZoomOut() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <circle cx="7" cy="7" r="4.4" fill="none" stroke="currentColor" strokeWidth="1.35" />
-      <path d="M10.2 10.2 13.5 13.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      <path d="M4.8 7h4.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function IconZoomIn() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <circle cx="7" cy="7" r="4.4" fill="none" stroke="currentColor" strokeWidth="1.35" />
-      <path d="M10.2 10.2 13.5 13.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      <path d="M4.8 7h4.4M7 4.8v4.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function IconDuplicate() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <rect x="5.5" y="5.5" width="8" height="8" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
-      <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4A1.3 1.3 0 0 0 3.8 10.5H5.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
-    </svg>
-  )
-}
-
-function IconExport() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <path d="M8 2.5v7.2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      <path d="M5.2 5.2 8 2.5l2.8 2.7" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M3 10.5v1.7A1.3 1.3 0 0 0 4.3 13.5h7.4A1.3 1.3 0 0 0 13 12.2v-1.7" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function IconDone() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <path d="M2.8 3.2h5.4A1.4 1.4 0 0 1 9.6 4.6v6.8A1.4 1.4 0 0 1 8.2 12.8H2.8" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-      <path d="M7 8h6.2M11.2 5.6 13.6 8l-2.4 2.4" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function IconViewOriginal() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <rect x="2" y="3" width="12" height="10" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
-      <circle cx="5.5" cy="6.2" r="1.1" fill="currentColor" />
-      <path d="M2.8 11.2 6.2 8.2l2.2 2 2.2-2.6 2.6 3.6" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function IconViewAligned() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <rect x="1.5" y="2.5" width="13" height="11" rx="1" fill="none" stroke="currentColor" strokeWidth="1.15" opacity="0.35" />
-      <rect x="4" y="3.5" width="8" height="9" rx="0.8" fill="none" stroke="currentColor" strokeWidth="1.35" />
-      <circle cx="6.2" cy="6.2" r="0.9" fill="currentColor" />
-      <path d="M4.4 11.2 6.8 8.8l1.6 1.5 1.5-1.8 1.7 2.7" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function IconSwap() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <path d="M3 5.5h8.5" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-      <path d="M9.5 3.2 12.2 5.5 9.5 7.8" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M13 10.5H4.5" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-      <path d="M6.5 8.2 3.8 10.5 6.5 12.8" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-/** Peek / show the other compare slot. */
-function IconShowSlot() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <path d="M1.8 8c1.6-3 3.8-4.5 6.2-4.5S12.6 5 14.2 8c-1.6 3-3.8 4.5-6.2 4.5S3.4 11 1.8 8z" fill="none" stroke="currentColor" strokeWidth="1.3" />
-      <circle cx="8" cy="8" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.3" />
-      <circle cx="8" cy="8" r="0.7" fill="currentColor" />
-    </svg>
-  )
-}
-
-function IconOverlayPrev() {
-  return (
-    <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
-      <rect x="6.5" y="3.5" width="11" height="12.5" rx="1.2" fill="currentColor" opacity="0.28" />
-      <rect x="2.5" y="5" width="11" height="12.5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
-      <path d="M9.2 9.2 6.4 12l2.8 2.8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function IconOverlayClear() {
-  return (
-    <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
-      <rect x="4" y="3.5" width="12" height="13" rx="1.3" fill="none" stroke="currentColor" strokeWidth="1.45" />
-      <path d="M7.2 7.2 12.8 12.8M12.8 7.2 7.2 12.8" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function IconOverlayNext() {
-  return (
-    <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
-      <rect x="2.5" y="3.5" width="11" height="12.5" rx="1.2" fill="currentColor" opacity="0.28" />
-      <rect x="6.5" y="5" width="11" height="12.5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
-      <path d="M10.8 9.2 13.6 12l-2.8 2.8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function IconArrangeColor() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <circle cx="5.2" cy="5.5" r="2.4" fill="currentColor" opacity="0.55" />
-      <circle cx="10.5" cy="5.2" r="2.4" fill="currentColor" opacity="0.35" />
-      <circle cx="8" cy="10.5" r="2.5" fill="none" stroke="currentColor" strokeWidth="1.3" />
-    </svg>
-  )
-}
-
-function IconArrangeDepth() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <path d="M2 11.5 5.5 6.2 8 9.2l2.2-2.8L14 11.5z" fill="currentColor" opacity="0.3" />
-      <path d="M2 11.5 5.5 6.2 8 9.2l2.2-2.8L14 11.5" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
-      <path d="M2.5 13h11" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function IconArrangeLead() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <circle cx="8" cy="8" r="4.4" fill="none" stroke="currentColor" strokeWidth="1.3" />
-      <circle cx="8" cy="8" r="1.3" fill="currentColor" />
-      <path d="M8 2.2v2.1M8 11.7v2.1M2.2 8h2.1M11.7 8h2.1" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function IconArrangeFaces() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <circle cx="8" cy="5.5" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.3" />
-      <path d="M3.5 13.2c.6-2.6 2.4-3.9 4.5-3.9s3.9 1.3 4.5 3.9" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-    </svg>
-  )
-}
-
-function IconArrangeManual() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <path d="M3 4.5h10M3 8h10M3 11.5h7" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-      <circle cx="12.2" cy="11.5" r="1.3" fill="currentColor" />
-    </svg>
   )
 }
 
@@ -1575,7 +1326,7 @@ function FocalStage({
     }
     const fx = left + (focal.x / origW) * dw
     const fy = top + (focal.y / origH) * dh
-    ctx.strokeStyle = pending ? '#e67e22' : '#e74c3c'
+    ctx.strokeStyle = pending ? '#f2a93b' : '#ff4a3d'
     ctx.lineWidth = 2
     ctx.beginPath()
     ctx.moveTo(fx - 12, fy)
@@ -2588,15 +2339,6 @@ function PreviewStage({
   )
 }
 
-function IconHelp() {
-  return (
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <circle cx="8" cy="8" r="5.4" fill="none" stroke="currentColor" strokeWidth="1.35" />
-      <path d="M6.2 6.2a1.9 1.9 0 1 1 2.6 1.7c-.55.3-.9.7-.9 1.35M8 11.6v.2" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
-    </svg>
-  )
-}
-
 export default function Aligner({ session, setSession, batchMode, onFinished, theme = 'dark', onToggleTheme, onOpenHelp }) {
   const [tab, setTab] = useState('original')
   const [pending, setPending] = useState(null)
@@ -3223,24 +2965,26 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
 
   return (
     <div className="screen">
-      <div className="header-bar">
+      <header className="header-bar">
         <div className="header-meta">
-          <h2>{img?.filename}</h2>
-          <div className="status">
-            {session.current_idx + 1}/{session.total} · {session.alignment_mode}
-            {' · '}{session.target_width}×{session.target_height}
+          <div className="header-meta-text">
+            <h2 title={img?.filename}>{img?.filename}</h2>
+            <div className="status">
+              {session.current_idx + 1}/{session.total} · {session.alignment_mode}
+              {' · '}{session.target_width}×{session.target_height}
+            </div>
           </div>
           <div className="focal-progress" title={`${session.completed_count} of ${session.total} have a focal point`}>
             <div className="focal-progress-bar"><div style={{ width: `${focalPct}%` }} /></div>
-            <span>{session.completed_count}/{session.total} focals</span>
+            <span>{session.completed_count}/{session.total}</span>
           </div>
         </div>
-        <div className="tabs">
-          <button aria-selected={tab === 'original'} onClick={() => switchTab('original')}>Original</button>
-          <button aria-selected={tab === 'preview'} onClick={() => switchTab('preview')}>Preview</button>
-          <button aria-selected={tab === 'arrange'} onClick={() => switchTab('arrange')}>Arrange</button>
+        <div className="tabs" role="tablist" aria-label="View">
+          <button role="tab" aria-selected={tab === 'original'} title="Original: place the focal point (P toggles Preview)" onClick={() => switchTab('original')}>Original</button>
+          <button role="tab" aria-selected={tab === 'preview'} title="Preview: the aligned crop (P)" onClick={() => switchTab('preview')}>Preview</button>
+          <button role="tab" aria-selected={tab === 'arrange'} title="Arrange: export order (A)" onClick={() => switchTab('arrange')}>Arrange</button>
         </div>
-        <div className="row header-actions">
+        <div className="header-actions">
           <IconBtn
             icon={<IconHelp />}
             title="Help"
@@ -3253,6 +2997,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             label={theme === 'dark' ? 'Light mode' : 'Dark mode'}
             onClick={() => onToggleTheme?.()}
           />
+          <span className="toolbar-sep" aria-hidden="true" />
           <IconBtn
             icon={<IconExport />}
             title="Export aligned media (E)"
@@ -3267,9 +3012,10 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             onClick={onFinished}
           />
         </div>
-      </div>
+      </header>
 
       <div className="action-bar">
+        <div className="action-bar-group">
         <SizePanel
           width={session.target_width}
           height={session.target_height}
@@ -3297,9 +3043,16 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           onChange={onMaskFile}
         />
         <ImageFacts img={img} pending={pending} />
+        </div>
+        <div className="action-bar-center">
+          {tab !== 'arrange' && (
+            <NavDots session={session} onGo={async (idx) => { try { await goTo(idx) } catch (err) { setError(err.message) } }} />
+          )}
+        </div>
+        <div className="action-bar-group end">
         {tab === 'original' && (
           <IconBtn
-            className="secondary action-bar-end"
+            className="secondary"
             icon={<IconDuplicate />}
             title="Duplicate current media after this one (D)"
             label="Duplicate"
@@ -3411,8 +3164,10 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
         {tab === 'preview' && (
           <KeyframesPanel img={img} apiRef={previewCompareRef} />
         )}
+        </div>
       </div>
 
+      <main className="main-area">
       {tab === 'original' && (
         <div className="original-workspace-wrap">
           <div
@@ -3622,12 +3377,16 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
         </div>
       )}
 
-      {error && <p className="error">{error}</p>}
+      </main>
 
-      {tab !== 'arrange' && (
-        <NavDots session={session} onGo={async (idx) => { try { await goTo(idx) } catch (err) { setError(err.message) } }} />
+      {error && (
+        <div className="toast" role="alert">
+          <span className="toast-text">{error}</span>
+          <IconBtn icon={<IconClose />} title="Dismiss" label="Dismiss" onClick={() => setError('')} />
+        </div>
       )}
 
+      <footer className="bottombar">
       <div className="hotkeys">
         <Hotkey kbd="← →" label="Navigate" onClick={() => step(1)} />
         {tab === 'original' && (
@@ -3637,7 +3396,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             <Hotkey kbd="D" label="Duplicate" onClick={() => duplicateCurrent().catch((err) => setError(err.message))} />
           </>
         )}
-        <Hotkey kbd="X / ⇧MMB" label="Discard" danger onClick={() => discardCurrent().catch((err) => setError(err.message))} />
+        <Hotkey kbd="X" label="Discard" title="Discard (X, or Shift+middle-click)" danger onClick={() => discardCurrent().catch((err) => setError(err.message))} />
         {tab === 'original' && (
           <Hotkey
             kbd="Del"
@@ -3712,6 +3471,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
         <Hotkey kbd="E" label="Export" onClick={() => setExportOpen(true)} />
         <Hotkey kbd="Esc" label={batchMode ? 'Next folder' : 'Opener'} onClick={onFinished} />
       </div>
+      </footer>
 
       {clearSlotOpen && (
         <div className="export-overlay" onClick={() => !clearingSlot && (setClearSlotOpen(false), setClearSlotTarget(null))}>

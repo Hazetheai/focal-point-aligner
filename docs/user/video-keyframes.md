@@ -2,6 +2,8 @@
 
 Supported video extensions: `.mp4`, `.mov`, `.m4v`, `.webm`, `.hap` (plus the usual still formats).
 
+Frame numbers count decoded frames from the start of the clip (frame *n* is the *n*-th picture), also for phone clips with a variable frame rate. The stored `fps` is the clip's average rate.
+
 ## Scrubber (Original)
 
 - Drag the playhead for the **work** frame (thumbs / Preview use this).

@@ -1,13 +1,15 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-const api = 'http://127.0.0.1:8765'
+// FPA_API_PORT / FPA_WEB_PORT let a second copy run beside one already on 8765 / 5173.
+const api = `http://127.0.0.1:${process.env.FPA_API_PORT || 8765}`
+const webPort = Number(process.env.FPA_WEB_PORT || 5173)
 
 export default defineConfig({
   plugins: [react()],
   clearScreen: false,
   server: {
-    port: 5173,
+    port: webPort,
     strictPort: true,
     proxy: {
       '/health': api,

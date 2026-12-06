@@ -1,0 +1,119 @@
+// Icons: 20×20 stroke drawings in currentColor, named by meaning. Same grid, stroke
+// and vocabulary as the Animator web editor (TDXFrame), so the creative tools read as
+// one family. Shown at --icon-size (16px) inside 32px controls.
+
+const P = {
+  play: <path d="M6 4.5v11l9-5.5z" fill="currentColor" stroke="none" />,
+  pause: <path d="M5.5 4.5h3v11h-3zM11.5 4.5h3v11h-3z" fill="currentColor" stroke="none" />,
+  help: <g><circle cx="10" cy="10" r="7" /><path d="M7.8 8a2.3 2.3 0 1 1 3.4 2c-.8.5-1.2.9-1.2 1.9M10 14.3v.2" /></g>,
+  info: <g><circle cx="10" cy="10" r="7" /><path d="M10 9v5M10 6v.2" /></g>,
+  sun: <g><circle cx="10" cy="10" r="3.2" /><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4" /></g>,
+  moon: <path d="M15.5 12A6.5 6.5 0 0 1 8 4.5a6.5 6.5 0 1 0 7.5 7.5z" />,
+  // Wrap: navigation loops from the last item back to the first.
+  wrap: <path d="M5 8a5 5 0 0 1 8.7-2.5L15 7M15 4v3h-3M15 12a5 5 0 0 1-8.7 2.5L5 13M5 16v-3h3" />,
+  // Flip X: mirror across the horizontal axis (upside down).
+  flipX: <g><path d="M2.5 10h15" strokeDasharray="2 2" /><path d="M5 7.5V3.5h10v4z" fill="currentColor" fillOpacity="0.3" /><path d="M5 12.5v4h10v-4z" /></g>,
+  // Flip Y: mirror across the vertical axis (left ↔ right).
+  flipY: <g><path d="M10 2.5v15" strokeDasharray="2 2" /><path d="M7.5 5H3.5v10h4z" fill="currentColor" fillOpacity="0.3" /><path d="M12.5 5h4v10h-4z" /></g>,
+  commit: <path d="M4 10.5l4 4 8-9" />,
+  left: <path d="M12 5l-5 5 5 5" />,
+  right: <path d="M8 5l5 5-5 5" />,
+  zoomIn: <g><circle cx="8.5" cy="8.5" r="4.5" /><path d="M12 12l4.5 4.5M6.5 8.5h4M8.5 6.5v4" /></g>,
+  zoomOut: <g><circle cx="8.5" cy="8.5" r="4.5" /><path d="M12 12l4.5 4.5M6.5 8.5h4" /></g>,
+  duplicate: <path d="M4 4h8v8H4zM8 8h8v8H8zM12 10v4M10 12h4" />,
+  // Export: frames leave the tool (tray with an arrow out).
+  export: <path d="M10 3v9M6.5 6.5L10 3l3.5 3.5M4 11v5.5h12V11" />,
+  // Done: leave the session (door with an arrow out).
+  done: <path d="M11 3.5H4.5v13H11M8.5 10h9M14.5 7l3 3-3 3" />,
+  folder: <path d="M2.5 5.5h5l1.5 2h8.5v8.5h-15z" />,
+  folderOpen: <path d="M2.5 15.5V5h5l1.5 2h7v2M2.5 15.5l2.5-6.5h13l-2.5 6.5z" />,
+  file: <path d="M5 2.5h6.5L15 6v11.5H5zM11.5 2.5V6H15" />,
+  refresh: <path d="M15.5 8.5A6 6 0 1 0 15 13M15.5 4v4.5H11" />,
+  download: <path d="M10 3v10M6 9.5l4 4 4-4M4 16.5h12" />,
+  merge: <path d="M5 3v4c0 3 5 3 5 6v4M15 3v4c0 3-5 3-5 6M7.5 14.5L10 17l2.5-2.5" />,
+  move: <path d="M3 10h12M11.5 6.5L15 10l-3.5 3.5M17.5 4v12" />,
+  // Fix extension: file with a check, the name made to match its contents.
+  fixExt: <g><path d="M5 2.5h6.5L15 6v4M11.5 2.5V6H15M5 2.5v15h5" /><path d="M11.5 15l2 2 4-4.5" /></g>,
+  play2: <path d="M6 4.5v11l9-5.5z" fill="currentColor" stroke="none" />,
+  close: <path d="M5 5l10 10M15 5L5 15" />,
+  // Arrange views
+  viewOriginal: <g><path d="M3 4.5h14v11H3z" /><path d="M3 13l4-4 3 3 2-2 5 5" /></g>,
+  viewAligned: <g><path d="M3 4.5h14v11H3z" /><path d="M10 7.5v5M7.5 10h5" /></g>,
+  reverse: <path d="M4 7h12l-3-3M16 13H4l3 3" />,
+  slot: <path d="M3.5 3.5h5v5h-5zM11.5 3.5h5v5h-5zM3.5 11.5h5v5h-5zM11.5 11.5h5v5h-5z" />,
+  // Overlay of the previous / next neighbour in Preview
+  overlayPrev: <g><path d="M7 5.5h10v9H7z" /><path d="M3 3.5h10v9" strokeOpacity="0.45" /><path d="M10.5 8l-2 2 2 2" /></g>,
+  overlayNext: <g><path d="M3 5.5h10v9H3z" /><path d="M7 3.5h10v9" strokeOpacity="0.45" /><path d="M9.5 8l2 2-2 2" /></g>,
+  overlayClear: <g><path d="M3.5 5.5h13v9h-13z" /><path d="M7.5 8l5 4M12.5 8l-5 4" /></g>,
+  // AutoArrange methods
+  arrangeColor: <g><circle cx="10" cy="10" r="6.5" /><path d="M10 3.5v13" /><path d="M10 3.5a6.5 6.5 0 0 1 0 13z" fill="currentColor" stroke="none" /></g>,
+  arrangeDepth: <path d="M2.5 16.5L8 6l3.5 6 2-3 4 7.5zM8 6l1.7 3" />,
+  arrangeLead: <g><path d="M3 5h5v5H3z" fill="currentColor" fillOpacity="0.35" /><path d="M12 5h5v5h-5zM3 13h5v3H3zM12 13h5v3h-5zM8 7.5h4" /></g>,
+  arrangeFaces: <g><circle cx="10" cy="10" r="6.5" /><path d="M7.5 8.5v.2M12.5 8.5v.2M7 12.5c1.6 1.6 4.4 1.6 6 0" /></g>,
+  arrangeManual: <path d="M7 9V4.5a1.3 1.3 0 0 1 2.6 0V9m0-1.5a1.3 1.3 0 0 1 2.6 0V9m0-.5a1.3 1.3 0 0 1 2.6 0v3.5c0 3-2 4.5-4.5 4.5S7 15 5.5 13L4 10.5a1.3 1.3 0 0 1 2.2-1.3L7 10.5" />,
+  key: <path d="M10 3.5l6.5 6.5-6.5 6.5L3.5 10z" />,
+  grid: <path d="M3 3h14v14H3zM7.7 3v14M12.3 3v14M3 7.7h14M3 12.3h14" />,
+  more: <g fill="currentColor" stroke="none"><circle cx="5" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="15" cy="10" r="1.6" /></g>,
+  chevron: <path d="M6 8l4 4 4-4" />,
+}
+
+export function Icon({ name, size = 16, className = '' }) {
+  const p = P[name]
+  if (!p) return null
+  return (
+    <svg
+      className={`icon ${className}`.trim()}
+      width={size}
+      height={size}
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {p}
+    </svg>
+  )
+}
+
+const named = (name) => function NamedIcon(props) { return <Icon name={name} {...props} /> }
+
+export const IconSun = named('sun')
+export const IconMoon = named('moon')
+export const IconInfo = named('info')
+export const IconHelp = named('help')
+export const IconPlay = named('play')
+export const IconPause = named('pause')
+export const IconWrap = named('wrap')
+export const IconFlipX = named('flipX')
+export const IconFlipY = named('flipY')
+export const IconCommit = named('commit')
+export const IconChevronLeft = named('left')
+export const IconChevronRight = named('right')
+export const IconZoomOut = named('zoomOut')
+export const IconZoomIn = named('zoomIn')
+export const IconDuplicate = named('duplicate')
+export const IconExport = named('export')
+export const IconDone = named('done')
+export const IconViewOriginal = named('viewOriginal')
+export const IconViewAligned = named('viewAligned')
+export const IconSwap = named('reverse')
+export const IconShowSlot = named('slot')
+export const IconOverlayPrev = named('overlayPrev')
+export const IconOverlayClear = named('overlayClear')
+export const IconOverlayNext = named('overlayNext')
+export const IconArrangeColor = named('arrangeColor')
+export const IconArrangeDepth = named('arrangeDepth')
+export const IconArrangeLead = named('arrangeLead')
+export const IconArrangeFaces = named('arrangeFaces')
+export const IconArrangeManual = named('arrangeManual')
+export const IconFolder = named('folderOpen')
+export const IconFile = named('file')
+export const IconRefresh = named('refresh')
+export const IconDownload = named('download')
+export const IconMerge = named('merge')
+export const IconMove = named('move')
+export const IconFixExt = named('fixExt')
+export const IconClose = named('close')

@@ -60,6 +60,62 @@ def get_filename_from_url(url: str) -> str:
     return sanitize_filename(filename)
 
 
+# Container format -> extension. JPEG and TIFF have two spellings; either is right.
+FORMAT_EXTENSIONS = {
+    "JPEG": ".jpg",
+    "PNG": ".png",
+    "WEBP": ".webp",
+    "GIF": ".gif",
+    "BMP": ".bmp",
+    "TIFF": ".tiff",
+}
+EQUIVALENT_EXTENSIONS = {
+    ".jpg": {".jpg", ".jpeg"},
+    ".tiff": {".tif", ".tiff"},
+}
+
+
+def sniff_image_format(head: bytes) -> Optional[str]:
+    """Image format from the first bytes of a file ("JPEG", "PNG", ...), or None.
+
+    CDNs often serve JPEG for a ``.webp`` or ``.png`` URL. OpenCV and PIL look at
+    the contents and don't care, but tools that pick a decoder from the extension
+    (TouchDesigner) fail, so the extension has to follow the contents.
+    """
+    if not head:
+        return None
+    if head[:3] == b"\xff\xd8\xff":
+        return "JPEG"
+    if head[:8] == b"\x89PNG\r\n\x1a\n":
+        return "PNG"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "WEBP"
+    if head[:6] in (b"GIF87a", b"GIF89a"):
+        return "GIF"
+    if head[:2] == b"BM":
+        return "BMP"
+    if head[:4] in (b"II*\x00", b"MM\x00*"):
+        return "TIFF"
+    return None
+
+
+def image_extension_for(data: bytes) -> Optional[str]:
+    """The extension the image bytes call for (".jpg", ".png", ...), or None if unknown."""
+    fmt = sniff_image_format(data[:16] if data else b"")
+    if fmt is None and PIL_AVAILABLE and data:
+        try:
+            with Image.open(BytesIO(data)) as im:
+                fmt = "JPEG" if im.format == "MPO" else im.format
+        except Exception:
+            fmt = None
+    return FORMAT_EXTENSIONS.get(fmt or "")
+
+
+def extension_matches(ext: str, wanted: str) -> bool:
+    ext = (ext or "").lower()
+    return ext == wanted or ext in EQUIVALENT_EXTENSIONS.get(wanted, ())
+
+
 def get_image_dimensions(image_data: bytes) -> Optional[str]:
     if not PIL_AVAILABLE:
         return None
@@ -119,6 +175,9 @@ def download_images(
                     raise ValueError(f"Invalid image data: {reason}")
                 base_filename = get_filename_from_url(url)
                 name_without_ext, ext = os.path.splitext(base_filename)
+                actual_ext = image_extension_for(image_data)
+                if actual_ext and not extension_matches(ext, actual_ext):
+                    ext = actual_ext  # the URL's extension lies about the contents
                 dimensions = get_image_dimensions(image_data)
                 if dimensions:
                     filename = f"{name_without_ext}_{dimensions}_{i}{ext}"
