@@ -12,10 +12,14 @@ React (Vite) front end, FastAPI back end (`api/app.py`, port **8765**), optional
 <working dir>/
   fpa_project.json      mode (copy | in_place) + external sources
   <set>_aligned/        exports ({idx:04d}.jpg|png|mp4|mov)
-  .fpa/sets/<set>/      focal_points.json, montage.json, .fpa_cache/, media/
+  <set>_aligned/fpa_export.json   which original each numbered export came from
+  .fpa/sets/<set>/      focal_points.json, .fpa_cache/, media/
+<each set's media folder>/montage.json   tags (Montage's sidecar)
 ```
 
-`focal_points.json` is read by Montage (TouchDesigner); see `AGENTS.md` for the field contract.
+`focal_points.json`, `montage.json` and `fpa_export.json` are read by Montage (TouchDesigner); see `AGENTS.md` for the field contract. Tags live in the media folder because that is where Montage's library scan looks; sidecars written into `.fpa/sets/<set>/` by v0.5–0.6 are merged into it once (the old file is kept as `montage.json.merged`).
+
+**Open in Montage**: `GET /montage` reports whether Montage is installed (`montage_link.montage_root`: `FPA_MONTAGE_ROOT` > pref `montage_root` > two folders up from the library index; must hold `bridge/webui.py`). `POST /montage/open {arrangement?}` finds Montage's web UI on ports 9890–9899 (`/api/info`), starts it detached from Montage's `.venv` when none answers, and opens `http://127.0.0.1:<port>/#/make/cut?folder=…&use=aligned|source&name=…&arrangement=…`. `use=aligned` only when `fpa_export.json`'s `order` equals the current order. Montage links a folder to a working directory only through the folder or its parent, so a set added from elsewhere is handed over as its `<set>_aligned` folder once exported (Montage maps the exports back to the originals for `use=source`).
 
 **Work in place** (`mode: in_place`): export calls `export_in_place()` instead of `export_aligned()`. It renders every item into `<source>/.fpa_in_place/`, then moves replaced originals and discarded files to the Trash (`send2trash`; a file that cannot be trashed is kept, renamed), moves the rest in as `{i:04d}_{original name}{ext}`, rewrites `focal_points.json` (`order`, `original_names`, `_meta.in_place_exported`; focal data of replaced items reset) and renames the `montage.json` keys. `POST /workdir/mode {mode}` switches; `POST /export {mode}` overrides it for one export.
 
@@ -28,6 +32,7 @@ React (Vite) front end, FastAPI back end (`api/app.py`, port **8765**), optional
 | `FPA_PREFS` | Prefs JSON instead of `config.json` |
 | `FPA_API_PORT` / `FPA_WEB_PORT` | Run a second dev copy beside `npm run dev` |
 | `FPA_MONTAGE_INDEX` | Montage library index for tag suggestions (empty disables) |
+| `FPA_MONTAGE_ROOT` | Montage checkout for Open in Montage (empty disables) |
 | `FPA_PARENT_PID` | Set by the desktop shell: the API exits when that process ends |
 
 ## Desktop engine

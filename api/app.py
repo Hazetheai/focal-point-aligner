@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
+import montage_link
 import tags as montage_tags
 from aligner_core import DEFAULT_MAX_ZOOM, FocalPointAlignerCore
 from batch import (
@@ -935,6 +936,69 @@ def post_tags(body: TagsBody):
     except OSError as e:
         raise HTTPException(500, f"Tags not saved: {e}") from e
     return {"files": files}
+
+
+@app.get("/montage")
+def montage_status():
+    """Is Montage (the TouchDesigner player) on this computer, and is its web UI running?"""
+    root = montage_link.montage_root(load_prefs())
+    if root is None:
+        return {"available": False, "root": None, "port": None}
+    return {"available": True, "root": str(root), "port": montage_link.find_webui(root)}
+
+
+class MontageOpenBody(BaseModel):
+    arrangement: Optional[str] = None  # default: the active slot
+
+
+@app.post("/montage/open")
+def montage_open(body: MontageOpenBody = MontageOpenBody()):
+    """Open Montage's "Cut it yourself" form filled in with this set (starting its web UI
+    when it is not running). Plays the exports when they match the current order, else the
+    originals (Montage crops them at the Aligner's focal points)."""
+    import webbrowser
+
+    core = _core()
+    root = montage_link.montage_root(load_prefs())
+    if root is None:
+        raise HTTPException(404, "Montage is not on this computer (set montage_root in the prefs)")
+    port = montage_link.find_webui(root)
+    started = False
+    if port is None:
+        port = montage_link.start_webui(root)
+        started = True
+        if port is None:
+            raise HTTPException(502, "Montage's web UI did not start (see montage_webui_from_fpa.log in the temp folder)")
+    exported = core.export_mode != "in_place" and core.export_matches_order()
+    use = "aligned" if exported else "source"
+    note = None
+    if not exported and any(core.framing_for(i)["framing"] == "place" for i in range(core.total_images)):
+        note = "Montage crops the originals as Fill: export first to see your Place pictures as framed"
+    elif not exported and core.export_mode != "in_place" and (core.output_folder / "fpa_export.json").exists():
+        note = "The export is older than this order, so Montage uses the originals"
+    name = core.input_folder.name
+    if _project is not None:
+        for s in _project.sets():
+            if _same_path(s["source"], core.input_folder):
+                name = s["name"]
+                break
+    has_export = core.export_mode != "in_place" and core.has_export()
+    folder, link_note = montage_link.folder_for(
+        core.input_folder, core.output_folder, core.virtual_media, has_export)
+    note = note or link_note
+    url = montage_link.make_url(
+        port, folder, arrangement=body.arrangement or core.arrangement_active,
+        use=use, name=name,
+    )
+    webbrowser.open(url)
+    return {"url": url, "port": port, "started": started, "use": use, "note": note}
+
+
+def _same_path(a, b) -> bool:
+    try:
+        return Path(a).resolve() == Path(b).resolve()
+    except OSError:
+        return False
 
 
 @app.post("/order")

@@ -33,11 +33,15 @@ import {
 } from './crop.js'
 import { SIZE_RATIOS, matchRatio, sizeLabel } from './presets.js'
 import ExportModeSwitch from './ExportMode.jsx'
+import { IconBtn } from './IconBtn.jsx'
+import SequencePlayer from './SequencePlayer.jsx'
 import { inPlaceNames } from './exportMode.js'
 import {
   IconSun,
   IconMoon,
   IconInfo,
+  IconPlaySequence,
+  IconOpenMontage,
   IconPlay,
   IconPause,
   IconWrap,
@@ -130,6 +134,12 @@ function alignedPreviewUrl(img, orientation, targetW, targetH) {
     ? `&fr=p&px=${img.place_x ?? 0.5}&py=${img.place_y ?? 0.5}&tr=${(img.trim || []).join('-')}`
     : ''
   return mediaUrl('preview', img.id, `?orientation=${orientation || 'landscape'}&f=${img.focal[0]}-${img.focal[1]}&s=${img.crop_scale ?? 1}&n=${encodeURIComponent(img.filename)}&tw=${targetW}&th=${targetH}&fh=${fh}&fv=${fv}${place}`)
+}
+
+/** What the sequence player shows: the aligned picture, or a centred crop for an item without a focal. */
+function sequenceUrl(img, orientation, targetW, targetH) {
+  if (img.focal) return alignedPreviewUrl(img, orientation, targetW, targetH)
+  return mediaUrl('preview', img.id, `?orientation=${orientation || 'landscape'}&n=${encodeURIComponent(img.filename)}&tw=${targetW}&th=${targetH}`)
 }
 
 /**
@@ -509,36 +519,6 @@ function arrangeMethodLabel(method) {
     case 'manual': return 'Manual'
     default: return null
   }
-}
-
-/** Compact icon action button — same size across Preview / Arrange / header. */
-function IconBtn({
-  icon,
-  title,
-  label,
-  className = 'secondary',
-  pressed,
-  selected,
-  disabled,
-  onClick,
-  type = 'button',
-  ...rest
-}) {
-  return (
-    <button
-      type={type}
-      className={`icon-btn ${className}`.trim()}
-      title={title}
-      aria-label={label || title}
-      aria-pressed={pressed}
-      aria-selected={selected}
-      disabled={disabled}
-      onClick={onClick}
-      {...rest}
-    >
-      {icon}
-    </button>
-  )
 }
 
 function KeyframesPanel({ img, apiRef }) {
@@ -3211,6 +3191,10 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     setExportOpen(true)
   }
   const [error, setError] = useState('')
+  const [playerOpen, setPlayerOpen] = useState(false)
+  const [montage, setMontage] = useState(null) // { available } from GET /montage
+  const [montageNote, setMontageNote] = useState('')
+  const [montageBusy, setMontageBusy] = useState(false)
   const [cols, setCols] = useColumnLayout()
   const [showGrid, setShowGrid] = useShowGrid()
   const [arrangeZoom, nudgeArrangeZoom] = useArrangeZoom()
@@ -3266,6 +3250,42 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   useEffect(() => {
     if (tab !== 'original' || !isPlace(session.images[session.current_idx])) setTrimMode(false)
   }, [tab, session.images, session.current_idx])
+
+  // Montage (the TouchDesigner player) is optional: its button shows only when it is installed.
+  useEffect(() => {
+    let alive = true
+    api.montage().then((m) => { if (alive) setMontage(m) }).catch(() => { if (alive) setMontage(null) })
+    return () => { alive = false }
+  }, [])
+
+  useEffect(() => {
+    if (!montageNote) return undefined
+    const t = setTimeout(() => setMontageNote(''), 9000)
+    return () => clearTimeout(t)
+  }, [montageNote])
+
+  async function openInMontage() {
+    if (montageBusy) return
+    setMontageBusy(true)
+    setMontageNote('Opening Montage…')
+    try {
+      const r = await api.montageOpen({ arrangement: session.arrangement_active || 'original' })
+      const how = r.use === 'aligned' ? 'your aligned export' : 'the original files with these focal points'
+      setMontageNote(`${r.started ? 'Started Montage. ' : ''}Its Make page is open in the browser, using ${how}.${r.note ? ` ${r.note}` : ''}`)
+    } catch (err) {
+      setMontageNote('')
+      setError(err.message)
+    } finally {
+      setMontageBusy(false)
+    }
+  }
+
+  function closePlayer(pos) {
+    setPlayerOpen(false)
+    if (Number.isInteger(pos) && pos !== session.current_idx) {
+      goTo(pos).catch((err) => setError(err.message))
+    }
+  }
 
   useEffect(() => {
     // Drop any pending tied to another image when selection changes.
@@ -3626,7 +3646,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   }
 
   const onKey = useCallback(async (e) => {
-    if (exportOpen) return
+    if (exportOpen || playerOpen) return
     if (clearSlotOpen) {
       if (e.key === 'Escape') {
         e.preventDefault()
@@ -3724,7 +3744,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     } catch (err) {
       setError(err.message)
     }
-  }, [session, pending, tab, exportOpen, resetOpen, resetting, clearSlotOpen, clearingSlot, onFinished, setShowGrid, maskImage, previewWrap])
+  }, [session, pending, tab, exportOpen, playerOpen, resetOpen, resetting, clearSlotOpen, clearingSlot, onFinished, setShowGrid, maskImage, previewWrap])
 
   useEffect(() => {
     window.addEventListener('keydown', onKey)
@@ -4326,6 +4346,23 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
               </div>
               <div className="arrange-toolbar-right">
                 <IconBtn
+                  icon={<IconPlaySequence />}
+                  title="Play the sequence: flip through the aligned pictures in this order"
+                  label="Play the sequence"
+                  disabled={session.total < 1}
+                  onClick={() => setPlayerOpen(true)}
+                />
+                {montage?.available && (
+                  <IconBtn
+                    icon={<IconOpenMontage />}
+                    title="Open in Montage: make a cut of this order to music"
+                    label="Open in Montage"
+                    disabled={montageBusy || session.total < 1}
+                    onClick={openInMontage}
+                  />
+                )}
+                <span className="toolbar-sep" aria-hidden="true" />
+                <IconBtn
                   icon={<IconZoomOut />}
                   title={`Smaller thumbnails (now ${Math.round(arrangeZoom * 100)}%)`}
                   label="Zoom out"
@@ -4518,6 +4555,17 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
         </div>
       )}
 
+      {playerOpen && (
+        <SequencePlayer
+          images={session.images}
+          start={session.current_idx}
+          target={targetForMode(session)}
+          urlFor={(im) => sequenceUrl(im, session.alignment_mode, session.target_width, session.target_height)}
+          onClose={closePlayer}
+          onOpenMontage={montage?.available ? openInMontage : null}
+        />
+      )}
+      {montageNote && <div className="toast info" role="status">{montageNote}</div>}
       {resetOpen && (
         <div className="export-overlay" onClick={() => !resetting && setResetOpen(false)}>
           <div className="export-card card" onClick={(e) => e.stopPropagation()}>
@@ -4630,6 +4678,17 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
               <div className="row" style={{ marginTop: 16 }}>
                 <button onClick={finishAfterExport}>{batchMode ? 'Next folder' : 'Back to opener'}</button>
                 <button className="secondary" onClick={() => { setExportOpen(false); setExportDone(false); setProgress(null) }}>Stay</button>
+                {montage?.available && (
+                  <button
+                    className="secondary"
+                    title="Open in Montage: make a cut of this export to music"
+                    aria-label="Open in Montage"
+                    disabled={montageBusy}
+                    onClick={openInMontage}
+                  >
+                    <IconOpenMontage /> Open in Montage
+                  </button>
+                )}
               </div>
             )}
             {!exportDone && !exporting && (

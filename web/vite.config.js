@@ -23,6 +23,7 @@ export default defineConfig({
       '/discard': api,
       '/duplicate': api,
       '/tags': api,
+      '/montage': api,
       '/order': api,
       '/shift': api,
       '/mode': api,

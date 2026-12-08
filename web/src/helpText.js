@@ -38,6 +38,9 @@ export const HELP_TEXT = {
   'Flip Y (left ↔ right)': 'Mirror the picture left to right.',
   'Zoom out': 'Show more of the picture (Place: make it smaller).',
   'Zoom in': 'Show less of the picture, larger (Place: make it bigger).',
+  // Arrange: see the order as a sequence
+  'Play the sequence': 'Flip through the finished pictures full screen, in this order, to feel the rhythm. Pick how long each one shows; Space pauses, arrows step, Esc closes.',
+  'Open in Montage': 'Open Montage (the TouchDesigner player) with this set and order already filled in, ready to cut to music. Starts Montage if it is not running.',
   Fit: 'Make the whole picture fit inside the frame and center it.',
   'Fill size': 'Make the picture just cover the frame and center it.',
   'Actual size': 'Show the picture pixel for pixel, without resizing.',

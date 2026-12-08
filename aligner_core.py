@@ -40,6 +40,11 @@ THUMB_MAX = 512
 CACHE_DIR_NAME = ".fpa_cache"
 # In-place export renders into this folder inside the media folder before anything is replaced.
 IN_PLACE_STAGING = ".fpa_in_place"
+# Written beside the exports: which original each numbered file came from (Montage reads it).
+EXPORT_RECORD = "fpa_export.json"
+EXPORT_FORMAT = "fpa.export"
+EXPORT_SUFFIXES = (".jpg", ".png", ".mp4", ".mov")
+_EXPORT_NAME = re.compile(r"^\d{4,}\.(jpg|png|mp4|mov)$", re.I)
 EXPORT_MODES = ("copy", "in_place")
 _IN_PLACE_PREFIX = re.compile(r"^\d{4,}_")
 
@@ -1249,7 +1254,16 @@ class FocalPointAlignerCore:
         self.extra_media_folder = (
             self.state_folder / "media" if self.virtual_media else self.input_folder
         )
-        self.sidecar_folder = self.state_folder
+        # Montage tags (montage.json) live with the media, where Montage reads and writes them,
+        # also in a working directory: it is the one file the Aligner writes beside the originals.
+        self.sidecar_folder = self.input_folder
+        if self.virtual_media:
+            try:  # tags kept in the state folder by v0.5-v0.6 move to the media folder once
+                moved = montage_tags.move_sidecar(self.state_folder, self.input_folder)
+                if moved == "merged":
+                    logger.info(f"Tags moved from {self.state_folder} into {self.input_folder}/montage.json")
+            except (montage_tags.SidecarError, OSError) as e:
+                logger.warning(f"Tags not moved to the media folder: {e}")
         
         default_output = self.input_folder.parent / f"{self.input_folder.name}_aligned"
         self.output_folder = Path(config.get('output_folder', default_output))
@@ -2926,6 +2940,7 @@ class FocalPointAlignerCore:
         self.set_alignment_mode(orientation)
         total = len(self.image_files)
         exported = 0
+        written = {}  # idx -> file name in output_folder
         for i, img_file in enumerate(self.image_files):
             focal = self.focal_points.get(i)
             if focal is not None:
@@ -2957,9 +2972,84 @@ class FocalPointAlignerCore:
                     )
                     if ok:
                         exported += 1
+                out = [f for f in output_folder.glob(f"{i:04d}.*") if f.suffix.lower() in EXPORT_SUFFIXES]
+                if out:
+                    written[i] = out[0].name
             if progress_callback:
                 self._emit_export_progress(progress_callback, i + 1, total, img_file.name)
+        # Numbered files from an earlier export that this one did not write (an item that lost
+        # its focal, a shorter list) would show the wrong picture at that place: remove them.
+        keep = set(written.values())
+        for f in output_folder.iterdir():
+            if f.is_file() and _EXPORT_NAME.match(f.name) and f.name not in keep:
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+        self.write_export_record(output_folder, orientation, written)
         return exported
+
+    def write_export_record(self, output_folder, orientation, written: dict) -> Path:
+        """``fpa_export.json`` beside the exports: for each numbered file its original, so a
+        reader (Montage) never has to guess from the current order, which may have changed
+        since. ``written``: index -> file name."""
+        if orientation == "portrait":
+            tw, th = self.target_height, self.target_width
+        else:
+            tw, th = self.target_width, self.target_height
+        files = []
+        for i in sorted(written):
+            src = self.image_files[i]
+            item = {
+                "file": written[i],
+                "index": i,
+                "source": src.name,
+                "source_path": str(src.resolve()),
+                "kind": "video" if self.is_video(i) else "image",
+                "framing": self.framing_for(i)["framing"],
+            }
+            if self.is_video(i):
+                n = int(self.video_meta.get(i, {}).get("frame_count") or 1)
+                din, dout, _ = default_video_range(n)
+                item["in_frame"] = int(self.in_frames.get(i, din))
+                item["out_frame"] = int(self.out_frames.get(i, dout))
+                item["fps"] = float(self.video_meta.get(i, {}).get("fps") or 30.0)
+            files.append(item)
+        record = {
+            "_meta": {
+                "format": EXPORT_FORMAT,
+                "version": 1,
+                "exported": datetime.now().isoformat(timespec="seconds"),
+            },
+            "source_folder": str(self.input_folder.resolve()),
+            "focal_points": str(self.json_path.resolve()),
+            "target_width": tw,
+            "target_height": th,
+            "orientation": orientation,
+            "arrangement": self.arrangement_active or "original",
+            "order": [f.name for f in self.image_files],
+            "files": files,
+        }
+        path = Path(output_folder) / EXPORT_RECORD
+        tmp = path.with_name(f".{EXPORT_RECORD}.tmp{os.getpid()}")
+        tmp.write_text(json.dumps(record, indent=1))
+        tmp.replace(path)
+        return path
+
+    def has_export(self) -> bool:
+        """Whether the export folder holds numbered exports."""
+        try:
+            return any(_EXPORT_NAME.match(p.name) for p in self.output_folder.iterdir())
+        except OSError:
+            return False
+
+    def export_matches_order(self) -> bool:
+        """Whether the last export's record still lists the current files in the current order."""
+        try:
+            rec = json.loads((self.output_folder / EXPORT_RECORD).read_text())
+        except (OSError, ValueError):
+            return False
+        return rec.get("order") == [f.name for f in self.image_files]
 
     # ---------------------------------------------------------------- in place
 

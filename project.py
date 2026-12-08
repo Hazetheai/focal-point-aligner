@@ -9,7 +9,7 @@ Layout::
     <workdir>/
       fpa_project.json          {"mode": "copy"|"in_place", "sources": [{name, path, added}]}
       <set>_aligned/            exports
-      .fpa/sets/<set>/          focal_points.json, montage.json, .fpa_cache/, media/
+      .fpa/sets/<set>/          focal_points.json, .fpa_cache/, media/
       <folder>/                 in-workdir sets (imports land here)
 
 Mode ``copy`` (default) never writes a set's folder. Mode ``in_place`` (an archive) makes
@@ -36,7 +36,9 @@ from batch import (
 
 PROJECT_FILE = "fpa_project.json"
 STATE_DIR = ".fpa"
-STATE_FILES = ("focal_points.json", "montage.json")
+# Copied from a newly added folder. montage.json is not: tags stay in the media folder,
+# where Montage reads them (the core edits that file).
+STATE_FILES = ("focal_points.json",)
 MODES = ("copy", "in_place")
 
 
@@ -313,22 +315,24 @@ class Project:
         """Fix image extensions in the in-workdir sets. External folders are only renamed
         in mode ``in_place`` (where changing the folders is the point).
 
-        The set's focal data in ``.fpa/sets/<set>/`` follows the renamed files.
+        The set's focal data in ``.fpa/sets/<set>/`` follows the renamed files, and so do the
+        tags in the folder's montage.json (``fix_media_extensions``).
         """
         folders = []
         for s in (self.sets() if self.in_place else self.internal_sets()):
             if not Path(s["source"]).is_dir():
                 continue
+            state = self.state_dir(s["name"])
+            if not dry_run:
+                try:  # tags still in the state folder (v0.5-v0.6) join the folder's first
+                    montage_tags.move_sidecar(state, s["source"])
+                except (montage_tags.SidecarError, OSError):
+                    pass
             report = fix_media_extensions(s["source"], dry_run=dry_run)
             report["set"] = s["name"]
             renames = {r["from"]: r["to"] for r in report.get("renamed") or []}
             if renames and not dry_run:
-                state = self.state_dir(s["name"])
                 _rename_in_focal_json(state / "focal_points.json", renames)
-                try:
-                    montage_tags.rename_keys(state, renames)
-                except montage_tags.SidecarError as e:
-                    report.setdefault("warnings", []).append(f"Tags not moved: {e}")
             if report.get("renamed") or report.get("error"):
                 folders.append(report)
         return {

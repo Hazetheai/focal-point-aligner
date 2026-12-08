@@ -78,6 +78,8 @@ export const api = {
   duplicate: () => req('/duplicate', { method: 'POST' }),
   tags: () => req('/tags'),
   editTags: (body) => req('/tags', { method: 'POST', body: JSON.stringify(body) }),
+  montage: () => req('/montage'),
+  montageOpen: (body = {}) => req('/montage/open', { method: 'POST', body: JSON.stringify(body) }),
   order: (order) => req('/order', { method: 'POST', body: JSON.stringify({ order }) }),
   shift: (direction) => req(`/shift?direction=${direction}`, { method: 'POST' }),
   setMode: (mode) => req('/mode', { method: 'POST', body: JSON.stringify({ mode }) }),

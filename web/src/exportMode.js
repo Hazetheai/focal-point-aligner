@@ -7,7 +7,7 @@ export const EXPORT_MODES = {
     label: 'Separate copies',
     short: 'Copies',
     icon: IconCopies,
-    title: 'Separate copies: exports go to <set>_aligned in the working directory. Your folders are never changed.',
+    title: 'Separate copies: exports go to <set>_aligned in the working directory. Your pictures are never changed.',
   },
   in_place: {
     label: 'Work in place',

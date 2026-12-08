@@ -274,6 +274,45 @@ def copy_key(folder, src: str, dst: str) -> bool:
         return True
 
 
+def move_sidecar(src_folder, dst_folder) -> str:
+    """Bring a sidecar written in ``src_folder`` into ``dst_folder``'s (the media folder, where
+    Montage reads it). Tags are united per file and for the folder; other keys keep the
+    destination's value and gain the ones it lacks. The source file is then removed (when it
+    held no tags) or kept as ``montage.json.merged``. Returns "none", "removed" or "merged".
+    Raises SidecarError when either file cannot be read (nothing is changed then)."""
+    src = sidecar_path(src_folder)
+    if not src.exists():
+        return "none"
+    with _lock:
+        old = read_sidecar(src_folder)
+        dst = read_sidecar(dst_folder) if sidecar_path(dst_folder).exists() else {}
+        old_assets = {k: v for k, v in (old.get("assets") or {}).items() if isinstance(v, dict) and v}
+        if not old_assets and not old.get("tags"):
+            src.unlink()
+            return "removed"
+        out = copy.deepcopy(dst) or {"_meta": {"format": "montage.sidecar", "version": 0}}
+        for k, v in old.items():
+            if k not in ("assets", "tags") and k not in out:
+                out[k] = copy.deepcopy(v)
+        folder = sorted(set(_entry_tags(out)) | set(_entry_tags(old)))
+        if folder:
+            out["tags"] = folder
+        assets = out.setdefault("assets", {})
+        for name, entry in old_assets.items():
+            have = assets.get(name)
+            if not isinstance(have, dict):
+                assets[name] = copy.deepcopy(entry)
+                continue
+            merged = {**copy.deepcopy(entry), **have}
+            tags = sorted(set(_entry_tags(have)) | set(_entry_tags(entry)))
+            if tags:
+                merged["tags"] = tags
+            assets[name] = merged
+        write_sidecar(dst_folder, out)
+        src.replace(src.with_name(SIDECAR + ".merged"))
+        return "merged"
+
+
 # ---------------------------------------------------------------- vocabulary
 
 def library_index_path(prefs: Optional[dict] = None) -> Optional[Path]:

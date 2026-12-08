@@ -513,7 +513,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                       </>
                     ) : (
                       <>
-                        <strong>Your folders are never changed.</strong> Aligned exports are saved as new files in{' '}
+                        <strong>Your pictures are never changed.</strong> Aligned exports are saved as new files in{' '}
                         <span className="mono">&lt;set&gt;_aligned</span> inside the working directory.
                       </>
                     )}

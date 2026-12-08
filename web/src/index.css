@@ -1558,3 +1558,46 @@ details.naming[open] { padding-bottom: var(--space-2); }
 .in-place-warning p { margin: 0; }
 .in-place-warning strong { color: var(--red); }
 .in-place-warning ul { margin: var(--space-1) 0 0; padding-left: var(--space-4); }
+
+/* ------------------------------------------------------------------ sequence player (Arrange → Play) */
+.toast.info { background: var(--bg1); border-color: var(--edge); padding: var(--space-2) var(--space-3); }
+.sequence-player {
+  position: fixed;
+  inset: 0;
+  z-index: var(--layer-modal);
+  display: flex;
+  flex-direction: column;
+  background: var(--scrim);
+  backdrop-filter: blur(2px);
+}
+.sequence-stage {
+  flex: none;
+  margin: auto;
+  /* The canvas ratio, as large as fits above the bar. */
+  width: min(calc(100vw - 2 * var(--space-6)), calc((100vh - 48px - 2 * var(--space-6)) * var(--seq-ratio, 1.7778)));
+  aspect-ratio: var(--seq-ratio, 1.7778);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--checker-a);
+  background-image: repeating-conic-gradient(var(--checker-a) 0% 25%, var(--checker-b) 0% 50%);
+  background-size: 16px 16px;
+  border: 1px solid var(--edge);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.sequence-stage img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.sequence-bar {
+  flex: none;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-3);
+  background: var(--bg1);
+  border-top: 1px solid var(--edge);
+}
+.sequence-pace { display: flex; gap: 2px; margin-left: var(--space-3); }
+.sequence-pace button { min-width: 40px; height: 28px; padding: 0 var(--space-2); }
+.sequence-pos { margin-left: var(--space-3); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sequence-bar .grow { flex: 1; }

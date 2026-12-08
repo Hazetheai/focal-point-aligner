@@ -28,7 +28,7 @@ Press **P** for **Preview**: the exact exported frame. Drag to nudge, scroll to 
 
 ## 6. Put them in order
 
-Press **A** for **Arrange** and drag the thumbnails, or let **Color / Depth / Lead / Faces** sort them.
+Press **A** for **Arrange** and drag the thumbnails, or let **Color / Depth / Lead / Faces** sort them. **Play the sequence** (the film strip at the right) flips through them in order, to feel the rhythm before you export. See [Play and Montage](screens.md#play-and-montage).
 
 ## 7. Export
 
