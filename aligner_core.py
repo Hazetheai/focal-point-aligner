@@ -8,6 +8,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -37,6 +38,26 @@ DEFAULT_MAX_ZOOM = 3.0  # session/config compatibility; framing uses crop_scale
 UPSCALE_CAP = 2.0       # unused legacy; kept for importers
 THUMB_MAX = 512
 CACHE_DIR_NAME = ".fpa_cache"
+# In-place export renders into this folder inside the media folder before anything is replaced.
+IN_PLACE_STAGING = ".fpa_in_place"
+EXPORT_MODES = ("copy", "in_place")
+_IN_PLACE_PREFIX = re.compile(r"^\d{4,}_")
+
+
+def normalize_export_mode(mode) -> str:
+    return mode if mode in EXPORT_MODES else "copy"
+
+
+def move_to_trash(path) -> None:
+    """Move a file to the Trash / Recycle Bin (send2trash). Raises OSError when it cannot."""
+    try:
+        from send2trash import send2trash
+    except ImportError as e:  # pragma: no cover - requirements.txt installs it
+        raise OSError("send2trash is not installed (pip install send2trash)") from e
+    try:
+        send2trash(str(path))
+    except Exception as e:
+        raise OSError(f"Could not move {Path(path).name} to the Trash: {e}") from e
 IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.bmp', '.webp', '.tiff'}
 VIDEO_EXTENSIONS = {'.mp4', '.mov', '.m4v', '.webm', '.hap'}
 MEDIA_EXTENSIONS = IMAGE_EXTENSIONS | VIDEO_EXTENSIONS
@@ -1208,6 +1229,13 @@ class FocalPointAlignerCore:
         """
         if config is None:
             config = {}
+        self._config = dict(config)
+        # "copy": exports go to output_folder. "in_place": exports replace the media in
+        # input_folder, numbered in order (see export_in_place).
+        self.export_mode = normalize_export_mode(config.get('export_mode'))
+        # Set by an in-place export: original file name of each numbered file, and when.
+        self.original_names: dict = {}
+        self.in_place_exported = None
         
         self.input_folder = Path(config.get('input_folder', '.'))
         # State (focal_points.json, cache, montage.json, extra media such as duplicates)
@@ -1225,7 +1253,8 @@ class FocalPointAlignerCore:
         
         default_output = self.input_folder.parent / f"{self.input_folder.name}_aligned"
         self.output_folder = Path(config.get('output_folder', default_output))
-        self.output_folder.mkdir(parents=True, exist_ok=True)
+        if self.export_mode != "in_place":  # in place never writes there
+            self.output_folder.mkdir(parents=True, exist_ok=True)
         
         self.target_width = config.get('target_width', 2560)
         self.target_height = config.get('target_height', 1440)
@@ -2017,7 +2046,13 @@ class FocalPointAlignerCore:
                 
                 meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else {}
                 self.default_framing = normalize_framing(meta.get("default_framing"))
+                self.in_place_exported = meta.get("in_place_exported") or None
+                if isinstance(data.get("original_names"), dict):
+                    self.original_names = {
+                        str(k): str(v) for k, v in data["original_names"].items() if v
+                    }
                 skip_keys = {
+                    "original_names",
                     "alignment_mode", "preview_state", "discarded", "current_idx", "duplicates",
                     "order", "_meta", "arrangements", "arrangement_active",
                     "arrangement_reversed", "arrangement_methods", "arrangement_modified",
@@ -2281,6 +2316,8 @@ class FocalPointAlignerCore:
             data["_meta"]["source_folder"] = str(self.input_folder.resolve())
         if self.default_framing != DEFAULT_FRAMING:
             data["_meta"]["default_framing"] = self.default_framing
+        if self.in_place_exported:
+            data["_meta"]["in_place_exported"] = self.in_place_exported
         
         data["order"] = [self.image_files[i].name for i in range(len(self.image_files))]
         
@@ -2301,6 +2338,11 @@ class FocalPointAlignerCore:
         
         if self.discarded:
             data["discarded"] = list(self.discarded)
+
+        keep = {f.name for f in self.image_files} | set(self.discarded)
+        names = {k: v for k, v in self.original_names.items() if k in keep}
+        if names:
+            data["original_names"] = names
 
         if self.arrangements:
             data["arrangements"] = self.arrangements
@@ -2796,6 +2838,7 @@ class FocalPointAlignerCore:
                 "dpi": meta.get("dpi"),
                 "orientation": meta.get("orientation") or 1,
                 "megapixels": round((w * h) / 1_000_000, 2) if w and h else 0,
+                "original_name": self.original_name(i),
                 "focal": [focal[0], focal[1]] if focal else None,
                 "completed": i in self.completed,
                 "auto_center": bool(self.auto_center_flags.get(i, False)),
@@ -2832,6 +2875,8 @@ class FocalPointAlignerCore:
             "state_folder": str(self.state_folder.resolve()),
             "default_framing": self.default_framing,
             "virtual_media": self.virtual_media,
+            "export_mode": self.export_mode,
+            "in_place_exported": self.in_place_exported,
             "discarded": self.discarded_names(),
             "stats": self.get_stats(),
             "total": self.total_images,
@@ -2915,6 +2960,226 @@ class FocalPointAlignerCore:
             if progress_callback:
                 self._emit_export_progress(progress_callback, i + 1, total, img_file.name)
         return exported
+
+    # ---------------------------------------------------------------- in place
+
+    def original_name(self, idx) -> str:
+        """The file name an item had before any in-place export (number prefix removed)."""
+        name = self.image_files[idx].name
+        if name in self.original_names:
+            return self.original_names[name]
+        if self.in_place_exported:
+            # A file this tool numbered whose record went missing (duplicate, renamed).
+            stripped = _IN_PLACE_PREFIX.sub("", name, count=1)
+            if stripped:
+                return stripped
+        return name
+
+    def in_place_names(self, orientation=None) -> list:
+        """Planned names after an in-place export: ``{i:04d}_{original stem}{ext}``.
+
+        Items with a focal get the extension of their export (.jpg / .png / .mp4 / .mov);
+        items without one are kept as they are and keep their extension.
+        """
+        width = max(4, len(str(max(0, len(self.image_files) - 1))))
+        out = []
+        for i in range(len(self.image_files)):
+            stem = Path(self.original_name(i)).stem
+            if self.focal_points.get(i) is None:
+                ext = self.image_files[i].suffix
+            else:
+                place = self.framing_for(i)["framing"] == "place"
+                if self.is_video(i):
+                    ext = ".mov" if place else ".mp4"
+                else:
+                    ext = ".png" if place else ".jpg"
+            out.append(f"{i:0{width}d}_{stem}{ext}")
+        return out
+
+    def _is_own_media(self, path: Path) -> bool:
+        """Files in the state folder's media/ (duplicates, split parts) belong to this tool."""
+        if not self.virtual_media:
+            return False
+        try:
+            path.parent.resolve().relative_to(self.extra_media_folder.resolve())
+            return True
+        except (OSError, ValueError):
+            return False
+
+    def export_in_place(self, orientation="landscape", progress_callback=None, trash=None):
+        """Replace the media in input_folder with their aligned export, in the current order.
+
+        Each item becomes ``{i:04d}_{original stem}{ext}`` in input_folder. Items without a
+        focal keep their pixels and are only renamed. Replaced originals and discarded
+        files go to the Trash (``trash``, default ``move_to_trash``). Everything is
+        rendered into ``input_folder/.fpa_in_place`` first; an original is only touched
+        after every render finished, and one that cannot be trashed is kept (renamed).
+        Focal data of replaced items is reset, tags follow the new names, and the session
+        reloads. Returns a report dict.
+        """
+        trash = trash or move_to_trash
+        self.set_alignment_mode(orientation)
+        folder = self.input_folder
+        staging = folder / IN_PLACE_STAGING
+        if staging.exists() and any(staging.iterdir()):
+            raise RuntimeError(
+                f"An earlier in-place export did not finish. Its files are in {staging}: "
+                "move them back into the folder, then delete that folder."
+            )
+        staging.mkdir(parents=True, exist_ok=True)
+        total = len(self.image_files)
+        names = self.in_place_names(orientation)
+        old_files = list(self.image_files)
+        rendered = {}  # idx -> staged path
+        errors = []
+        for i, src in enumerate(old_files):
+            focal = self.focal_points.get(i)
+            if focal is not None:
+                out_name = names[i]
+                if self.is_video(i):
+                    ok, err = self.align_single_video(
+                        i, src, focal, staging, orientation, output_name=out_name,
+                        progress_callback=progress_callback, file_index=i, file_total=total,
+                    )
+                else:
+                    ok = self.align_single_image(
+                        i, src, focal, staging, orientation, output_name=out_name, placeholder=False,
+                    )
+                    err = None if ok else "Could not render"
+                staged = staging / out_name
+                if ok and staged.is_file() and staged.stat().st_size > 0:
+                    rendered[i] = staged
+                else:
+                    staged.unlink(missing_ok=True)
+                    errors.append({"filename": src.name, "error": err or "Could not render"})
+                    if progress_callback and err:
+                        self._emit_export_progress(progress_callback, i + 1, total, src.name, error=err)
+            if progress_callback:
+                self._emit_export_progress(progress_callback, i + 1, total, src.name)
+
+        # Nothing outside the staging folder has changed yet. Now replace.
+        trashed, kept_by_error = [], []
+
+        def discard_file(path: Path) -> bool:
+            if path.is_symlink() or self._is_own_media(path):
+                path.unlink(missing_ok=True)
+                return True
+            try:
+                trash(path)
+                return True
+            except OSError as e:
+                errors.append({"filename": path.name, "error": str(e)})
+                return False
+
+        for i, staged in list(rendered.items()):
+            if discard_file(old_files[i]):
+                trashed.append(old_files[i].name)
+            else:  # original stays: drop its render, keep the file (renamed)
+                staged.unlink(missing_ok=True)
+                del rendered[i]
+                kept_by_error.append(i)
+                stem = Path(names[i]).stem
+                names[i] = f"{stem}{old_files[i].suffix}"
+
+        still_discarded = set()
+        for name in sorted(self.discarded):
+            path = self._discarded_file(name)
+            if path is None:
+                continue
+            if discard_file(path):
+                trashed.append(name)
+            else:
+                still_discarded.add(name)
+
+        # Items kept as they are: move into staging under their new name.
+        for i, src in enumerate(old_files):
+            if i in rendered:
+                continue
+            dest = staging / names[i]
+            if src.is_symlink():
+                shutil.copy2(src, dest)  # the duplicate's own copy of the picture
+                src.unlink()
+            else:
+                shutil.move(str(src), str(dest))
+
+        # Staged files into the folder.
+        final_names = []
+        for i in range(total):
+            staged = staging / names[i]
+            dest = folder / names[i]
+            n = 2
+            while dest.exists() or dest.is_symlink():
+                dest = folder / f"{Path(names[i]).stem}_{n}{Path(names[i]).suffix}"
+                n += 1
+            os.replace(staged, dest)
+            final_names.append(dest.name)
+        try:
+            staging.rmdir()
+        except OSError:
+            pass
+        for sub in (folder / "discarded" / "invalid", folder / "discarded"):
+            try:
+                sub.rmdir()  # only when empty
+            except OSError:
+                pass
+
+        self._rewrite_state_after_in_place(old_files, final_names, set(rendered), still_discarded)
+        report = {
+            "exported": len(rendered),
+            "kept": total - len(rendered),
+            "trashed": len(trashed),
+            "errors": errors,
+            "folder": str(folder.resolve()),
+            "total": total,
+        }
+        # Reload: files, dimensions and every index dict come from the new state.
+        self.__init__(self._config)
+        return report
+
+    def _rewrite_state_after_in_place(self, old_files, final_names, rendered, still_discarded):
+        """Write focal_points.json for the renamed folder and move tags to the new names."""
+        self.save_focal_points()
+        try:
+            data = json.loads(self.json_path.read_text())
+        except (OSError, ValueError):
+            data = {}
+        meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else {}
+        meta["in_place_exported"] = datetime.now().isoformat(timespec="seconds")
+        meta.pop("source_folder", None)
+        out = {"_meta": meta}
+        if self.virtual_media:
+            meta["source_folder"] = str(self.input_folder.resolve())
+        for key in ("alignment_mode", "current_idx"):
+            if key in data:
+                out[key] = data[key]
+        originals = {}
+        renames = {}
+        for i, old in enumerate(old_files):
+            new = final_names[i]
+            originals[new] = self.original_name(i)
+            renames[old.name] = new
+            if i not in rendered and isinstance(data.get(old.name), dict):
+                out[new] = data[old.name]  # same pixels: focal data still fits
+        for name in still_discarded:
+            if isinstance(data.get(name), dict):
+                out[name] = data[name]
+        out["order"] = list(final_names)
+        out["original_names"] = originals
+        if still_discarded:
+            out["discarded"] = sorted(still_discarded)
+        out["arrangements"] = {"original": list(final_names)}
+        out["arrangement_active"] = "original"
+        tmp = self.json_path.with_name(f".{self.json_path.name}.tmp{os.getpid()}-inplace")
+        tmp.write_text(json.dumps(out, indent=2))
+        tmp.replace(self.json_path)
+        try:
+            montage_tags.rename_keys(self.sidecar_folder, renames)
+        except montage_tags.SidecarError as e:
+            logger.warning(f"Tags not moved to the new names: {e}")
+        try:
+            self.cleanup_preview_folders()
+        except OSError:
+            pass
 
     @staticmethod
     def _emit_export_progress(callback, done, total, name, error=None):
@@ -3318,7 +3583,8 @@ class FocalPointAlignerCore:
         output_path = self.output_folder / output_name
         cv2.imwrite(str(output_path), aligned, [cv2.IMWRITE_JPEG_QUALITY, 95])
     
-    def align_single_image(self, idx, img_file, focal, output_folder, orientation, output_name=None):
+    def align_single_image(self, idx, img_file, focal, output_folder, orientation, output_name=None,
+                           placeholder=True):
         """Align a single image (or video work-frame) with given focal point.
         
         Returns True if successful, False otherwise. For videos this writes a
@@ -3341,6 +3607,8 @@ class FocalPointAlignerCore:
                 load_method = "video"
             else:
                 img, load_method = load_image_safely(img_file)
+            if img is None and not placeholder:
+                return False
             if img is None:
                 logger.warning(f"[align_single_image] Failed to load {img_file.name}, creating placeholder")
                 output_folder.mkdir(parents=True, exist_ok=True)

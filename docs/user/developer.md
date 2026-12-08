@@ -10,12 +10,14 @@ React (Vite) front end, FastAPI back end (`api/app.py`, port **8765**), optional
 
 ```
 <working dir>/
-  fpa_project.json      external sources
+  fpa_project.json      mode (copy | in_place) + external sources
   <set>_aligned/        exports ({idx:04d}.jpg|png|mp4|mov)
   .fpa/sets/<set>/      focal_points.json, montage.json, .fpa_cache/, media/
 ```
 
 `focal_points.json` is read by Montage (TouchDesigner); see `AGENTS.md` for the field contract.
+
+**Work in place** (`mode: in_place`): export calls `export_in_place()` instead of `export_aligned()`. It renders every item into `<source>/.fpa_in_place/`, then moves replaced originals and discarded files to the Trash (`send2trash`; a file that cannot be trashed is kept, renamed), moves the rest in as `{i:04d}_{original name}{ext}`, rewrites `focal_points.json` (`order`, `original_names`, `_meta.in_place_exported`; focal data of replaced items reset) and renames the `montage.json` keys. `POST /workdir/mode {mode}` switches; `POST /export {mode}` overrides it for one export.
 
 ## Environment variables
 

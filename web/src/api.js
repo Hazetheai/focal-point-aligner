@@ -92,6 +92,7 @@ export const api = {
   workdir: () => req('/workdir'),
   workdirOpen: (path) => req('/workdir/open', { method: 'POST', body: JSON.stringify({ path }) }),
   workdirAdd: (paths, expand = false) => req('/workdir/add', { method: 'POST', body: JSON.stringify({ paths, expand }) }),
+  workdirMode: (mode) => req('/workdir/mode', { method: 'POST', body: JSON.stringify({ mode }) }),
   workdirRemove: (name) => req('/workdir/remove', { method: 'POST', body: JSON.stringify({ name }) }),
   workdirOpenSet: (name) => req('/workdir/open-set', { method: 'POST', body: JSON.stringify({ name }) }),
   workdirNext: (reset = false) => req('/workdir/next', { method: 'POST', body: JSON.stringify({ reset }) }),

@@ -233,14 +233,23 @@ try {
   await settle()
   await mark([
     { sel: '.workdir-path', n: 1 },
-    { sel: '[data-tour="add-folders"]', n: 2 },
-    { sel: '[data-tour="add-urls"]', n: 3 },
-    { sel: '.set-row', n: 4, at: 'l', dx: -16 },
-    { sel: '.set-row .chip', n: 5, at: 'tr' },
-    { sel: '[data-tour="work-through"]', n: 6 },
-    { sel: '[data-tour="help"]', n: 7, at: 'bl' },
+    { sel: '.mode-switch', n: 2, at: 'l', dx: -16 },
+    { sel: '[data-tour="add-folders"]', n: 3 },
+    { sel: '[data-tour="add-urls"]', n: 4 },
+    { sel: '.set-row', n: 5, at: 'l', dx: -16 },
+    { sel: '.set-row .chip', n: 6, at: 'tr' },
+    { sel: '[data-tour="work-through"]', n: 7 },
+    { sel: '[data-tour="help"]', n: 8, at: 'bl' },
   ])
   await shot('opener', { clip: ['.opener-header', '.opener-column'], pad: 16 })
+
+  // ---- Work in place (switched on, shot, switched back so the other shots show copies)
+  await click('.mode-row .mode-option.in-place')
+  await waitFor('.mode-row.in-place')
+  await settle(400)
+  await shot('opener-in-place', { clip: ['.mode-row', '[data-tour="work-through"]'], pad: 16 })
+  await click('.mode-row .mode-option:not(.in-place)')
+  await waitFor('.mode-row:not(.in-place)')
 
   // ---- Add from URLs dialog, naming open
   await click('[data-tour="add-urls"]')
@@ -347,6 +356,10 @@ try {
   await waitFor('.export-card')
   await sleep(300)
   await shot('export', { clip: '.export-card' })
+  await click('.export-card .mode-option.in-place')
+  await waitFor('.in-place-warning')
+  await sleep(200)
+  await shot('export-in-place', { clip: '.export-card' })
   await js(`[...document.querySelectorAll('.export-card button')].find((b) => /Cancel|Close/.test(b.textContent))?.click()`)
 
   // ---- Hotkey strip close-up

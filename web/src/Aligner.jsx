@@ -32,6 +32,8 @@ import {
   DEFAULT_KEYFRAME_EASE,
 } from './crop.js'
 import { SIZE_RATIOS, matchRatio, sizeLabel } from './presets.js'
+import ExportModeSwitch from './ExportMode.jsx'
+import { inPlaceNames } from './exportMode.js'
 import {
   IconSun,
   IconMoon,
@@ -48,6 +50,7 @@ import {
   IconZoomIn,
   IconDuplicate,
   IconExport,
+  IconInPlace,
   IconDone,
   IconViewOriginal,
   IconViewAligned,
@@ -3201,6 +3204,12 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   const [clearingSlot, setClearingSlot] = useState(false)
   const [progress, setProgress] = useState(null)
   const [exportError, setExportError] = useState('')
+  // Where this export goes; starts at the working directory's mode each time the dialog opens.
+  const [exportMode, setExportMode] = useState(session.export_mode || 'copy')
+  function openExport() {
+    setExportMode(session.export_mode || 'copy')
+    setExportOpen(true)
+  }
   const [error, setError] = useState('')
   const [cols, setCols] = useColumnLayout()
   const [showGrid, setShowGrid] = useShowGrid()
@@ -3700,7 +3709,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       } else if (k === 'i' || k === 'I') {
         e.preventDefault()
         if (maskImage) setShowMask((v) => !v)
-      }       else if (k === 'e' || k === 'E') setExportOpen(true)
+      }       else if (k === 'e' || k === 'E') openExport()
       else if (k === 'c' || k === 'C') {
         e.preventDefault()
         if (tab === 'preview') {
@@ -3746,6 +3755,18 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       else c[place ? 'PNG' : 'JPEG'] += 1
     }
     return Object.entries(c).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(' · ')
+  })()
+  const inPlaceExport = exportMode === 'in_place'
+  const inPlacePlan = (() => {
+    if (!exportOpen || !inPlaceExport) return null
+    const names = inPlaceNames(session.images, isPlace)
+    const aligned = session.images.filter((im) => im.focal).length
+    return {
+      names,
+      aligned,
+      kept: session.images.length - aligned,
+      discarded: (session.discarded || []).length,
+    }
   })()
   const prev = session.images[session.current_idx - 1]
   const nextImg = session.images[session.current_idx + 1]
@@ -3845,6 +3866,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
         output_folder: session.output_folder,
         orientation,
         cleanup: true,
+        mode: exportMode,
       })
       const last = await readSse(res, (ev) => {
         setProgress(ev)
@@ -3856,6 +3878,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
         throw new Error(last?.error || exportError || 'Export failed')
       }
       setProgress(last)
+      if (last.session) apply(last.session) // in place: the files were renamed
       setExportDone(true)
     } catch (e) {
       setExportError(e.message)
@@ -3882,6 +3905,14 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             <div className="status">
               {session.current_idx + 1}/{session.total} · {session.alignment_mode}
               {' · '}{session.target_width}×{session.target_height}
+              {session.export_mode === 'in_place' && (
+                <span
+                  className="in-place-badge"
+                  title={`Work in place: export replaces the files in ${session.input_folder}, numbered 0000_name… in this order. Originals go to the Trash.`}
+                >
+                  <IconInPlace /> In place
+                </span>
+              )}
             </div>
           </div>
           <div className="focal-progress" title={`${session.completed_count} of ${session.total} have a focal point`}>
@@ -3915,7 +3946,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             label="Export"
             data-tour="export"
             disabled={exporting}
-            onClick={() => { setExportOpen(true); setExportDone(false); setProgress(null); setExportError('') }}
+            onClick={() => { openExport(); setExportDone(false); setProgress(null); setExportError('') }}
           />
           <IconBtn
             icon={<IconDone />}
@@ -4458,7 +4489,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           />
         )}
         <Hotkey kbd="R" label="Reset" danger onClick={() => setResetOpen(true)} />
-        <Hotkey kbd="E" label="Export" onClick={() => setExportOpen(true)} />
+        <Hotkey kbd="E" label="Export" onClick={openExport} />
         <Hotkey kbd="Esc" label={batchMode ? 'Next folder' : 'Opener'} onClick={onFinished} />
       </div>
       </footer>
@@ -4508,17 +4539,64 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       {exportOpen && (
         <div className="export-overlay" onClick={() => !exporting && !exportDone && setExportOpen(false)}>
           <div className="export-card card" onClick={(e) => e.stopPropagation()}>
-            <h2>{exportDone ? 'Export complete' : exporting ? 'Exporting…' : 'Export aligned images'}</h2>
-            <p className="muted">
-              {session.completed_count}/{session.total} have focals → {session.output_folder}
-            </p>
+            <h2>
+              {exportDone
+                ? (inPlaceExport ? 'Folder updated in place' : 'Export complete')
+                : exporting ? 'Exporting…' : 'Export aligned images'}
+            </h2>
+            {!exportDone && (
+              <ExportModeSwitch mode={exportMode} onChange={setExportMode} disabled={exporting} label="Export as" />
+            )}
+            {!exportDone && !inPlaceExport && (
+              <p className="muted export-dest">
+                New files in <span className="mono">{session.output_folder}</span>. Your originals are not changed.
+                <br />{session.completed_count}/{session.total} have a focal point and are exported.
+              </p>
+            )}
+            {!exportDone && inPlacePlan && (
+              <div className="in-place-warning" role="note">
+                <p>
+                  <strong>This replaces the files in</strong>{' '}
+                  <span className="mono">{session.input_folder}</span>
+                </p>
+                <ul>
+                  <li>{inPlacePlan.aligned} aligned picture{inPlacePlan.aligned === 1 ? '' : 's'} replace their originals</li>
+                  {inPlacePlan.kept > 0 && (
+                    <li>{inPlacePlan.kept} without a focal point keep their pixels and are only renamed</li>
+                  )}
+                  <li>
+                    All {session.total} are renamed in this order:{' '}
+                    <span className="mono">{inPlacePlan.names.slice(0, 2).join(', ')}{inPlacePlan.names.length > 2 ? ', …' : ''}</span>
+                  </li>
+                  <li>
+                    {inPlacePlan.aligned} original{inPlacePlan.aligned === 1 ? '' : 's'}
+                    {inPlacePlan.discarded ? ` and ${inPlacePlan.discarded} discarded file${inPlacePlan.discarded === 1 ? '' : 's'}` : ''}
+                    {' '}go to the Trash
+                  </li>
+                </ul>
+              </div>
+            )}
             {!exportDone && exportSummary && (
               <p className="muted export-summary">{exportSummary}</p>
             )}
             {!exportDone && (
               <div className="row" style={{ marginTop: 16 }}>
-                <button disabled={exporting} onClick={() => runExport('landscape')}>Landscape</button>
-                <button disabled={exporting} className="secondary" onClick={() => runExport('portrait')}>Portrait</button>
+                <button
+                  disabled={exporting}
+                  className={inPlaceExport ? 'danger' : ''}
+                  title={inPlaceExport ? 'Replace the files in their folder (landscape)' : 'Export landscape'}
+                  onClick={() => runExport('landscape')}
+                >
+                  {inPlaceExport ? 'Replace · Landscape' : 'Landscape'}
+                </button>
+                <button
+                  disabled={exporting}
+                  className="secondary"
+                  title={inPlaceExport ? 'Replace the files in their folder (portrait)' : 'Export portrait'}
+                  onClick={() => runExport('portrait')}
+                >
+                  {inPlaceExport ? 'Replace · Portrait' : 'Portrait'}
+                </button>
               </div>
             )}
             {(exporting || progress) && (
@@ -4528,13 +4606,22 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
                 </div>
                 <p className="muted" style={{ marginTop: 8 }}>
                   {exportDone
-                    ? `${progress?.exported ?? progress?.done ?? 0} of ${progress?.total ?? session.total} written`
+                    ? (progress?.mode === 'in_place'
+                      ? `${progress.exported} replaced · ${progress.kept} renamed only · ${progress.trashed} moved to the Trash`
+                      : `${progress?.exported ?? progress?.done ?? 0} of ${progress?.total ?? session.total} written`)
                     : exporting
                       ? `${progress?.done || 0}/${progress?.total || session.total}${progress?.filename ? ` · ${progress.filename}` : ''}`
                       : null}
                 </p>
                 {exportDone && progress?.output_folder && (
-                  <p className="ok" style={{ marginTop: 8 }}>Saved to {progress.output_folder}</p>
+                  <p className="ok" style={{ marginTop: 8 }}>
+                    {progress.mode === 'in_place' ? 'Numbered in ' : 'Saved to '}{progress.output_folder}
+                  </p>
+                )}
+                {exportDone && progress?.errors?.length > 0 && (
+                  <p className="error" style={{ marginTop: 8 }} title={progress.errors.map((e) => `${e.filename}: ${e.error}`).join('\n')}>
+                    {progress.errors.length} kept as before: {progress.errors[0].filename}: {progress.errors[0].error}
+                  </p>
                 )}
               </div>
             )}

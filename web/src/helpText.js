@@ -3,10 +3,13 @@
 
 export const HELP_TEXT = {
   // Start screen
-  'Choose working directory': 'Pick the folder where everything you make is saved: finished exports and your progress. Your original pictures are never changed.',
+  'Choose working directory': 'Pick the folder where everything you make is saved: finished exports and your progress. Your original pictures are not changed, unless you choose Work in place.',
   'Recent working directories': 'Go back to a working directory you used before.',
   Help: 'The user guide, the on-screen tour, the help level and a setup check.',
   'Add folders from anywhere as sets. They are only read, never changed.': 'Each folder becomes one row in the list below. Tick Subfolders as sets to give every subfolder its own row. You can pick several folders at once.',
+  'Add folders from anywhere as sets. Export will replace their files (work in place).': 'Each folder becomes one row in the list below. You are working in place, so exporting a set replaces the files in its folder.',
+  'Separate copies': 'Exports are new files in <set>_aligned inside the working directory. Your folders stay exactly as they are. The safe choice.',
+  'Work in place': 'For tidying a folder for good (an archive). Export replaces each picture with its aligned version in the same folder, renamed 0000_name, 0001_name… in your order. Originals and discarded files go to the Trash.',
   'Download images from URL lists into the working directory as new sets': 'Paste web links to pictures, or pick a text file of links. Each list is downloaded into a new set.',
   'Folder tools': 'Merge several sets into one, or fix files whose type does not match their name.',
   'Open each set that is not exported yet, one after another': 'Opens the first unfinished set. When you press Done, the next one opens, until all are exported.',
@@ -15,7 +18,7 @@ export const HELP_TEXT = {
   'Original: place the focal point (P toggles Preview)': 'Click the most important spot of the picture. The white box shows what will be kept.',
   'Preview: the aligned crop (P)': 'The finished frame, exactly as it will be exported. Drag and scroll to fine-tune.',
   'Arrange: export order (A)': 'Put the pictures in order. Exported files are numbered in this order.',
-  Export: 'Write the finished files into the set’s _aligned folder in the working directory.',
+  Export: 'Write the finished files: as copies in the set’s _aligned folder, or, when you work in place, over the files in the set’s own folder. The window says which before anything is written.',
   Done: 'Leave this set and go back to the list of sets. Your progress is saved.',
   'Light mode': 'Switch to a light screen.',
   'Dark mode': 'Switch to a dark screen.',

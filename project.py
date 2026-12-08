@@ -7,10 +7,14 @@ anywhere else, which are only referenced and never written to.
 Layout::
 
     <workdir>/
-      fpa_project.json          external sources: {"sources": [{name, path, added}]}
+      fpa_project.json          {"mode": "copy"|"in_place", "sources": [{name, path, added}]}
       <set>_aligned/            exports
       .fpa/sets/<set>/          focal_points.json, montage.json, .fpa_cache/, media/
       <folder>/                 in-workdir sets (imports land here)
+
+Mode ``copy`` (default) never writes a set's folder. Mode ``in_place`` (an archive) makes
+export replace each set's media in its own folder, numbered ``0000_name`` in the chosen
+order, with replaced originals and discards moved to the Trash.
 """
 
 from __future__ import annotations
@@ -33,6 +37,7 @@ from batch import (
 PROJECT_FILE = "fpa_project.json"
 STATE_DIR = ".fpa"
 STATE_FILES = ("focal_points.json", "montage.json")
+MODES = ("copy", "in_place")
 
 
 def _media_files(folder: Path):
@@ -87,14 +92,26 @@ class Project:
             s for s in data.get("sources", [])
             if isinstance(s, dict) and s.get("name") and s.get("path")
         ]
+        self.mode = data.get("mode") if data.get("mode") in MODES else "copy"
 
     # ---------- persistence ----------
 
     def save(self):
-        data = {"version": 1, "sources": self.sources}
+        data = {"version": 1, "mode": self.mode, "sources": self.sources}
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data, indent=2))
         os.replace(tmp, self.path)
+
+    def set_mode(self, mode: str):
+        if mode not in MODES:
+            raise ValueError(f"Unknown mode {mode!r} (use copy or in_place)")
+        if mode != self.mode:
+            self.mode = mode
+            self.save()
+
+    @property
+    def in_place(self) -> bool:
+        return self.mode == "in_place"
 
     # ---------- sets ----------
 
@@ -221,7 +238,9 @@ class Project:
             if k in media and isinstance(v, dict) and "focal_x" in v
         )
         output = self.output_dir(name)
-        exported = _contains_media(output)
+        meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else {}
+        in_place_done = bool(meta.get("in_place_exported"))
+        exported = in_place_done if self.in_place else (_contains_media(output) or in_place_done)
         if exported:
             status = "exported"
         elif focal:
@@ -236,7 +255,8 @@ class Project:
             "media_count": len(media),
             "focal_count": focal,
             "status": status,
-            "output": str(output),
+            "output": str(source if self.in_place else output),
+            "in_place_exported": meta.get("in_place_exported"),
         }
 
     def list_sets(self):
@@ -260,6 +280,7 @@ class Project:
             "output_folder": str(self.output_dir(name)),
             "target_width": tw,
             "target_height": th,
+            "export_mode": self.mode,
         }
         if max_zoom is not None:
             cfg["max_zoom"] = max_zoom
@@ -289,12 +310,15 @@ class Project:
         return merge_folders(folders, dest, use_aligned=False, delete_sources=False, prefixes=prefixes)
 
     def fix_extensions(self, dry_run: bool = False) -> dict:
-        """Fix image extensions in the in-workdir sets (external folders are never renamed).
+        """Fix image extensions in the in-workdir sets. External folders are only renamed
+        in mode ``in_place`` (where changing the folders is the point).
 
         The set's focal data in ``.fpa/sets/<set>/`` follows the renamed files.
         """
         folders = []
-        for s in self.internal_sets():
+        for s in (self.sets() if self.in_place else self.internal_sets()):
+            if not Path(s["source"]).is_dir():
+                continue
             report = fix_media_extensions(s["source"], dry_run=dry_run)
             report["set"] = s["name"]
             renames = {r["from"]: r["to"] for r in report.get("renamed") or []}

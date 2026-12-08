@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { marked } from 'marked'
 import { invoke } from '@tauri-apps/api/core'
 import { api, isTauriApp } from './api.js'
@@ -128,15 +128,37 @@ async function loadDocMarkdown(page) {
  * Rewrite relative .md links in rendered HTML to stay inside the viewer, and point relative
  * images (img/…) at the docs copy bundled with the web UI (browser and desktop alike).
  */
+/** Heading text -> anchor id ("Work in place" -> "work-in-place"), as GitHub makes them. */
+function slugify(text) {
+  return String(text).replace(/<[^>]+>/g, '').toLowerCase().trim()
+    .replace(/&[a-z]+;/g, '').replace(/[^a-z0-9 -]/g, '').replace(/\s+/g, '-')
+}
+
 function rewriteDocLinks(html) {
   return html
-    .replace(/href="([^"]+\.md)"/g, (_m, href) => {
+    // Headings get ids (prefixed, so they never clash with the app's) for #links.
+    .replace(/<h([234])>([\s\S]*?)<\/h\1>/g, (_m, n, inner) => `<h${n} id="help-${slugify(inner)}">${inner}</h${n}>`)
+    .replace(/href="([^"]+\.md)(?:#([^"]*))?"/g, (_m, href, frag) => {
       const file = href.split('/').pop()
-      return `href="#" data-doc="${file}"`
+      return `href="#" data-doc="${file}"${frag ? ` data-anchor="${frag}"` : ''}`
     })
+    .replace(/href="#([^"]+)"/g, (_m, frag) => `href="#" data-anchor="${frag}"`)
     .replace(/<img src="(?![a-z]+:|\/)([^"]+)"/g, (_m, src) => (
       `<img loading="lazy" title="Click to enlarge" src="/docs/user/${src}"`
     ))
+}
+
+/** Scroll a Help heading to the top. Pictures above it load lazily and would push it down,
+ *  so load them now and scroll again as each arrives. */
+function scrollToHeading(root, frag) {
+  const el = root?.querySelector(`#help-${CSS.escape(frag)}`)
+  if (!el) return
+  el.scrollIntoView({ block: 'start' })
+  for (const img of root.querySelectorAll('img')) {
+    if (img.complete || !(img.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue
+    img.loading = 'eager'
+    img.addEventListener('load', () => el.scrollIntoView({ block: 'start' }), { once: true })
+  }
 }
 
 /** Split rendered markdown after its first <h1> (or nothing when there is none). */
@@ -150,6 +172,8 @@ export default function Help({ open, page = 'README.md', onClose, onNavigate, on
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [zoom, setZoom] = useState(null)
+  const contentRef = useRef(null)
+  const anchorRef = useRef(null) // heading to scroll to once the next page has rendered
   const active = normalizePage(page)
   const [level, setLevel] = useHelpLevel()
   const developer = DEVELOPER_PAGES.some((p) => p.id === active)
@@ -199,6 +223,13 @@ export default function Help({ open, page = 'README.md', onClose, onNavigate, on
     return rewriteDocLinks(marked.parse(markdown, { async: false }))
   }, [markdown])
 
+  useEffect(() => {
+    const frag = anchorRef.current
+    if (!frag || loading || !html) return
+    anchorRef.current = null
+    scrollToHeading(contentRef.current, frag)
+  }, [html, loading])
+
   if (!open) return null
 
   function onBodyClick(ev) {
@@ -207,11 +238,17 @@ export default function Help({ open, page = 'README.md', onClose, onNavigate, on
       setZoom({ src: img.getAttribute('src'), alt: img.getAttribute('alt') || '' })
       return
     }
-    const a = ev.target.closest('a[data-doc]')
+    const a = ev.target.closest('a[data-doc], a[data-anchor]')
     if (!a) return
     ev.preventDefault()
     const next = a.getAttribute('data-doc')
-    if (next) onNavigate?.(next)
+    const frag = a.getAttribute('data-anchor')
+    if (next && normalizePage(next) !== active) {
+      anchorRef.current = frag
+      onNavigate?.(next)
+    } else if (frag) {
+      scrollToHeading(contentRef.current, frag)
+    }
   }
 
   return (
@@ -276,7 +313,7 @@ export default function Help({ open, page = 'README.md', onClose, onNavigate, on
               </button>
             ))}
           </nav>
-          <div className="help-content" onClick={onBodyClick}>
+          <div className="help-content" ref={contentRef} onClick={onBodyClick}>
             {loading && <p className="muted">Loading…</p>}
             {error && <p className="error">{error}</p>}
             {!loading && !error && (active === 'troubleshooting.md' ? (

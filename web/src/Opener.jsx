@@ -10,6 +10,7 @@ import {
   IconFolderPlus,
   IconHelp,
   IconHistory,
+  IconInPlace,
   IconLink,
   IconMerge,
   IconMoon,
@@ -19,8 +20,10 @@ import {
   IconSun,
   IconTools,
 } from './icons.jsx'
+import ExportModeSwitch from './ExportMode.jsx'
 
 const STATUS_LABEL = { new: 'New', in_progress: 'In progress', exported: 'Exported' }
+const STATUS_LABEL_IN_PLACE = { ...STATUS_LABEL, exported: 'Archived' }
 
 const FOLDER_TOKENS = [
   { token: '{name}', tip: 'Name captured from the list filename' },
@@ -87,6 +90,7 @@ function Menu({ label, title, icon, children, align = 'right', disabled }) {
 
 export default function Opener({ onStart, onBatchSession, theme = 'dark', onToggleTheme, onOpenHelp, onStartTour }) {
   const [workdir, setWorkdir] = useState('')
+  const [mode, setMode] = useState('copy') // 'copy' | 'in_place' (per working directory)
   const [sets, setSets] = useState([])
   const [recent, setRecent] = useState([])
   const [splitSubfolders, setSplitSubfolders] = useState(false)
@@ -113,6 +117,10 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
 
   const pending = sets.filter((s) => s.status !== 'exported' && s.available && s.media_count > 0)
   const internalCount = sets.filter((s) => !s.external).length
+  const inPlace = mode === 'in_place'
+  const statusLabel = inPlace ? STATUS_LABEL_IN_PLACE : STATUS_LABEL
+  // In place may rename any set's files; otherwise only sets inside the working directory.
+  const fixableCount = inPlace ? sets.length : internalCount
 
   const urlCount = useMemo(
     () => importUrls.split(/\n/).map((l) => l.trim()).filter((l) => /^https?:\/\//i.test(l)).length,
@@ -132,6 +140,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
 
   function applyPayload(data) {
     setWorkdir(data.workdir || '')
+    setMode(data.mode === 'in_place' ? 'in_place' : 'copy')
     setSets(data.sets || [])
   }
 
@@ -230,7 +239,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
     let list = paths
     if (!list) {
       try {
-        list = await pickFolders('Add folders (they are only read, never changed)')
+        list = await pickFolders(inPlace ? 'Add folders (export will replace their files)' : 'Add folders (they are only read, never changed)')
       } catch (e) {
         setError(e.message)
         return
@@ -296,13 +305,22 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
     setFixPlan(null)
   }
 
+  async function changeMode(next) {
+    const data = await run(() => api.workdirMode(next))
+    if (!data) return
+    applyPayload(data)
+    setInfo(next === 'in_place'
+      ? 'Work in place: export now replaces the files in each set\'s own folder'
+      : 'Separate copies: exports go to <set>_aligned; your folders are not changed')
+  }
+
   function openMerge() {
     setMergePick([])
     setDialog('merge')
   }
 
   async function doMerge() {
-    const data = await run(() => api.workdirMerge(mergePick, mergeName.trim(), useAligned))
+    const data = await run(() => api.workdirMerge(mergePick, mergeName.trim(), useAligned && !inPlace))
     if (!data) return
     applyPayload(data)
     const r = data.report
@@ -484,8 +502,25 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                 <span className="mono">{sets.length ? `${pending.length} to do · ${sets.length} sets` : ''}</span>
               </div>
               <div className="panel-body">
+                <div className={`mode-row${inPlace ? ' in-place' : ''}`} data-tour="export-mode">
+                  <ExportModeSwitch mode={mode} onChange={changeMode} disabled={busy} />
+                  <p className="mode-note">
+                    {inPlace ? (
+                      <>
+                        <strong>Export replaces your files.</strong> Each set's folder gets the aligned pictures,
+                        renamed <span className="mono">0000_name</span>, <span className="mono">0001_name</span>… in
+                        your order. Originals and discarded files go to the Trash.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Your folders are never changed.</strong> Aligned exports are saved as new files in{' '}
+                        <span className="mono">&lt;set&gt;_aligned</span> inside the working directory.
+                      </>
+                    )}
+                  </p>
+                </div>
                 <div className="btnrow sets-actions">
-                  <button type="button" className="secondary" disabled={busy} data-tour="add-folders" onClick={() => addFolders()} title="Add folders from anywhere as sets. They are only read, never changed.">
+                  <button type="button" className="secondary" disabled={busy} data-tour="add-folders" onClick={() => addFolders()} title={inPlace ? 'Add folders from anywhere as sets. Export will replace their files (work in place).' : 'Add folders from anywhere as sets. They are only read, never changed.'}>
                     <IconFolderPlus /> Add folders
                   </button>
                   <label className="muted" title="Add each subfolder of a chosen folder as its own set, even when the folder has loose files too">
@@ -502,11 +537,11 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                     <button
                       type="button"
                       role="menuitem"
-                      disabled={!internalCount}
+                      disabled={!fixableCount}
                       onClick={previewFix}
-                      title={internalCount
-                        ? 'Rename downloaded images whose extension does not match their contents. Focal points are kept.'
-                        : 'Only for sets inside the working directory. Added folders are never renamed.'}
+                      title={fixableCount
+                        ? `Rename images whose extension does not match their contents${inPlace ? ', in every set' : ''}. Focal points are kept.`
+                        : 'Only for sets inside the working directory. Added folders are never renamed (unless you work in place).'}
                     >
                       <IconFixExt /> Fix extensions…
                     </button>
@@ -543,7 +578,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                           <span className="set-count mono">{s.media_count}</span>
                           <span className="set-count mono">{s.focal_count}/{s.media_count}</span>
                           <span className={`chip ${s.available ? s.status : 'missing'}`}>
-                            {s.available ? STATUS_LABEL[s.status] : 'Missing'}
+                            {s.available ? statusLabel[s.status] : 'Missing'}
                           </span>
                           <IconOpenSet />
                         </button>
@@ -565,7 +600,13 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                 </ul>
 
                 <div className="btnrow">
-                  <span className="muted mono" title="Exports go to <working dir>/<set>_aligned">Exports → {shortPath(workdir)}/&lt;set&gt;_aligned</span>
+                  {inPlace ? (
+                    <span className="muted mono in-place-dest" title="Export replaces the files in each set's own folder">
+                      <IconInPlace /> Exports replace the files in each set's folder
+                    </span>
+                  ) : (
+                    <span className="muted mono" title="Exports go to <working dir>/<set>_aligned">Exports → {shortPath(workdir)}/&lt;set&gt;_aligned</span>
+                  )}
                   <span className="grow" />
                   <button type="button" disabled={busy || !pending.length} data-tour="work-through" onClick={workThrough} title="Open each set that is not exported yet, one after another">
                     <IconPlayNext /> Work through {pending.length ? `(${pending.length})` : ''}
@@ -705,7 +746,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                     />
                     {s.name}
                   </label>
-                  <span className={`chip ${s.status}`}>{STATUS_LABEL[s.status]}</span>
+                  <span className={`chip ${s.status}`}>{statusLabel[s.status]}</span>
                 </li>
               ))}
             </ul>
@@ -715,9 +756,11 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                 <input value={mergeName} onChange={(e) => setMergeName(e.target.value)} aria-label="Name of the merged set" />
               </div>
             </div>
-            <label className="muted" title="Use each set's aligned exports when it has any, else its original files">
-              <input type="checkbox" checked={useAligned} onChange={(e) => setUseAligned(e.target.checked)} /> Use aligned exports where available
-            </label>
+            {!inPlace && (
+              <label className="muted" title="Use each set's aligned exports when it has any, else its original files">
+                <input type="checkbox" checked={useAligned} onChange={(e) => setUseAligned(e.target.checked)} /> Use aligned exports where available
+              </label>
+            )}
             <div className="btnrow" style={{ justifyContent: 'flex-end' }}>
               <button className="secondary" disabled={busy} onClick={() => setDialog(null)}>Cancel</button>
               <button disabled={busy || !mergePick.length || !mergeName.trim()} onClick={doMerge}>
@@ -733,8 +776,10 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
           <div className="export-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Fix extensions">
             <h2>Rename {fixPlan.length} file(s)?</h2>
             <p className="muted">
-              These downloaded files have an extension that does not match their contents. Each is renamed and keeps its
-              focal point. Folders added from elsewhere are never renamed.
+              These files have an extension that does not match their contents. Each is renamed and keeps its
+              focal point. {inPlace
+                ? 'You work in place, so folders added from elsewhere are renamed too.'
+                : 'Folders added from elsewhere are never renamed.'}
             </p>
             <ul className="queue" style={{ marginTop: 'var(--space-3)' }}>
               {fixPlan.map((r) => (

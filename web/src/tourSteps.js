@@ -9,7 +9,12 @@ export const OPENER_TOUR = [
   {
     target: '[data-tour="workdir"]',
     title: 'Working directory',
-    body: 'Everything you make is saved here: finished exports and your progress. Your original pictures are never changed.',
+    body: 'Everything you make is saved here: finished exports and your progress. Your original pictures are not changed, unless you choose Work in place.',
+  },
+  {
+    target: '[data-tour="export-mode"]',
+    title: 'Copies or in place',
+    body: 'Separate copies keeps your folders as they are and saves exports in the working directory. Work in place (red) is for tidying a folder for good: export replaces its pictures, numbered in your order, and the originals go to the Trash.',
   },
   {
     target: '[data-tour="add-folders"]',

@@ -129,6 +129,9 @@ class ExportBody(BaseModel):
     output_folder: Optional[str] = None
     orientation: str = "landscape"
     cleanup: bool = True
+    # "copy" (write output_folder) or "in_place" (replace the media in their folder);
+    # default: the session's export_mode (the working directory's mode).
+    mode: Optional[str] = None
 
 
 class ModeBody(BaseModel):
@@ -997,6 +1000,9 @@ def export_images(body: ExportBody):
     core = _core()
     dest = Path(body.output_folder).expanduser().resolve() if body.output_folder else core.output_folder
     orientation = body.orientation if body.orientation in ("landscape", "portrait") else "landscape"
+    mode = body.mode or core.export_mode
+    if mode not in ("copy", "in_place"):
+        raise HTTPException(400, f"Unknown export mode {mode!r}")
 
     def events():
         import threading
@@ -1015,11 +1021,21 @@ def export_images(body: ExportBody):
 
         def worker():
             try:
+                if mode == "in_place":
+                    report = core.export_in_place(orientation, progress_callback=progress)
+                    q.put(("done", {
+                        **report,
+                        "mode": "in_place",
+                        "output_folder": report["folder"],
+                        "session": core.session_snapshot(),
+                    }))
+                    return
                 exported = core.export_aligned(dest, orientation, progress_callback=progress)
                 if body.cleanup:
                     # Clear preview cache only — keep focal_points.json for reopen/edit.
                     core.cleanup_preview_folders()
-                q.put(("done", {"exported": exported, "output_folder": str(dest), "total": total}))
+                q.put(("done", {"exported": exported, "output_folder": str(dest), "total": total,
+                                "mode": "copy"}))
             except Exception as e:
                 q.put(("error", str(e)))
 
@@ -1321,6 +1337,10 @@ class WorkdirNextBody(BaseModel):
     reset: bool = False
 
 
+class WorkdirModeBody(BaseModel):
+    mode: str
+
+
 def _proj() -> Project:
     if _project is None:
         raise HTTPException(409, "No working directory. POST /workdir/open first.")
@@ -1329,7 +1349,7 @@ def _proj() -> Project:
 
 def _workdir_payload(extra: Optional[dict] = None) -> dict:
     proj = _proj()
-    out = {"workdir": str(proj.workdir), "sets": proj.list_sets()}
+    out = {"workdir": str(proj.workdir), "mode": proj.mode, "sets": proj.list_sets()}
     if extra:
         out.update(extra)
     return out
@@ -1393,6 +1413,21 @@ def workdir_add(body: WorkdirAddBody):
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     return _workdir_payload({"added": added})
+
+
+@app.post("/workdir/mode")
+def workdir_mode(body: WorkdirModeBody):
+    """``copy``: exports go to <set>_aligned, folders are never changed. ``in_place``:
+    export replaces each set's media in its own folder (numbered, originals to the Trash)."""
+    proj = _proj()
+    try:
+        proj.set_mode(body.mode)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    if _session is not None and _session.state_folder.resolve().is_relative_to(proj.workdir):
+        _session.export_mode = proj.mode
+        _session._config["export_mode"] = proj.mode
+    return _workdir_payload()
 
 
 @app.post("/workdir/remove")

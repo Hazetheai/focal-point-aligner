@@ -90,12 +90,12 @@ There is no PyQt / PyInstaller app path anymore.
 
 ## How it works
 
-1. **Sets** (start screen) — choose a **working directory**; it holds every export and all focal data (`<workdir>/.fpa/sets/<set>/`), and **originals are never changed**. **Add folders** from anywhere (multi-select, "Subfolders as sets", drag-drop in the desktop app), **Add from URLs** (downloads into the working directory), **Tools** (Merge sets, Fix extensions). Open a set, or **Work through** the unfinished ones.
+1. **Sets** (start screen) — choose a **working directory**; it holds every export and all focal data (`<workdir>/.fpa/sets/<set>/`), and **originals are never changed** (unless you switch the working directory to **Work in place**, below). **Add folders** from anywhere (multi-select, "Subfolders as sets", drag-drop in the desktop app), **Add from URLs** (downloads into the working directory), **Tools** (Merge sets, Fix extensions). Open a set, or **Work through** the unfinished ones.
 2. **Original** — click/drag the focal point; wheel resizes the crop; **Enter** saves+advances; **X** / **Shift+middle-click** discards; **D** duplicates; **T** tags (Montage `montage.json`). Videos: timeline with work / in / out; **Shift+click** adds a keyframe; click a marker for its ease; **Del** clears all keyframes.
 3. **Preview** — the exported result: pan/zoom fine-tune; Flip X / Flip Y; overlay the previous/next picture; Compare (**C**) + Commit (**Enter**). Videos: **Play** / **Space**, Keyframes popover.
 4. **Arrange** — Original/Aligned thumbnails; Reverse; slots **0–6**; AutoArrange Color / Depth / Lead / Faces; drag to reorder; restore discarded pictures.
 5. **Framing** per picture (set default too; **F** toggles): **Fill** covers the frame (JPEG / MP4); **Place** keeps the whole picture anywhere on a transparent canvas, with Fit / Fill size / 1:1 / Center, snapping and **Trim** (**K**) (PNG / HAP Alpha `.mov`).
-6. **E** / Export writes `{idx:04d}.jpg|png|mp4|mov` into `<workdir>/<set>_aligned` in Arrange order (ffmpeg for video). **Esc** / Done returns to the sets (or the next set when working through).
+6. **E** / Export writes `{idx:04d}.jpg|png|mp4|mov` into `<workdir>/<set>_aligned` in Arrange order (ffmpeg for video). With **Work in place** it replaces the files in the set's own folder instead, renamed `0000_name.ext` in order (see below); the export window can switch for one export. **Esc** / Done returns to the sets (or the next set when working through).
 
 **Help** (header button / Help menu): plain-language guide with annotated screenshots, **Check setup** (`GET /diagnostics`) on the troubleshooting page, help levels (High explains every button on hover, Medium = normal tooltips, Low = name only after a pause) and an on-screen tour of each screen.
 
@@ -126,6 +126,7 @@ Hotkeys are tab-scoped. Discard / Del / Reset are marked as destructive in the h
 ## Working directory, downloads, tools
 
 - **Working directory** — sets are its media subfolders plus folders added from elsewhere (`fpa_project.json`); state in `.fpa/sets/<set>/`, exports in `<set>_aligned/`. A set is done when its `_aligned` folder has media.
+- **Separate copies / Work in place** — a switch per working directory (`fpa_project.json` `mode`). *Work in place* is for tidying an archive: export replaces each set's media in its own folder with the aligned version, renamed `{i:04d}_{original name}` in Arrange order (items without a focal keep their pixels and are only renamed); replaced originals and discarded files go to the Trash (`send2trash`). Renders are staged in `.fpa_in_place/` first, tags follow the new names, a re-export renumbers instead of stacking prefixes. In place, **Fix extensions** covers every set.
 - **Add from URLs** downloads pasted URLs, a `.txt` list, or a folder of lists into the working directory as new sets. List file names follow a pattern (default `image_urls--{name}` → set `name`); the folder template takes `{name}`, `{n}`, `{nn}`, `{stem}`. Saved file types come from the file contents.
 - **Merge sets** copies sets into one new set (nothing deleted). **Fix extensions** renames mismatched files in sets inside the working directory and keeps their focal points and tags.
 - The legacy `/batch*` API and the CLI still work on plain folders.

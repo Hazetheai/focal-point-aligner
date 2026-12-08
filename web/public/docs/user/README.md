@@ -6,7 +6,7 @@ You do one thing per picture: **click the spot that matters** — a face, an eye
 
 ## How it works, in four steps
 
-1. **Choose a working directory.** This is the folder where everything you make is saved. Your original photos and videos are never changed.
+1. **Choose a working directory.** This is the folder where everything you make is saved. Your original photos and videos are never changed, unless you switch to **Work in place** to tidy a folder for good ([how that works](screens.md#work-in-place)).
 2. **Add folders.** Each folder of pictures becomes a *set*. Folders can stay wherever they are.
 3. **Click a focal point on each picture**, check the result, and put the pictures in the order you want.
 4. **Export.** The finished files are written to a new folder next to your work, numbered in order.

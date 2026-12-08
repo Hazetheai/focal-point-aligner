@@ -79,6 +79,10 @@ const P = {
   placeCenter: <g><path d="M2.5 4.5h15v11h-15z" /><path d="M7 8h6v4H7z" fill="currentColor" fillOpacity="0.3" /><path d="M10 4.5v1.8M10 13.7v1.8M2.5 10h2M15.5 10h2" /></g>,
   // Trim: crop marks (mask the picture to a box).
   trim: <path d="M6 2.5V14h11.5M2.5 6H14v11.5" />,
+  // Export as separate copies: the original stays, a new file is made beside it (filled).
+  copies: <g><path d="M2.5 3.5h8v9.5h-8z" /><path d="M9.5 7h8v9.5h-8z" fill="currentColor" fillOpacity="0.3" /></g>,
+  // Work in place: the file itself is replaced (picture with a turn-around arrow).
+  inPlace: <g><path d="M2.5 4.5h15v11h-15z" /><path d="M13 9.2a3.2 3.2 0 1 0-.3 2.6M13.2 6.4v2.8h-2.8" /></g>,
   // Discarded items, and bringing one back.
   trash: <path d="M4 5.5h12M8 5.5v-2h4v2M5.5 5.5l1 11h7l1-11" />,
   restore: <path d="M5.5 8.5h7a4 4 0 0 1 0 8H9M8.5 5L5 8.5 8.5 12" />,
@@ -162,3 +166,5 @@ export const IconPlaceCenter = named('placeCenter')
 export const IconTrim = named('trim')
 export const IconTrash = named('trash')
 export const IconRestore = named('restore')
+export const IconCopies = named('copies')
+export const IconInPlace = named('inPlace')

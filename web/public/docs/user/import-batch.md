@@ -4,6 +4,8 @@
 
 One folder holds **everything you make**: finished exports, your focal points, tags and some temporary files. Your original folders are only read, never changed — even when you discard, duplicate or rename things in the app.
 
+The one exception is **Work in place** (the red switch on the start screen): then export replaces the files in each set's own folder on purpose, numbered in your order, with the originals sent to the Trash. See [The screens → Work in place](screens.md#work-in-place).
+
 Inside it you will find:
 
 - `<set>_aligned` — the finished files of each set
@@ -36,4 +38,4 @@ Downloaded files get the right file type for what they really are, even when the
 ## Tools
 
 - **Merge sets…** copies several sets into one new set (file names get the set's name in front). Nothing is deleted.
-- **Fix extensions…** fixes files whose type does not match their name (for example a JPEG called `.webp`). It shows the list first and keeps all your work on those files.
+- **Fix extensions…** fixes files whose type does not match their name (for example a JPEG called `.webp`). It shows the list first and keeps all your work on those files. Normally it only touches sets inside the working directory; when you work in place it fixes every set.

@@ -9,12 +9,13 @@ The list of everything you are working on.
 ![The start screen with three sets](img/opener.webp)
 
 1. **Working directory**: where your exports and progress are saved. The folder button picks another one; the clock button gets you back to recent ones.
-2. **Add folders**: pick folders of photos or videos from anywhere. Each becomes a set. Your originals are only read, never changed.
-3. **Add from URLs**: download pictures from web links into a new set.
-4. **A set**: one row per folder, with how many pictures it has (**Media**) and how many have a focal point (**Focal**). Click the row to open it.
-5. **Status**: *New*, *In progress* or *Exported*.
-6. **Work through**: opens each unfinished set in turn, so you can do a big job without coming back here.
-7. **Help**: this guide, the tour and the help level.
+2. **Separate copies / Work in place**: where exports go. *Separate copies* never changes your folders. *Work in place* replaces the files in each folder instead (see [Work in place](#work-in-place) below).
+3. **Add folders**: pick folders of photos or videos from anywhere. Each becomes a set. With *Separate copies* your originals are only read, never changed.
+4. **Add from URLs**: download pictures from web links into a new set.
+5. **A set**: one row per folder, with how many pictures it has (**Media**) and how many have a focal point (**Focal**). Click the row to open it.
+6. **Status**: *New*, *In progress* or *Exported* (*Archived* when you work in place).
+7. **Work through**: opens each unfinished set in turn, so you can do a big job without coming back here.
+8. **Help**: this guide, the tour and the help level.
 
 ## Original
 
@@ -68,3 +69,24 @@ The trash button in the bar lists discarded pictures and brings them back.
 ![The export window](img/export.webp)
 
 *Landscape* and *Portrait* swap the output size's width and height for this export.
+
+The switch at the top of the window chooses where this export goes. It starts at the choice made on the start screen, and you can change it here for this one export.
+
+## Work in place
+
+For tidying a folder you want to keep, like an archive. Choose **Work in place** on the start screen (the switch turns red). From then on, **Export** replaces the files in each set's own folder instead of making copies:
+
+![Work in place on the start screen](img/opener-in-place.webp)
+
+- every picture with a focal point is replaced by its aligned version, at the output size;
+- every file is renamed with its place in your order in front of its name: `0000_beach.jpg`, `0001_harbour.jpg`, … so the order stays and you can still tell them apart;
+- pictures without a focal point keep their pixels and are only renamed;
+- the replaced originals and the pictures you discarded go to the **Trash** (Recycle Bin on Windows), so you can still get them back from there.
+
+The export window says all of this before anything happens, in red, and shows the first new names:
+
+![The export window when working in place](img/export-in-place.webp)
+
+Afterwards the set shows *Archived*. When you open it again, the pictures are the aligned versions, so they start without focal points. Export it again and the files are renumbered in the new order (`0003_beach.jpg` becomes `0000_beach.jpg`; the numbers never pile up). Tags move with the files.
+
+Switch back to **Separate copies** at any time; nothing changes until you export.
