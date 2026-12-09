@@ -1,0 +1,10 @@
+{
+  "name": "Focal Point Aligner · phone check",
+  "short_name": "FPA check",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#161616",
+  "theme_color": "#161616",
+  "icons": []
+}

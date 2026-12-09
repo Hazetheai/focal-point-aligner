@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="FPA check" />
+    <meta name="theme-color" content="#161616" />
+    <link rel="manifest" href="/phone-check.webmanifest" />
+    <title>Focal Point Aligner · phone check</title>
+  </head>
+  <body>
+    <main id="app">
+      <header>
+        <h1>Phone check</h1>
+        <p class="muted">
+          Tests what this phone's browser can do for a phone version of Focal Point Aligner.
+          Nothing leaves the phone. Run each step, then <strong>Copy report</strong> and paste it back.
+        </p>
+      </header>
+
+      <section>
+        <h2>1 · This browser</h2>
+        <ul class="checks" id="env"></ul>
+      </section>
+
+      <section>
+        <h2>2 · Photos and videos</h2>
+        <p class="muted">Pick a few photos (a HEIC one if you have it, a portrait one) and one or two videos.</p>
+        <label class="button primary" for="pick">Pick from Photos…</label>
+        <input id="pick" type="file" accept="image/*,video/*" multiple hidden />
+        <ul class="checks" id="media"></ul>
+      </section>
+
+      <section>
+        <h2>3 · Make a video</h2>
+        <p class="muted">Encodes 3 seconds of 1080p video on the phone (no file is saved).</p>
+        <button type="button" id="encode">Encode test</button>
+        <ul class="checks" id="encodeOut"></ul>
+      </section>
+
+      <section>
+        <h2>4 · Storage</h2>
+        <p class="muted">Writes and reads back 50 MB, and asks to keep it.</p>
+        <button type="button" id="storage">Storage test</button>
+        <ul class="checks" id="storageOut"></ul>
+      </section>
+
+      <section>
+        <h2>5 · Save to Photos</h2>
+        <p class="muted">Opens the share sheet with a test picture; choose <em>Save Image</em> to check it lands in Photos.</p>
+        <button type="button" id="share">Share test</button>
+        <ul class="checks" id="shareOut"></ul>
+      </section>
+
+      <section>
+        <h2>6 · Touch</h2>
+        <p class="muted">Pinch and drag inside the box. The page itself should not zoom.</p>
+        <div id="pinch" class="pinch"><span id="pinchOut">pinch me</span></div>
+      </section>
+
+      <section>
+        <h2>7 · Home Screen</h2>
+        <p class="muted">
+          Share → <em>Add to Home Screen</em>, open it from there, run step 1 again
+          (it should say <em>opened from the Home Screen</em>), then turn on Flight Mode and reopen it.
+        </p>
+        <ul class="checks" id="installOut"></ul>
+      </section>
+
+      <footer>
+        <button type="button" class="primary" id="copy">Copy report</button>
+        <span id="copied" class="muted"></span>
+      </footer>
+    </main>
+    <script type="module" src="/src/phone-check/check.js"></script>
+  </body>
+</html>
