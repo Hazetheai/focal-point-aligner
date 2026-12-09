@@ -374,9 +374,22 @@ h2 { font-size: 13px; font-weight: 600; }
 .side-label { font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; background: var(--bg2); border-bottom: 1px solid var(--line); }
 .side-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); border-top: 1px solid var(--line); }
 
-.split-handle { cursor: col-resize; background: transparent; position: relative; }
+.split-handle { cursor: col-resize; background: transparent; position: relative; touch-action: none; }
+/* A wider grab zone than the 6px track, so it is easy to catch with a finger. */
+.split-handle::before { content: ""; position: absolute; inset: 0 -6px; }
 .split-handle::after { content: ""; position: absolute; inset: 12% 2px; background: var(--edge); }
-.split-handle:hover::after { background: var(--amber); }
+.split-handle:hover::after, .split-handle.dragging::after { background: var(--amber); }
+.split-handle-y { cursor: row-resize; }
+.split-handle-y::before { inset: -6px 0; }
+.split-handle-y::after { inset: 2px 12%; }
+.side-closed { min-width: 0; min-height: 0; }
+.workspace.neighbors-stacked .side-thumb { flex-direction: row; }
+.workspace.neighbors-stacked .side-label { writing-mode: vertical-rl; transform: rotate(180deg); border-bottom: 0; border-left: 1px solid var(--line); display: flex; align-items: center; justify-content: center; }
+.workspace.neighbors-stacked .side-name { display: none; }
+.neighbors-value { display: inline-flex; align-items: center; gap: var(--space-1); }
+.neighbors-facts-panel { display: flex; flex-direction: column; gap: var(--space-3); min-width: 300px; max-width: min(420px, 90vw); }
+.neighbors-facts-panel > div { display: block; grid-template-columns: none; }
+.neighbors-facts-panel .row button { display: inline-flex; align-items: center; gap: var(--space-1); }
 
 /* ------------------------------------------------------------------ popover triggers and panels */
 .image-facts { position: relative; z-index: var(--layer-overlay); }
@@ -573,7 +586,57 @@ h2 { font-size: 13px; font-weight: 600; }
 .preview-toolbar button[aria-pressed="true"] { background: var(--amber); color: var(--amber-ink); border-color: var(--amber); }
 .preview-zoom-muted { opacity: 0.55; }
 .preview-opacity { white-space: nowrap; font: 11px var(--mono); color: var(--dim); min-width: 3.5em; text-align: center; }
-.preview-viewport { flex: 1; min-height: 0; min-width: 0; display: flex; align-items: center; justify-content: center; }
+.preview-viewport { flex: 1; min-height: 0; min-width: 0; display: flex; align-items: center; justify-content: center; position: relative; overflow: hidden; }
+.preview-frame-wrap { position: relative; flex: none; line-height: 0; }
+/* Neighbouring frames sit against the frame at the same scale; the viewport clips what does not fit. */
+.preview-neighbor-cell {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  overflow: hidden;
+  background-color: var(--checker-a);
+  background-image: repeating-conic-gradient(var(--checker-a) 0% 25%, var(--checker-b) 0% 50%);
+  background-size: 16px 16px;
+  cursor: pointer;
+  opacity: 0.88;
+}
+.preview-neighbor-cell:hover { opacity: 1; border-color: var(--edge-hover); }
+.preview-neighbor-cell.empty { background: var(--bg1); cursor: default; opacity: 0.5; }
+.preview-neighbor-cell img { width: 100%; height: 100%; object-fit: fill; display: block; pointer-events: none; }
+.preview-neighbor-label {
+  position: absolute;
+  padding: 2px var(--space-1);
+  font-size: 10.5px;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+  background: var(--bg1);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+}
+.neighbors-beside .preview-neighbor-cell.prev { top: 0; right: calc(100% + 3px); }
+.neighbors-beside .preview-neighbor-cell.next { top: 0; left: calc(100% + 3px); }
+.neighbors-stacked .preview-neighbor-cell.prev { left: 0; bottom: calc(100% + 3px); }
+.neighbors-stacked .preview-neighbor-cell.next { left: 0; top: calc(100% + 3px); }
+/* Labels sit on the edge nearest the frame, the part that stays on screen. */
+.neighbors-beside .preview-neighbor-cell.prev .preview-neighbor-label { top: var(--space-1); right: var(--space-1); }
+.neighbors-beside .preview-neighbor-cell.next .preview-neighbor-label { top: var(--space-1); left: var(--space-1); }
+.neighbors-stacked .preview-neighbor-cell.prev .preview-neighbor-label { bottom: var(--space-1); left: var(--space-1); }
+.neighbors-stacked .preview-neighbor-cell.next .preview-neighbor-label { top: var(--space-1); left: var(--space-1); }
+.preview-share-handle { position: absolute; z-index: 4; }
+.neighbors-beside .preview-share-handle { top: 0; bottom: 0; width: 6px; }
+.neighbors-beside .preview-share-handle.prev { left: -5px; }
+.neighbors-beside .preview-share-handle.next { right: -5px; }
+.neighbors-stacked .preview-share-handle { left: 0; right: 0; height: 6px; }
+.neighbors-stacked .preview-share-handle.prev { top: -5px; }
+.neighbors-stacked .preview-share-handle.next { bottom: -5px; }
+.preview-share-handle::after { opacity: 0; }
+.preview-share-handle:hover::after, .preview-share-handle.dragging::after { opacity: 1; }
 .preview-frame {
   position: relative;
   flex: none;

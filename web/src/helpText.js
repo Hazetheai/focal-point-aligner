@@ -38,6 +38,11 @@ export const HELP_TEXT = {
   'Flip Y (left ↔ right)': 'Mirror the picture left to right.',
   'Zoom out': 'Show more of the picture (Place: make it smaller).',
   'Zoom in': 'Show less of the picture, larger (Place: make it bigger).',
+  // Neighbours (Original and Preview)
+  Neighbours: 'Where the previous and next pictures sit: beside (left and right), above and below (for cuts that move up or down), or hidden. Original and Preview each remember their own. N switches.',
+  Resize: 'Drag to make the panes bigger or smaller. Drag to the edge to close one; double-click to reset.',
+  'Go to the previous picture': 'The finished previous frame, placed against this one so you can see how the cut moves. Click to go there.',
+  'Go to the next picture': 'The finished next frame, placed against this one so you can see how the cut moves. Click to go there.',
   // Arrange: see the order as a sequence
   'Play the sequence': 'Flip through the finished pictures full screen, in this order, to feel the rhythm. Pick how long each one shows; Space pauses, arrows step, Esc closes.',
   'Open in Montage': 'Open Montage (the TouchDesigner player) with this set and order already filled in, ready to cut to music. Starts Montage if it is not running.',

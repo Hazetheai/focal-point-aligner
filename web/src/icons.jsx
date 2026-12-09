@@ -87,6 +87,10 @@ const P = {
   playSequence: <g><path d="M2.5 4.5h15v11h-15zM5.5 4.5v11M14.5 4.5v11" /><path d="M8.5 8v4l3.2-2z" fill="currentColor" stroke="none" /></g>,
   // Open in Montage: a stack of frames leaving for the player (box with an arrow out).
   openMontage: <g><path d="M9 4.5H3v11h11V11" /><path d="M5.5 12.5l3-3 2 2" /><path d="M11.5 3.5h5v5M16.5 3.5L10.5 9.5" /></g>,
+  // Neighbours: the previous and next pictures beside, above and below, or hidden.
+  neighborsBeside: <path d="M6.5 5.5h7v9h-7zM2.5 7h2.5v6H2.5M17.5 7H15v6h2.5" />,
+  neighborsStacked: <path d="M5 6.5h10v7H5zM7 2.5v2.5h6V2.5M7 17.5V15h6v2.5" />,
+  neighborsOff: <g><path d="M5 6.5h10v7H5z" /><path d="M2.5 7v6M17.5 7v6" strokeDasharray="1.5 1.5" strokeOpacity="0.5" /></g>,
   // Discarded items, and bringing one back.
   trash: <path d="M4 5.5h12M8 5.5v-2h4v2M5.5 5.5l1 11h7l1-11" />,
   restore: <path d="M5.5 8.5h7a4 4 0 0 1 0 8H9M8.5 5L5 8.5 8.5 12" />,
@@ -174,3 +178,6 @@ export const IconCopies = named('copies')
 export const IconInPlace = named('inPlace')
 export const IconPlaySequence = named('playSequence')
 export const IconOpenMontage = named('openMontage')
+export const IconNeighborsBeside = named('neighborsBeside')
+export const IconNeighborsStacked = named('neighborsStacked')
+export const IconNeighborsOff = named('neighborsOff')

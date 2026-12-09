@@ -30,6 +30,7 @@ The strip at the bottom of the window always shows the shortcuts that work in th
 | T | Type tags for the file |
 | F | Switch Fill / Place |
 | K | Trim (Place only) |
+| N | Neighbours: beside, above & below, or off |
 | Del | Remove the focal point (videos: all keyframes) |
 | G / I | Grid / composition mask |
 
@@ -43,6 +44,7 @@ The strip at the bottom of the window always shows the shortcuts that work in th
 | Space | Play / pause a video |
 | < > | Fade in the previous / next picture |
 | F | Switch Fill / Place |
+| N | Neighbours: beside, above & below, or off |
 | Alt (while dragging in Place) | Move without snapping |
 
 ## Arrange

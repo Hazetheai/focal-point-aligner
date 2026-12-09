@@ -41,6 +41,9 @@ import {
   IconMoon,
   IconInfo,
   IconPlaySequence,
+  IconNeighborsBeside,
+  IconNeighborsStacked,
+  IconNeighborsOff,
   IconOpenMontage,
   IconPlay,
   IconPause,
@@ -88,14 +91,27 @@ const COLS_KEY = 'fpa-original-cols'
 const GRID_KEY = 'fpa-show-grid'
 const ARRANGE_ZOOM_KEY = 'fpa-arrange-zoom'
 const DEFAULT_COLS = [16, 68, 16]
+/** Where the previous / next pictures sit, per tab: beside, above & below, or hidden. */
+const NEIGHBORS_KEY = 'fpa-neighbors'
+const NEIGHBOR_LAYOUTS = ['beside', 'stacked', 'off']
+const NEIGHBOR_DEFAULTS = { original: 'beside', preview: 'off' }
+const NEIGHBOR_LABELS = { beside: 'Beside', stacked: 'Above & below', off: 'Off' }
+/** Original: pane sizes (previous, picture, next) per direction, as shares of the space. */
+const PANES_KEY = 'fpa-original-panes'
+const DEFAULT_PANES = { beside: DEFAULT_COLS, stacked: [18, 64, 18] }
+const PANE_MAX = 45
+const PANE_MIN_STAGE = 30
+/** Preview: how much of the space along the neighbours' axis the current frame takes. */
+const PREVIEW_SHARE_KEY = 'fpa-preview-neighbor-share'
+const DEFAULT_PREVIEW_SHARE = { beside: 0.62, stacked: 0.6 }
 const RIGHT_DOUBLE_MS = 400
 
 /** Keys active on every tab. */
 const HOTKEYS_SHARED = new Set(['ArrowLeft', 'ArrowRight', 'x', 'X', 'p', 'P', 'o', 'O', 'a', 'A', 'e', 'E', 'Escape', 'r', 'R'])
 /** Extra keys on Original. */
-const HOTKEYS_ORIGINAL = new Set(['Enter', ' ', 'Delete', 'Backspace', 'h', 'H', 'g', 'G', 'i', 'I', 'd', 'D', 't', 'T', 'f', 'F', 'k', 'K'])
+const HOTKEYS_ORIGINAL = new Set(['Enter', ' ', 'Delete', 'Backspace', 'h', 'H', 'g', 'G', 'i', 'I', 'd', 'D', 't', 'T', 'f', 'F', 'k', 'K', 'n', 'N'])
 /** Extra keys on Preview. */
-const HOTKEYS_PREVIEW = new Set(['c', 'C', 'Enter', '<', '>', ',', '.', ' ', 'f', 'F'])
+const HOTKEYS_PREVIEW = new Set(['c', 'C', 'Enter', '<', '>', ',', '.', ' ', 'f', 'F', 'n', 'N'])
 /** Extra keys on Arrange. */
 const HOTKEYS_ARRANGE = new Set(['0', '1', '2', '3', '4', '5', '6', 'Backspace', 'Delete', 't', 'T'])
 const ARRANGEMENT_SLOTS = ['original', '1', '2', '3', '4', '5', '6']
@@ -918,19 +934,63 @@ function ImageFacts({ img, pending }) {
   )
 }
 
-function useColumnLayout() {
-  const [cols, setCols] = useState(() => {
-    try {
-      const raw = localStorage.getItem(COLS_KEY)
-      const parsed = raw ? JSON.parse(raw) : null
-      if (Array.isArray(parsed) && parsed.length === 3) return parsed
-    } catch { /* ignore */ }
-    return DEFAULT_COLS
+function readJson(key) {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
+
+function writeJson(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* private mode */ }
+}
+
+const validPanes = (p) => Array.isArray(p) && p.length === 3 && p.every((n) => Number.isFinite(n) && n >= 0)
+
+/** Original pane sizes per neighbour direction: { beside: [prev, picture, next], stacked: [...] }. */
+function usePaneSizes() {
+  const [panes, setPanes] = useState(() => {
+    const saved = readJson(PANES_KEY) || {}
+    const oldCols = readJson(COLS_KEY) // before neighbours could sit above and below
+    return {
+      beside: validPanes(saved.beside) ? saved.beside : validPanes(oldCols) ? oldCols : DEFAULT_PANES.beside,
+      stacked: validPanes(saved.stacked) ? saved.stacked : DEFAULT_PANES.stacked,
+    }
   })
-  useEffect(() => {
-    localStorage.setItem(COLS_KEY, JSON.stringify(cols))
-  }, [cols])
-  return [cols, setCols]
+  useEffect(() => { writeJson(PANES_KEY, panes) }, [panes])
+  return [panes, setPanes]
+}
+
+/** Neighbour layout per tab ('original' / 'preview'), remembered. */
+function useNeighborLayout() {
+  const [layout, setLayout] = useState(() => {
+    const saved = readJson(NEIGHBORS_KEY) || {}
+    const pick = (tab) => (NEIGHBOR_LAYOUTS.includes(saved[tab]) ? saved[tab] : NEIGHBOR_DEFAULTS[tab])
+    return { original: pick('original'), preview: pick('preview') }
+  })
+  useEffect(() => { writeJson(NEIGHBORS_KEY, layout) }, [layout])
+  const set = useCallback((tab, value) => setLayout((l) => ({ ...l, [tab]: value })), [])
+  const cycle = useCallback((tab) => setLayout((l) => {
+    const i = NEIGHBOR_LAYOUTS.indexOf(l[tab])
+    return { ...l, [tab]: NEIGHBOR_LAYOUTS[(i + 1) % NEIGHBOR_LAYOUTS.length] }
+  }), [])
+  return [layout, set, cycle]
+}
+
+/** Preview frame share along the neighbours' axis, per direction. */
+function usePreviewShare() {
+  const [share, setShare] = useState(() => {
+    const saved = readJson(PREVIEW_SHARE_KEY) || {}
+    const ok = (v, d) => (Number.isFinite(v) && v >= 0.2 && v <= 1 ? v : d)
+    return {
+      beside: ok(saved.beside, DEFAULT_PREVIEW_SHARE.beside),
+      stacked: ok(saved.stacked, DEFAULT_PREVIEW_SHARE.stacked),
+    }
+  })
+  useEffect(() => { writeJson(PREVIEW_SHARE_KEY, share) }, [share])
+  return [share, setShare]
 }
 
 function useShowGrid() {
@@ -962,25 +1022,94 @@ function useArrangeZoom() {
   return [zoom, nudge]
 }
 
-function SplitHandle({ onBegin, onDrag }) {
+/** Drag bar between panes; works with mouse, pen and touch. Double-click resets. */
+function SplitHandle({ axis = 'x', onBegin, onDrag, onReset, className = '' }) {
+  const vertical = axis === 'y'
+  const title = `Drag to resize${onReset ? '; double-click resets' : ''}`
   return (
     <div
-      className="split-handle"
+      className={`split-handle${vertical ? ' split-handle-y' : ''} ${className}`.trim()}
       role="separator"
-      aria-orientation="vertical"
-      onMouseDown={(e) => {
+      aria-orientation={vertical ? 'horizontal' : 'vertical'}
+      aria-label="Resize"
+      title={title}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return
         e.preventDefault()
-        const startX = e.clientX
-        onBegin()
-        const move = (ev) => onDrag(ev.clientX - startX)
+        e.stopPropagation()
+        const el = e.currentTarget
+        el.setPointerCapture?.(e.pointerId)
+        const start = vertical ? e.clientY : e.clientX
+        onBegin?.()
+        el.classList.add('dragging')
+        const move = (ev) => onDrag((vertical ? ev.clientY : ev.clientX) - start)
         const up = () => {
-          window.removeEventListener('mousemove', move)
-          window.removeEventListener('mouseup', up)
+          el.classList.remove('dragging')
+          el.removeEventListener('pointermove', move)
+          el.removeEventListener('pointerup', up)
+          el.removeEventListener('pointercancel', up)
         }
-        window.addEventListener('mousemove', move)
-        window.addEventListener('mouseup', up)
+        el.addEventListener('pointermove', move)
+        el.addEventListener('pointerup', up)
+        el.addEventListener('pointercancel', up)
       }}
+      onDoubleClick={onReset}
     />
+  )
+}
+
+/** Where the previous / next pictures sit (Original and Preview each remember their own). */
+function NeighborsPanel({ tab, value, onChange }) {
+  const [open, setOpen, rootRef] = useDismissableOpen(false)
+  const icon = { beside: <IconNeighborsBeside />, stacked: <IconNeighborsStacked />, off: <IconNeighborsOff /> }
+  const titles = {
+    beside: 'Previous and next pictures beside this one (left and right)',
+    stacked: 'Previous and next pictures above and below this one',
+    off: 'Hide the previous and next pictures',
+  }
+  return (
+    <div className="image-facts neighbors-panel" ref={rootRef}>
+      <button
+        type="button"
+        className="facts-toggle"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        title={`Neighbours: ${NEIGHBOR_LABELS[value]}. Where the previous and next pictures sit (N switches)`}
+        aria-label={`Neighbours: ${NEIGHBOR_LABELS[value]}`}
+      >
+        <span className="facts-role">Neighbours</span>
+        <span className="neighbors-value">{icon[value]}</span>
+        <span className="facts-caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
+      </button>
+      {open && (
+        <div className="facts-panel neighbors-facts-panel">
+          <div>
+            <div className="panel-section-label">{tab === 'preview' ? 'On Preview (N)' : 'On Original (N)'}</div>
+            <div className="row" role="group" aria-label="Where the neighbours sit">
+              {NEIGHBOR_LAYOUTS.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  className={value === v ? '' : 'secondary'}
+                  aria-pressed={value === v}
+                  title={titles[v]}
+                  aria-label={titles[v]}
+                  onClick={() => onChange(v)}
+                >
+                  {icon[v]}
+                  {NEIGHBOR_LABELS[v]}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="muted framing-note">
+            {tab === 'preview'
+              ? 'Shows the finished neighbouring frames against this one, to see how the cut moves. Drag the edge of the frame to give the neighbours more or less room.'
+              : 'Drag the bars between the panes to resize them; drag one to the edge to close it, double-click to reset.'}
+          </p>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -1852,6 +1981,7 @@ function PreviewStage({
   session, onCommit, onSession, onError, showGrid, draftFlushRef,
   maskImage, showMask, maskInvert, maskHalfOpacity, maskFit,
   wrapNav, setWrapNav, compareApiRef,
+  neighborLayout = 'off', neighborShare = 1, setNeighborShare, onGo,
 }) {
   const viewportRef = useRef(null)
   const stageRef = useRef(null)
@@ -1960,8 +2090,9 @@ function PreviewStage({
     if (!img || !canvas || !image || !viewport || !stage) return false
     if (!image.complete || !image.naturalWidth) return false
     const target = targetForMode(session)
-    const maxW = Math.max(1, viewport.clientWidth)
-    const maxH = Math.max(1, viewport.clientHeight)
+    // With neighbours shown the frame takes only part of the space along their axis.
+    const maxW = Math.max(1, viewport.clientWidth * (neighborLayout === 'beside' ? neighborShare : 1))
+    const maxH = Math.max(1, viewport.clientHeight * (neighborLayout === 'stacked' ? neighborShare : 1))
     const fit = Math.min(maxW / target.w, maxH / target.h)
     const dw = Math.max(1, Math.round(target.w * fit))
     const dh = Math.max(1, Math.round(target.h * fit))
@@ -2312,8 +2443,9 @@ function PreviewStage({
       return
     }
     const target = targetForMode(session)
-    const maxW = Math.max(1, viewport.clientWidth)
-    const maxH = Math.max(1, viewport.clientHeight)
+    // With neighbours shown the frame takes only part of the space along their axis.
+    const maxW = Math.max(1, viewport.clientWidth * (neighborLayout === 'beside' ? neighborShare : 1))
+    const maxH = Math.max(1, viewport.clientHeight * (neighborLayout === 'stacked' ? neighborShare : 1))
     const fit = Math.min(maxW / target.w, maxH / target.h)
     const dw = Math.max(1, Math.round(target.w * fit))
     const dh = Math.max(1, Math.round(target.h * fit))
@@ -2596,6 +2728,25 @@ function PreviewStage({
     drawLatest.current()
   }
 
+  const shareDrag = useRef(null)
+  function beginShareDrag() {
+    const viewport = viewportRef.current
+    const stage = stageRef.current
+    if (!viewport || !stage) return
+    const stacked = neighborLayout === 'stacked'
+    shareDrag.current = {
+      frame: stacked ? stage.offsetHeight : stage.offsetWidth,
+      space: Math.max(1, stacked ? viewport.clientHeight : viewport.clientWidth),
+    }
+  }
+  /** grow: px the frame edge moved outward; the frame stays centred, so it grows twice that. */
+  function dragShare(grow) {
+    const s = shareDrag.current
+    if (!s || !setNeighborShare) return
+    const next = (s.frame + 2 * grow) / s.space
+    setNeighborShare(Math.round(Math.min(1, Math.max(0.2, next)) * 1000) / 1000)
+  }
+
   if (!img) return null
 
   function neighborMedia(other) {
@@ -2781,7 +2932,28 @@ function PreviewStage({
           />
         </div>
       </div>
-      <div className="preview-viewport" ref={viewportRef}>
+      <div className={`preview-viewport neighbors-${neighborLayout}`} ref={viewportRef}>
+        <div className="preview-frame-wrap">
+        {neighborLayout !== 'off' && (
+          <>
+            <NeighborCell side="prev" img={prevImg} session={session} onGo={() => onGo?.(session.current_idx - 1)} />
+            <NeighborCell side="next" img={nextImg} session={session} onGo={() => onGo?.(session.current_idx + 1)} />
+            <SplitHandle
+              axis={neighborLayout === 'stacked' ? 'y' : 'x'}
+              className="preview-share-handle prev"
+              onBegin={() => beginShareDrag()}
+              onDrag={(d) => dragShare(-d)}
+              onReset={() => setNeighborShare?.(DEFAULT_PREVIEW_SHARE[neighborLayout])}
+            />
+            <SplitHandle
+              axis={neighborLayout === 'stacked' ? 'y' : 'x'}
+              className="preview-share-handle next"
+              onBegin={() => beginShareDrag()}
+              onDrag={(d) => dragShare(d)}
+              onReset={() => setNeighborShare?.(DEFAULT_PREVIEW_SHARE[neighborLayout])}
+            />
+          </>
+        )}
         <div
           className={`preview-frame ${img.focal && !compare ? 'interactive' : ''}${sourceReady ? '' : ' is-loading'}${view.framing === 'place' ? ' place' : ''}`}
           ref={stageRef}
@@ -2846,8 +3018,28 @@ function PreviewStage({
             )
           })()}
         </div>
+        </div>
       </div>
     </div>
+  )
+}
+
+/** A finished neighbouring frame against the Preview frame, at the same scale (clipped by the viewport). */
+function NeighborCell({ side, img, session, onGo }) {
+  const label = side === 'prev' ? 'Previous' : 'Next'
+  if (!img) return <div className={`preview-neighbor-cell ${side} empty`} aria-hidden="true" />
+  const src = sequenceUrl(img, session.alignment_mode, session.target_width, session.target_height)
+  return (
+    <button
+      type="button"
+      className={`preview-neighbor-cell ${side}`}
+      title={`${label}: ${img.filename}${img.focal ? '' : ' (no focal point yet: centred)'}. Click to go there`}
+      aria-label={`Go to the ${label.toLowerCase()} picture`}
+      onClick={onGo}
+    >
+      <img src={src} alt="" draggable={false} />
+      <span className="preview-neighbor-label">{label}</span>
+    </button>
   )
 }
 
@@ -3195,7 +3387,11 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   const [montage, setMontage] = useState(null) // { available } from GET /montage
   const [montageNote, setMontageNote] = useState('')
   const [montageBusy, setMontageBusy] = useState(false)
-  const [cols, setCols] = useColumnLayout()
+  const [panes, setPanes] = usePaneSizes()
+  const [neighbors, setNeighbors, cycleNeighbors] = useNeighborLayout()
+  const [previewShare, setPreviewShare] = usePreviewShare()
+  const paneDir = neighbors.original === 'stacked' ? 'stacked' : 'beside'
+  const cols = panes[paneDir]
   const [showGrid, setShowGrid] = useShowGrid()
   const [arrangeZoom, nudgeArrangeZoom] = useArrangeZoom()
   const [previewWrap, setPreviewWrap] = useState(() => {
@@ -3719,6 +3915,9 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       } else if (k === 'f' || k === 'F') {
         e.preventDefault()
         await setItemFraming(isPlace(session.images[session.current_idx]) ? 'fill' : 'place')
+      } else if (k === 'n' || k === 'N') {
+        e.preventDefault()
+        if (tab === 'original' || tab === 'preview') cycleNeighbors(tab)
       } else if (k === 'k' || k === 'K') {
         e.preventDefault()
         if (isPlace(session.images[session.current_idx])) setTrimMode((v) => !v)
@@ -3793,19 +3992,21 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   const focalPct = session.total ? (100 * session.completed_count) / session.total : 0
 
   function dragSplit(side, dx) {
-    const width = workspaceRef.current?.clientWidth || 1
-    const dPct = (dx / width) * 100
-    const [l, c, r] = dragOrigin.current
-    let next
-    if (side === 'left') {
-      const left = Math.min(40, Math.max(8, l + dPct))
-      next = [left, Math.max(30, c - (left - l)), r]
-    } else {
-      const right = Math.min(40, Math.max(8, r - dPct))
-      next = [l, Math.max(30, c - (right - r)), right]
+    // side: 'left' = the previous pane's bar (left or top), 'right' = the next pane's.
+    const ws = workspaceRef.current
+    const size = (paneDir === 'stacked' ? ws?.clientHeight : ws?.clientWidth) || 1
+    const dPct = (dx / size) * 100
+    const [l, , r] = dragOrigin.current
+    const clampPane = (v, other) => {
+      let p = Math.min(PANE_MAX, Math.max(0, v))
+      p = Math.min(p, 100 - PANE_MIN_STAGE - other)
+      return p < 3 ? 0 : p // dragged to the edge: the pane closes
     }
-    const sum = next[0] + next[1] + next[2]
-    setCols(next.map((n) => (n / sum) * 100))
+    const next = side === 'left'
+      ? [clampPane(l + dPct, r), 0, r]
+      : [l, 0, clampPane(r - dPct, l)]
+    next[1] = 100 - next[0] - next[2]
+    setPanes((p) => ({ ...p, [paneDir]: next }))
   }
 
   async function onDragStart(event) {
@@ -3908,6 +4109,13 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     }
   }
 
+  const paneTracks = `minmax(0, ${cols[0]}fr) 6px minmax(0, ${cols[1]}fr) 6px minmax(0, ${cols[2]}fr)`
+  const originalGrid = neighbors.original === 'off'
+    ? { gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateRows: 'minmax(0, 1fr)' }
+    : neighbors.original === 'stacked'
+      ? { gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateRows: paneTracks }
+      : { gridTemplateColumns: paneTracks, gridTemplateRows: 'minmax(0, 1fr)' }
+
   function finishAfterExport() {
     setExportOpen(false)
     setExportDone(false)
@@ -3992,6 +4200,9 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             onItem={(f) => setItemFraming(f).catch((err) => setError(err.message))}
             onDefault={(f) => setDefaultFraming(f).catch((err) => setError(err.message))}
           />
+        )}
+        {(tab === 'original' || tab === 'preview') && (
+          <NeighborsPanel tab={tab} value={neighbors[tab]} onChange={(v) => setNeighbors(tab, v)} />
         )}
         <OverlayPanel
           showGrid={showGrid}
@@ -4200,12 +4411,21 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       {tab === 'original' && (
         <div className="original-workspace-wrap">
           <div
-            className="workspace"
+            className={`workspace neighbors-${neighbors.original}`}
             ref={workspaceRef}
-            style={{ gridTemplateColumns: `${cols[0]}% 6px ${cols[1]}% 6px ${cols[2]}%` }}
+            style={originalGrid}
           >
-            <SidePane img={prev} label="Previous" onOpen={() => goTo(session.current_idx - 1)} />
-            <SplitHandle onBegin={() => { dragOrigin.current = colsRef.current }} onDrag={(dx) => dragSplit('left', dx)} />
+            {neighbors.original !== 'off' && (cols[0] > 0
+              ? <SidePane img={prev} label="Previous" onOpen={() => goTo(session.current_idx - 1)} />
+              : <div className="side-closed" />)}
+            {neighbors.original !== 'off' && (
+              <SplitHandle
+                axis={paneDir === 'stacked' ? 'y' : 'x'}
+                onBegin={() => { dragOrigin.current = colsRef.current }}
+                onDrag={(d) => dragSplit('left', d)}
+                onReset={() => setPanes((p) => ({ ...p, [paneDir]: DEFAULT_PANES[paneDir] }))}
+              />
+            )}
             <FocalStage
               session={session}
               pending={pending}
@@ -4222,8 +4442,17 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
               maskHalfOpacity={maskHalfOpacity}
               maskFit={maskFit}
             />
-            <SplitHandle onBegin={() => { dragOrigin.current = colsRef.current }} onDrag={(dx) => dragSplit('right', dx)} />
-            <SidePane img={nextImg} label="Next" onOpen={() => goTo(session.current_idx + 1)} />
+            {neighbors.original !== 'off' && (
+              <SplitHandle
+                axis={paneDir === 'stacked' ? 'y' : 'x'}
+                onBegin={() => { dragOrigin.current = colsRef.current }}
+                onDrag={(d) => dragSplit('right', d)}
+                onReset={() => setPanes((p) => ({ ...p, [paneDir]: DEFAULT_PANES[paneDir] }))}
+              />
+            )}
+            {neighbors.original !== 'off' && (cols[2] > 0
+              ? <SidePane img={nextImg} label="Next" onOpen={() => goTo(session.current_idx + 1)} />
+              : <div className="side-closed" />)}
           </div>
           {img?.media_kind === 'video' && (
             <VideoScrubber
@@ -4276,6 +4505,10 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           wrapNav={previewWrap}
           setWrapNav={setPreviewWrap}
           compareApiRef={previewCompareRef}
+          neighborLayout={neighbors.preview}
+          neighborShare={neighbors.preview === 'off' ? 1 : previewShare[neighbors.preview]}
+          setNeighborShare={(v) => setPreviewShare((s) => ({ ...s, [neighbors.preview]: v }))}
+          onGo={(idx) => goTo(idx).catch((err) => setError(err.message))}
         />
       )}
 
@@ -4445,6 +4678,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             <Hotkey kbd="D" label="Duplicate" onClick={() => duplicateCurrent().catch((err) => setError(err.message))} />
             <Hotkey kbd="T" label="Tag" title="Add tags to this file (T)" onClick={() => tagInputRef.current?.focus()} />
             <Hotkey kbd="F" label={isPlace(img) ? 'Fill' : 'Place'} title="Switch framing: Fill ↔ Place (F)" onClick={() => setItemFraming(isPlace(img) ? 'fill' : 'place').catch((err) => setError(err.message))} />
+            <Hotkey kbd="N" label="Neighbours" title={`Neighbours: ${NEIGHBOR_LABELS[neighbors[tab]] || ''} → ${NEIGHBOR_LABELS[NEIGHBOR_LAYOUTS[(NEIGHBOR_LAYOUTS.indexOf(neighbors[tab]) + 1) % 3]] || ''} (N)`} onClick={() => cycleNeighbors(tab)} />
             {isPlace(img) && (
               <Hotkey kbd="K" label="Trim" title="Trim tool (K)" onClick={() => setTrimMode((v) => !v)} />
             )}
@@ -4511,6 +4745,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
               onClick={() => previewCompareRef.current?.stepNeighbor?.(0.1)}
             />
             <Hotkey kbd="F" label={isPlace(img) ? 'Fill' : 'Place'} title="Switch framing: Fill ↔ Place (F)" onClick={() => setItemFraming(isPlace(img) ? 'fill' : 'place').catch((err) => setError(err.message))} />
+            <Hotkey kbd="N" label="Neighbours" title={`Neighbours: ${NEIGHBOR_LABELS[neighbors[tab]] || ''} → ${NEIGHBOR_LABELS[NEIGHBOR_LAYOUTS[(NEIGHBOR_LAYOUTS.indexOf(neighbors[tab]) + 1) % 3]] || ''} (N)`} onClick={() => cycleNeighbors(tab)} />
           </>
         )}
         {tab === 'arrange' && (

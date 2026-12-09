@@ -35,6 +35,10 @@ Where you **choose the focal point**: the spot in each picture that should line 
 
 The small pictures left and right are the previous and next ones; click them to go there.
 
+### Neighbours
+
+**Neighbours** in the bar (or the **N** key) chooses where the previous and next pictures sit: **beside** (left and right), **above & below**, or **off**. Use above & below when the pictures will be cut to move up or down. Drag the bars between the panes to make them bigger or smaller; drag one to the edge to close that pane, double-click it to reset. The picture always keeps its shape, and the focal point stays where you clicked.
+
 ## Preview
 
 The **finished result** of the same picture, exactly as it will be exported.
@@ -46,6 +50,8 @@ The **finished result** of the same picture, exactly as it will be exported.
 3. **Zoom** out and in (the mouse wheel does the same).
 4. **Overlay**: fades in the previous or next picture on top, to check that they line up.
 5. **The result**: drag it to fine-tune where the focal point sits.
+
+**Neighbours** (N) works here too, with the *finished* previous and next frames placed right against this one, beside or above & below, at the same size. You see how the cut will move from one picture to the next. Drag the edge of the frame to give the neighbours more or less room; click a neighbour to go to it. Preview remembers its own choice (it starts off).
 
 ## Arrange
 
