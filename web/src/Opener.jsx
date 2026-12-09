@@ -15,6 +15,7 @@ import {
   IconMerge,
   IconMoon,
   IconOpenSet,
+  IconPhoneImport,
   IconPlayNext,
   IconRefresh,
   IconSun,
@@ -48,6 +49,25 @@ function shortPath(path, max = 56) {
 
 function folderName(path) {
   return String(path || '').replace(/\/$/, '').split('/').pop()
+}
+
+const isZip = (path) => /\.zip$/i.test(String(path || ''))
+
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`
+}
+
+/** Status line for sets imported from the phone app (POST /workdir/import-archive replies). */
+function phoneImportMessage(results) {
+  if (results.length !== 1) {
+    return `Added ${plural(results.length, 'set')} from the phone: ${results.map((r) => r.name).join(', ')}`
+  }
+  const r = results[0]
+  const kept = [r.focal_points && 'focal points', r.tags && 'tags'].filter(Boolean)
+  const skipped = r.skipped || []
+  return `Added ${r.name} from the phone: ${plural(r.media || 0, 'file')}`
+    + (kept.length ? ` with ${kept.join(' and ')}` : '')
+    + (skipped.length ? ` · skipped ${skipped.slice(0, 3).join(', ')}${skipped.length > 3 ? ` and ${skipped.length - 3} more` : ''}` : '')
 }
 
 /** Popover menu anchored to its trigger (absolute, out of flow). Closes on outside click / Esc. */
@@ -188,9 +208,8 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
     return () => { cancelled = true }
   }, [])
 
-  // Tauri: drop folders anywhere on the window to add them.
-  const addRef = useRef(null)
-  useEffect(() => { addRef.current = addFolders })
+  // Tauri: drop folders anywhere on the window to add them; a dropped .zip is a set from the phone.
+  const dropRef = useRef(null)
   useEffect(() => {
     if (!isTauriApp()) return undefined
     let unlisten = null
@@ -202,7 +221,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
         else if (t === 'leave') setDragOver(false)
         else if (t === 'drop') {
           setDragOver(false)
-          if (ev.payload.paths?.length) addRef.current?.(ev.payload.paths)
+          if (ev.payload.paths?.length) dropRef.current?.(ev.payload.paths)
         }
       }))
       .then((fn) => { if (cancelled) fn(); else unlisten = fn })
@@ -253,6 +272,51 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
       setInfo(n ? `Added ${n} set${n === 1 ? '' : 's'}: ${data.added.join(', ')}` : 'Those folders are already in the list')
     }
   }
+
+  // Sets sent from the phone app ("Send to Mac"): a zip with the photos, focal points, order and tags.
+  async function addFromPhone(paths) {
+    if (!workdir) {
+      setError('Choose a working directory first')
+      return
+    }
+    let list = paths
+    if (!list) {
+      try {
+        const path = await pickFile('Choose a set sent from the phone (.zip)', ['zip'], 'Zip archive')
+        list = path ? [path] : []
+      } catch (e) {
+        setError(e.message)
+        return
+      }
+    }
+    if (!list.length) return
+    await run(async () => {
+      const done = []
+      const failed = []
+      let payload = null
+      for (const path of list) {
+        try {
+          payload = await api.workdirImportArchive(path)
+          done.push(payload)
+        } catch (e) {
+          failed.push(`${folderName(path)}: ${e.message || e}`)
+        }
+      }
+      applyPayload(payload || await api.workdir())
+      if (failed.length) {
+        throw new Error((done.length ? `${phoneImportMessage(done)} · ` : '') + `Could not import ${failed.join(' · ')}`)
+      }
+      setInfo(phoneImportMessage(done))
+    })
+  }
+
+  async function addDropped(paths) {
+    const zips = paths.filter(isZip)
+    const folders = paths.filter((p) => !isZip(p))
+    if (zips.length) await addFromPhone(zips)
+    if (folders.length) await addFolders(folders)
+  }
+  useEffect(() => { dropRef.current = addDropped })
 
   async function removeSet(name) {
     const data = await run(() => api.workdirRemove(name))
@@ -529,6 +593,9 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                   <button type="button" className="secondary" disabled={busy} data-tour="add-urls" onClick={() => setDialog('import')} title="Download images from URL lists into the working directory as new sets">
                     <IconDownload /> Add from URLs
                   </button>
+                  <button type="button" className="secondary" disabled={busy} onClick={() => addFromPhone()} title="Add from phone" aria-label="Add from phone">
+                    <IconPhoneImport /> Add from phone…
+                  </button>
                   <span className="grow" />
                   <Menu label="Tools" title="Folder tools" icon={<IconTools />} disabled={busy}>
                     <button type="button" role="menuitem" disabled={sets.length < 1} onClick={openMerge} title="Copy sets into one new set in the working directory">
@@ -556,7 +623,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                   )}
                   {sets.length === 0 && (
                     <li className="queue-empty">
-                      No sets yet. Add folders of photos or clips{isTauriApp() ? ' (or drop them here)' : ''}, or download from URLs.
+                      No sets yet. Add folders of photos or clips{isTauriApp() ? ' (or drop them here)' : ''}, download from URLs, or add a set sent from the phone.
                     </li>
                   )}
                   {sets.map((s) => {

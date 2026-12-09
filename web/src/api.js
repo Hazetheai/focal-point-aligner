@@ -94,6 +94,7 @@ export const api = {
   workdir: () => req('/workdir'),
   workdirOpen: (path) => req('/workdir/open', { method: 'POST', body: JSON.stringify({ path }) }),
   workdirAdd: (paths, expand = false) => req('/workdir/add', { method: 'POST', body: JSON.stringify({ paths, expand }) }),
+  workdirImportArchive: (path) => req('/workdir/import-archive', { method: 'POST', body: JSON.stringify({ path }) }),
   workdirMode: (mode) => req('/workdir/mode', { method: 'POST', body: JSON.stringify({ mode }) }),
   workdirRemove: (name) => req('/workdir/remove', { method: 'POST', body: JSON.stringify({ name }) }),
   workdirOpenSet: (name) => req('/workdir/open-set', { method: 'POST', body: JSON.stringify({ name }) }),
@@ -160,7 +161,8 @@ export async function pickFolders(title = 'Select folders') {
   return data.paths || []
 }
 
-export async function pickFile(title = 'Select file', types = ['txt']) {
+/** One file; `types` are extensions, `label` names the filter (e.g. 'Zip archive'). */
+export async function pickFile(title = 'Select file', types = ['txt'], label = 'Text') {
   if (isTauri()) {
     try {
       const { open } = await import('@tauri-apps/plugin-dialog')
@@ -168,7 +170,7 @@ export async function pickFile(title = 'Select file', types = ['txt']) {
         directory: false,
         multiple: false,
         title,
-        filters: types?.length ? [{ name: 'Text', extensions: types }] : undefined,
+        filters: types?.length ? [{ name: label, extensions: types }] : undefined,
       })
       if (path) return path
     } catch {
@@ -177,7 +179,7 @@ export async function pickFile(title = 'Select file', types = ['txt']) {
   }
   const data = await req('/dialog/file', {
     method: 'POST',
-    body: JSON.stringify({ title, types }),
+    body: JSON.stringify({ title, types, label }),
   })
   return data.path || null
 }

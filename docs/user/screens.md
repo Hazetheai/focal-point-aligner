@@ -51,6 +51,8 @@ The **finished result** of the same picture, exactly as it will be exported.
 4. **Overlay**: fades in the previous or next picture on top, to check that they line up.
 5. **The result**: drag it to fine-tune where the focal point sits.
 
+**Length** (the hourglass slider at the right, pictures only): how long this picture stays on screen when the sequence plays, in frames at 60 per second (*12f* = 0.2 s, *120f* = 2 s). Until you move it, the picture follows the pace chosen in **Play the sequence** (it reads *Pace ½ s*, dimmed). Click the value to put it back on the pace. In Arrange a picture with its own length shows it in the corner (for example *120f*). The length is saved with the set and goes along to Montage in `focal_points.json`.
+
 **Neighbours** (N) works here too, with the *finished* previous and next frames placed right against this one, beside or above & below, at the same size. You see how the cut will move from one picture to the next. Drag the edge of the frame to give the neighbours more or less room; click a neighbour to go to it. Preview remembers its own choice (it starts off).
 
 ## Arrange
@@ -72,7 +74,7 @@ The trash button in the bar lists discarded pictures and brings them back.
 
 Two buttons at the right of the Arrange toolbar show the order as a sequence:
 
-- **Play the sequence** (film strip): flips through the aligned pictures full screen, in this order, again and again. Choose how long each one shows, from *6f* (a fast cut: 6 frames at 60 per second) to *2 s*. **Space** pauses, **← →** step one picture, **Esc** closes and stays on the picture shown. A picture without a focal point shows centred.
+- **Play the sequence** (film strip): flips through the aligned pictures full screen, in this order, again and again. Choose how long each one shows, from *6f* (a fast cut: 6 frames at 60 per second) to *2 s*; a picture with its own **Length** (set in Preview) keeps it. **Space** pauses, **← →** step one picture, **Esc** closes and stays on the picture shown. A picture without a focal point shows centred.
 - **Open in Montage** (only when Montage is on this computer): opens Montage's *Cut it yourself* page in the browser, already filled in with this set and the slot you are on, ready to pick music. Montage is started if it is not running. It plays your exported files when they match this order; otherwise it crops the originals at your focal points itself (export first if you use *Place*). For a folder added from outside the working directory, Montage finds your order only once the set has been exported. The same button is in the export window once an export is finished.
 
 ## Export

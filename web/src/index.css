@@ -1664,3 +1664,17 @@ details.naming[open] { padding-bottom: var(--space-2); }
 .sequence-pace button { min-width: 40px; height: 28px; padding: 0 var(--space-2); }
 .sequence-pos { margin-left: var(--space-3); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sequence-bar .grow { flex: 1; }
+
+/* Preview: how long this still holds in the sequence (hold_frames). */
+.hold-control { display: inline-flex; align-items: center; gap: var(--space-1); height: 32px; color: var(--dim); }
+.hold-control > svg { width: var(--icon-size, 16px); height: var(--icon-size, 16px); flex: none; }
+.hold-control input[type="range"] { width: 112px; accent-color: var(--dim); }
+.hold-control.own { color: var(--text); }
+.hold-control.own input[type="range"] { accent-color: var(--amber); }
+.hold-control .hold-value { min-width: 11.5ch; height: 28px; padding: 0 var(--space-1); font-size: 11px; text-align: center; }
+.hold-control .hold-value:disabled { opacity: 1; color: var(--dim); background: transparent; border-color: transparent; cursor: default; }
+.thumb-hold-badge {
+  position: absolute; right: var(--space-1); top: var(--space-1); padding: 0 3px;
+  font: 9px/14px var(--mono, ui-monospace, monospace); color: var(--amber-ink); background: var(--amber); border-radius: 2px;
+  pointer-events: none;
+}

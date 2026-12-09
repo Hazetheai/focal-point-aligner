@@ -1,0 +1,573 @@
+// Phone app data: sets and items in IndexedDB, edited in memory and saved shortly after.
+// A set keeps arrangements like the desktop (`original`, `1`…`6`); `order` is the active one.
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import * as db from '../engine/db.js'
+import { canvasBlob, decode, drawFramed } from '../engine/render.js'
+import { uniqueName } from '../engine/focalJson.js'
+import { classifyColor } from '../engine/color.js'
+import { isVideo, itemAt, rangeOf } from '../engine/clip.js'
+import { clipReader, defaultRange, isVideoFile, probeClip } from '../engine/videoMedia.js'
+
+export const SLOTS = ['original', '1', '2', '3', '4', '5', '6']
+export const SLOT_LABEL = (slot) => (slot === 'original' ? 'Original' : slot)
+const THUMB_SIDE = 512
+const WORK_SIDE = 2048
+// Types the desktop core reads; anything else (HEIC, GIF…) is stored as JPEG.
+const KEEP_TYPES = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }
+
+export function newSet(name) {
+  return {
+    id: db.newId(),
+    name,
+    created: Date.now(),
+    updated: Date.now(),
+    target_width: 1920,
+    target_height: 1080,
+    default_framing: 'fill',
+    order: [],
+    arrangements: { original: [] },
+    arrangement_active: 'original',
+    arrangement_methods: {},
+    arrangement_reversed: {},
+    arrangement_modified: {},
+    current_id: null,
+  }
+}
+
+/** "9 Dec 14.05": no characters a Mac folder name would have to change. */
+export function defaultSetName(date = new Date()) {
+  const day = date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }).replace(/[^\p{L}\p{N} ]+/gu, '')
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${day} ${pad(date.getHours())}.${pad(date.getMinutes())}`
+}
+
+export const hasFocal = (item) => item?.focal_x != null && item?.focal_y != null
+
+// ------------------------------------------------------------------ arrangements
+
+/** Every arrangement gets new ids at the end; order follows the active one. */
+export function withAdded(set, ids) {
+  const arrangements = Object.fromEntries(Object.entries(set.arrangements).map(([k, v]) => [k, [...v, ...ids]]))
+  return { ...set, arrangements, order: arrangements[set.arrangement_active], current_id: set.current_id ?? ids[0] ?? null }
+}
+
+export function withRemoved(set, ids) {
+  const gone = new Set(ids)
+  const arrangements = Object.fromEntries(Object.entries(set.arrangements).map(([k, v]) => [k, v.filter((id) => !gone.has(id))]))
+  const order = arrangements[set.arrangement_active]
+  let current = set.current_id
+  if (gone.has(current)) {
+    const i = set.order.indexOf(current)
+    current = order[Math.min(i, order.length - 1)] ?? null
+  }
+  return { ...set, arrangements, order, current_id: current }
+}
+
+function freeSlot(set) {
+  const free = SLOTS.slice(1).find((s) => !set.arrangements[s])
+  if (free) return free
+  return set.arrangement_active !== 'original' ? set.arrangement_active : '1'
+}
+
+/** Save a new order. Original is never overwritten: changing it fills the first free slot. */
+export function withOrder(set, order, method = null) {
+  const auto = !!method && method !== 'manual'
+  const slot = auto || set.arrangement_active === 'original' ? freeSlot(set) : set.arrangement_active
+  const methods = { ...set.arrangement_methods }
+  const modified = { ...set.arrangement_modified }
+  const reversed = { ...set.arrangement_reversed }
+  if (auto || set.arrangement_active === 'original') {
+    methods[slot] = method || 'manual'
+    modified[slot] = false
+    reversed[slot] = false
+  } else if (methods[slot] && methods[slot] !== 'manual') {
+    modified[slot] = true
+  }
+  return {
+    ...set,
+    arrangements: { ...set.arrangements, [slot]: order },
+    arrangement_active: slot,
+    arrangement_methods: methods,
+    arrangement_modified: modified,
+    arrangement_reversed: reversed,
+    order,
+  }
+}
+
+export function withReversed(set) {
+  const order = [...set.order].reverse()
+  if (set.arrangement_active === 'original') {
+    const next = withOrder(set, order)
+    return { ...next, arrangement_reversed: { ...next.arrangement_reversed, [next.arrangement_active]: true } }
+  }
+  const slot = set.arrangement_active
+  return {
+    ...set,
+    order,
+    arrangements: { ...set.arrangements, [slot]: order },
+    arrangement_reversed: { ...set.arrangement_reversed, [slot]: !set.arrangement_reversed?.[slot] },
+  }
+}
+
+export function withRecalled(set, slot) {
+  if (!set.arrangements[slot]) return set
+  return { ...set, arrangement_active: slot, order: set.arrangements[slot] }
+}
+
+// ------------------------------------------------------------------ live set state
+
+/**
+ * Load one set with its items; edits apply at once and are written to storage 400 ms
+ * later (and when the app goes to the background).
+ */
+export function useSet(id) {
+  const [state, setState] = useState(null)
+  const dirty = useRef({ set: false, items: new Set() })
+  const latest = useRef(null)
+  useLayoutEffect(() => { latest.current = state })
+
+  useEffect(() => {
+    let alive = true
+    Promise.all([db.getSet(id), db.listItems(id)]).then(([set, items]) => {
+      if (!alive || !set) return
+      const map = new Map(items.map((it) => [it.id, it]))
+      // Repair: every arrangement lists exactly the set's items.
+      const known = new Set(map.keys())
+      const fix = (ids) => {
+        const seen = new Set()
+        const out = (ids || []).filter((x) => known.has(x) && !seen.has(x) && seen.add(x))
+        for (const x of known) if (!seen.has(x)) out.push(x)
+        return out
+      }
+      const arrangements = Object.fromEntries(Object.entries(set.arrangements || { original: [] }).map(([k, v]) => [k, fix(v)]))
+      if (!arrangements.original) arrangements.original = fix([])
+      const active = arrangements[set.arrangement_active] ? set.arrangement_active : 'original'
+      setState({ set: { ...set, arrangements, arrangement_active: active, order: arrangements[active] }, items: map })
+    })
+    return () => { alive = false }
+  }, [id])
+
+  const flush = useCallback(async () => {
+    const s = latest.current
+    if (!s) return
+    const d = dirty.current
+    const ids = [...d.items]
+    const writeSet = d.set
+    dirty.current = { set: false, items: new Set() }
+    if (writeSet) await db.putSet({ ...s.set, updated: Date.now() })
+    if (ids.length) await db.putItems(ids.map((i) => s.items.get(i)).filter(Boolean))
+  }, [])
+
+  useEffect(() => {
+    if (!state) return undefined
+    const d = dirty.current
+    if (!d.set && !d.items.size) return undefined
+    const t = setTimeout(flush, 400)
+    return () => clearTimeout(t)
+  }, [state, flush])
+
+  useEffect(() => {
+    const away = () => { if (document.visibilityState === 'hidden') flush() }
+    document.addEventListener('visibilitychange', away)
+    window.addEventListener('pagehide', flush)
+    return () => {
+      document.removeEventListener('visibilitychange', away)
+      window.removeEventListener('pagehide', flush)
+      flush()
+    }
+  }, [flush])
+
+  const updateSet = useCallback((fn) => {
+    dirty.current.set = true
+    setState((s) => (s ? { ...s, set: fn(s.set) } : s))
+  }, [])
+
+  const updateItem = useCallback((itemId, patch) => {
+    dirty.current.items.add(itemId)
+    setState((s) => {
+      if (!s?.items.has(itemId)) return s
+      const items = new Map(s.items)
+      const prev = items.get(itemId)
+      items.set(itemId, { ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) })
+      return { ...s, items }
+    })
+  }, [])
+
+  const addItems = useCallback((items) => {
+    dirty.current.set = true
+    setState((s) => {
+      if (!s) return s
+      const map = new Map(s.items)
+      for (const it of items) map.set(it.id, it)
+      return { set: withAdded(s.set, items.map((it) => it.id)), items: map }
+    })
+  }, [])
+
+  /** Remove from the set now; the files are deleted when `commit` runs (after Undo time). */
+  const removeItems = useCallback((ids) => {
+    const s = latest.current
+    if (!s) return null
+    const removed = ids.map((i) => s.items.get(i)).filter(Boolean)
+    const before = s.set
+    dirty.current.set = true
+    setState((cur) => {
+      const items = new Map(cur.items)
+      for (const i of ids) items.delete(i)
+      return { set: withRemoved(cur.set, ids), items }
+    })
+    return {
+      undo: () => {
+        dirty.current.set = true
+        setState((cur) => {
+          const items = new Map(cur.items)
+          for (const it of removed) items.set(it.id, it)
+          return { set: { ...before, name: cur.set.name, target_width: cur.set.target_width, target_height: cur.set.target_height }, items }
+        })
+      },
+      commit: () => db.deleteItems(ids),
+    }
+  }, [])
+
+  return { set: state?.set, items: state?.items, updateSet, updateItem, addItems, removeItems, flush }
+}
+
+// ------------------------------------------------------------------ import
+
+function stemOf(name) {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(0, dot) : name
+}
+
+async function thumbFrom(bitmap) {
+  const k = Math.min(1, THUMB_SIDE / Math.max(bitmap.width, bitmap.height))
+  const c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(bitmap.width * k))
+  c.height = Math.max(1, Math.round(bitmap.height * k))
+  const ctx = c.getContext('2d')
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(bitmap, 0, 0, c.width, c.height)
+  return canvasBlob(c, 'image/jpeg', 0.85)
+}
+
+const VIDEO_TYPE = { '.mov': 'video/quicktime', '.mp4': 'video/mp4', '.m4v': 'video/x-m4v', '.webm': 'video/webm' }
+
+/** A clip: kept as it is (the desktop reads the same file), with its frame table. */
+async function importClip(setId, file, taken) {
+  let name = file.name || 'clip.mov'
+  if (!/\.(mov|mp4|m4v|webm)$/i.test(name)) name = `${stemOf(name)}.mov`
+  const ext = name.slice(name.lastIndexOf('.')).toLowerCase()
+  const blob = new Blob([file], { type: file.type || VIDEO_TYPE[ext] || 'video/quicktime' })
+  const info = await probeClip(blob)
+  const range = defaultRange(info.frame_count)
+  const reader = await clipReader(blob, info.times, { maxSide: THUMB_SIDE })
+  let frame
+  try {
+    frame = await reader.frameAt(range.work_frame)
+    if (!frame) throw new Error('This clip cannot be decoded here')
+    frame = await createImageBitmap(frame)
+  } finally {
+    reader.close()
+  }
+  const thumb = await thumbFrom(frame)
+  frame.close()
+  const item = {
+    id: db.newId(),
+    set_id: setId,
+    name: uniqueName(name, taken),
+    type: blob.type,
+    media_kind: 'video',
+    width: info.width,
+    height: info.height,
+    fps: info.fps,
+    frame_count: info.frame_count,
+    duration_ms: info.duration_ms,
+    frame_times: info.times,
+    ...range,
+    keyframes: [],
+    crop_scale: 1,
+    flip_h: false,
+    flip_v: false,
+    tags: [],
+    added: Date.now(),
+  }
+  taken.add(item.name)
+  await db.addItem(item, blob, thumb)
+  return item
+}
+
+/** Store picked files in a set: original bytes, size (rotation applied), thumbnail. */
+export async function importFiles(setId, files, takenNames, onProgress) {
+  const taken = new Set(takenNames)
+  const added = []
+  const failed = []
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i]
+    try {
+      if (isVideoFile(file)) {
+        added.push(await importClip(setId, file, taken))
+        if (onProgress) onProgress(i + 1, files.length)
+        continue
+      }
+      const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
+      let blob
+      let name = file.name || `photo-${i + 1}.jpg`
+      const ext = KEEP_TYPES[file.type]
+      if (ext) {
+        // Copy the bytes: a picked file can point at a temporary file that goes away.
+        blob = new Blob([await file.arrayBuffer()], { type: file.type })
+        if (!/\.(jpe?g|png|webp)$/i.test(name)) name = `${stemOf(name)}${ext}`
+      } else {
+        const c = document.createElement('canvas')
+        c.width = bitmap.width
+        c.height = bitmap.height
+        c.getContext('2d').drawImage(bitmap, 0, 0)
+        blob = await canvasBlob(c, 'image/jpeg', 0.95)
+        name = `${stemOf(name)}.jpg`
+      }
+      const thumb = await thumbFrom(bitmap)
+      const item = {
+        id: db.newId(),
+        set_id: setId,
+        name: uniqueName(name, taken),
+        type: blob.type,
+        width: bitmap.width,
+        height: bitmap.height,
+        crop_scale: 1,
+        flip_h: false,
+        flip_v: false,
+        tags: [],
+        added: Date.now(),
+      }
+      bitmap.close()
+      taken.add(item.name)
+      await db.addItem(item, blob, thumb)
+      added.push(item)
+    } catch (e) {
+      failed.push(`${file.name || 'a file'}: ${e?.message || e}`)
+    }
+    if (onProgress) onProgress(i + 1, files.length)
+  }
+  return { added, failed }
+}
+
+// ------------------------------------------------------------------ media caches
+
+const thumbUrls = new Map()
+export function thumbUrl(id) {
+  if (!thumbUrls.has(id)) {
+    thumbUrls.set(id, db.getThumb(id).then((b) => (b ? URL.createObjectURL(b) : null)))
+  }
+  return thumbUrls.get(id)
+}
+
+const thumbBitmaps = new Map()
+export function thumbBitmap(id) {
+  if (!thumbBitmaps.has(id)) {
+    thumbBitmaps.set(id, db.getThumb(id).then((b) => (b ? createImageBitmap(b) : null)))
+    if (thumbBitmaps.size > 400) thumbBitmaps.delete(thumbBitmaps.keys().next().value)
+  }
+  return thumbBitmaps.get(id)
+}
+
+const work = new Map() // id -> Promise<ImageBitmap>, most recent last
+export function workBitmap(id) {
+  if (work.has(id)) {
+    const p = work.get(id)
+    work.delete(id)
+    work.set(id, p)
+    return p
+  }
+  const p = db.getFile(id).then((blob) => (blob ? decode(blob, WORK_SIDE) : null))
+  work.set(id, p)
+  while (work.size > 5) {
+    const [oldest, old] = work.entries().next().value
+    work.delete(oldest)
+    old.then((b) => b?.close?.()).catch(() => {})
+  }
+  return p
+}
+
+export async function fullBitmap(id) {
+  const blob = await db.getFile(id)
+  if (!blob) throw new Error('The original file is missing')
+  return decode(blob)
+}
+
+// ------------------------------------------------------------------ clips
+
+const readers = new Map() // `${id}|${side}` -> Promise<reader>, most recent last
+const queues = new Map() // reader key -> tail promise (one decode at a time per reader)
+
+/** A clip reader at most `side` px (cached: opening a clip parses its whole index). */
+export function readerFor(item, side = WORK_SIDE) {
+  const key = `${item.id}|${side}`
+  if (readers.has(key)) {
+    const p = readers.get(key)
+    readers.delete(key)
+    readers.set(key, p)
+    return p
+  }
+  const p = db.getFile(item.id).then((blob) => {
+    if (!blob) throw new Error('The clip file is missing')
+    return clipReader(blob, item.frame_times, { maxSide: side })
+  })
+  readers.set(key, p)
+  while (readers.size > 4) {
+    const [k, old] = readers.entries().next().value
+    readers.delete(k)
+    old.then((r) => r.close()).catch(() => {})
+  }
+  return p
+}
+
+/** Run decodes on one reader one after another. */
+function onReader(key, job) {
+  const run = (queues.get(key) || Promise.resolve()).then(job, job)
+  queues.set(key, run.catch(() => {}))
+  return run
+}
+
+const frames = new Map() // `${id}@${frame}|${side}` -> Promise<ImageBitmap>
+/** Frame n of a clip as an ImageBitmap (an own copy: the reader reuses its canvases). */
+export function frameBitmap(item, frame, side = WORK_SIDE) {
+  const key = `${item.id}@${frame}|${side}`
+  if (frames.has(key)) return frames.get(key)
+  const p = readerFor(item, side).then((r) => onReader(`${item.id}|${side}`, async () => {
+    const c = await r.frameAt(frame)
+    return c ? createImageBitmap(c) : null
+  }))
+  frames.set(key, p)
+  p.catch(() => frames.delete(key))
+  while (frames.size > 12) {
+    const [k, old] = frames.entries().next().value
+    frames.delete(k)
+    old.then((b) => b?.close?.()).catch(() => {})
+  }
+  return p
+}
+
+/** The picture an item shows: a photo's working copy, or a clip's playhead frame. */
+export function mediaBitmap(item, side = WORK_SIDE) {
+  return isVideo(item) ? frameBitmap(item, rangeOf(item).work, side) : workBitmap(item.id)
+}
+
+/** Full-resolution picture for exports (a clip: its playhead frame at full size). */
+export function fullMedia(item) {
+  return isVideo(item) ? frameBitmap(item, rangeOf(item).work, 1 << 14) : fullBitmap(item.id)
+}
+
+/** The item as shown (a clip: focal / scale / place at its playhead). */
+export const shownItem = (item) => (isVideo(item) ? itemAt(item, rangeOf(item).work) : item)
+
+/** New thumbnail after the playhead moved (thumbs show the playhead frame, like the desktop). */
+export async function refreshClipThumb(item) {
+  const bmp = await frameBitmap(item, rangeOf(item).work, THUMB_SIDE)
+  if (!bmp) return
+  await db.putThumb(item.id, await thumbFrom(bmp))
+  for (const m of [thumbUrls, thumbBitmaps]) {
+    const old = m.get(item.id)
+    m.delete(item.id)
+    if (m === thumbUrls) old?.then((u) => u && URL.revokeObjectURL(u)).catch(() => {})
+  }
+  bumpThumb(item.id)
+}
+
+export function useMediaBitmap(item) {
+  const [bmp, setBmp] = useState(null)
+  const key = item ? (isVideo(item) ? `${item.id}@${rangeOf(item).work}` : item.id) : ''
+  useEffect(() => {
+    let alive = true
+    if (!key) return undefined
+    mediaBitmap(item).then((b) => { if (alive) setBmp({ key, b }) }).catch(() => {})
+    return () => { alive = false }
+    // key covers what the picture depends on
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+  // Keep showing the last frame while the next one decodes (scrubbing stays smooth).
+  return bmp?.b || null
+}
+
+/** Has this item's thumb / aligned look been re-made since the playhead moved? A counter. */
+const thumbGen = new Map()
+export const thumbVersion = (id) => thumbGen.get(id) || 0
+export function bumpThumb(id) { thumbGen.set(id, thumbVersion(id) + 1) }
+
+export function useBitmap(id, kind = 'work') {
+  const [bmp, setBmp] = useState(null)
+  useEffect(() => {
+    let alive = true
+    if (!id) return undefined
+    const p = kind === 'thumb' ? thumbBitmap(id) : workBitmap(id)
+    p.then((b) => { if (alive) setBmp(b) }).catch(() => {})
+    return () => { alive = false }
+  }, [id, kind])
+  return bmp && id ? bmp : null
+}
+
+export function useThumbUrl(id, version = 0) {
+  const [url, setUrl] = useState(null)
+  useEffect(() => {
+    let alive = true
+    thumbUrl(id).then((u) => { if (alive) setUrl(u) })
+    return () => { alive = false }
+  }, [id, version])
+  return url
+}
+
+/** A key that changes whenever the aligned look of an item changes. */
+export function lookKey(item, set) {
+  return [item.id, thumbVersion(item.id), isVideo(item) ? `${item.work_frame}:${JSON.stringify(item.keyframes)}` : '', item.focal_x, item.focal_y, item.crop_scale, item.flip_h, item.flip_v,
+    item.framing || set.default_framing, item.place_x, item.place_y, item.trim?.join(','),
+    set.target_width, set.target_height].join('|')
+}
+
+const aligned = new Map() // key -> Promise<url>
+export function alignedThumbUrl(item, set, width) {
+  const key = `${lookKey(item, set)}|${width}`
+  if (!aligned.has(key)) {
+    aligned.set(key, thumbBitmap(item.id).then(async (bmp) => {
+      if (!bmp) return null
+      const h = Math.round(width * set.target_height / set.target_width)
+      const c = document.createElement('canvas')
+      c.width = width
+      c.height = h
+      drawFramed(c.getContext('2d'), bmp, shownItem(item), set, set.target_width, set.target_height, width, h)
+      return URL.createObjectURL(await canvasBlob(c, 'image/png'))
+    }))
+    if (aligned.size > 600) {
+      const [k, p] = aligned.entries().next().value
+      aligned.delete(k)
+      p.then((u) => u && URL.revokeObjectURL(u)).catch(() => {})
+    }
+  }
+  return aligned.get(key)
+}
+
+export function useAlignedThumb(item, set, width) {
+  const [url, setUrl] = useState(null)
+  const key = item && set ? `${lookKey(item, set)}|${width}` : ''
+  useEffect(() => {
+    let alive = true
+    if (!key) return undefined
+    alignedThumbUrl(item, set, width).then((u) => { if (alive) setUrl(u) })
+    return () => { alive = false }
+    // key covers every field the picture depends on
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+  return url
+}
+
+/** Colour key for Color sort, from the thumbnail (192 px long side, like the desktop). */
+export async function colorOf(item) {
+  // A clip is sorted by its first frame (In), like the desktop's AutoArrange.
+  const bmp = isVideo(item) ? await frameBitmap(item, rangeOf(item).inF, THUMB_SIDE) : await thumbBitmap(item.id)
+  if (!bmp) return { label: 'unknown', key: 999 }
+  const k = Math.min(1, 192 / Math.max(bmp.width, bmp.height))
+  const c = document.createElement('canvas')
+  c.width = Math.max(1, Math.round(bmp.width * k))
+  c.height = Math.max(1, Math.round(bmp.height * k))
+  const ctx = c.getContext('2d', { willReadFrequently: true })
+  ctx.drawImage(bmp, 0, 0, c.width, c.height)
+  return classifyColor(ctx.getImageData(0, 0, c.width, c.height).data)
+}

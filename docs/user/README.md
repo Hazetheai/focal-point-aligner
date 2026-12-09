@@ -18,6 +18,7 @@ You do one thing per picture: **click the spot that matters** — a face, an eye
 - [Fill or Place](framing.md) — fill the frame, or place a picture anywhere on a clear background
 - [Folders & downloads](import-batch.md) — working directory, sets, downloading from web links
 - [Videos](video-keyframes.md) — trimming clips and moving the focal point over time
+- [On the phone](phone.md) — the iPhone app: framing on the way, then sending the set to the computer
 - [Keyboard shortcuts](keyboard.md)
 - [Something not working?](troubleshooting.md) — common problems and **Check setup**
 

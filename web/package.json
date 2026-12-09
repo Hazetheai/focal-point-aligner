@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:phone": "vite build --mode phone",
     "build:phone-check": "vite build --mode phone-check",
     "lint": "oxlint",
     "preview": "vite preview"
@@ -17,6 +18,7 @@
     "@tauri-apps/api": "^2.11.1",
     "@tauri-apps/plugin-dialog": "^2.7.3",
     "marked": "^15.0.12",
+    "mediabunny": "^1.66.5",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
   },

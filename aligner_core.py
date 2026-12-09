@@ -77,6 +77,18 @@ MAX_PLACE_SCALE = 64.0
 FRAMINGS = ('fill', 'place')
 DEFAULT_FRAMING = 'fill'
 PLACE_RANGE = (-1.0, 2.0)   # focal position on the canvas; outside 0..1 = partly off-canvas
+HOLD_FPS = 60                # hold_frames count frames at Montage's playback rate
+HOLD_RANGE = (1, 600)        # per-item hold: 1 frame … 10 s
+FRAMING_KEYS = ("framing", "place_x", "place_y", "trim")
+
+
+def normalize_hold(frames):
+    """Frames one still holds in a sequence (None = the player's pace)."""
+    try:
+        n = int(round(float(frames)))
+    except (TypeError, ValueError):
+        return None
+    return max(HOLD_RANGE[0], min(HOLD_RANGE[1], n))
 
 
 def is_video_path(path) -> bool:
@@ -1331,7 +1343,7 @@ class FocalPointAlignerCore:
         self.crop_scales = {}
         self.flip_h = {}
         self.flip_v = {}
-        self.framing = {}  # idx -> {framing, place_x, place_y, trim}
+        self.framing = {}  # idx -> {framing, place_x, place_y, trim, hold_frames}
         self.default_framing = DEFAULT_FRAMING
         
         self.preview_dirty = set()
@@ -1977,7 +1989,10 @@ class FocalPointAlignerCore:
                 self.flip_h[idx] = True
             if coords.get("flip_v"):
                 self.flip_v[idx] = True
-            fr = {k: coords[k] for k in ("framing", "place_x", "place_y", "trim") if k in coords}
+            fr = {k: coords[k] for k in FRAMING_KEYS if k in coords}
+            hold = normalize_hold(coords.get("hold_frames"))
+            if hold:
+                fr["hold_frames"] = hold
             if fr:
                 self.framing[idx] = fr
             if "in_frame" in coords:
@@ -2279,7 +2294,7 @@ class FocalPointAlignerCore:
         elif dims[0] and dims[1]:
             entry["original_width"] = dims[0]
             entry["original_height"] = dims[1]
-        if idx in self.framing:
+        if any(k in self.framing.get(idx, {}) for k in FRAMING_KEYS):
             fr = self.framing_for(idx)
             entry["framing"] = fr["framing"]
             if fr["framing"] == "place":
@@ -2287,6 +2302,9 @@ class FocalPointAlignerCore:
                 entry["place_y"] = round(fr["place_y"], 5)
             if fr["trim"]:
                 entry["trim"] = fr["trim"]
+        hold = self.hold_of(idx)
+        if hold and not is_vid:
+            entry["hold_frames"] = hold
         if is_vid:
             n = int(self.video_meta.get(idx, {}).get("frame_count") or 1)
             din, dout, dwork = default_video_range(n)
@@ -2861,6 +2879,7 @@ class FocalPointAlignerCore:
                 "flip_h": bool(self.flip_h.get(i, False)),
                 "flip_v": bool(self.flip_v.get(i, False)),
                 **self.framing_for(i),
+                "hold_frames": self.hold_of(i),
                 "media_kind": kind,
             }
             if kind == "video":
@@ -3008,6 +3027,8 @@ class FocalPointAlignerCore:
                 "kind": "video" if self.is_video(i) else "image",
                 "framing": self.framing_for(i)["framing"],
             }
+            if self.hold_of(i) and not self.is_video(i):
+                item["hold_frames"] = self.hold_of(i)
             if self.is_video(i):
                 n = int(self.video_meta.get(i, {}).get("frame_count") or 1)
                 din, dout, _ = default_video_range(n)
@@ -3377,6 +3398,25 @@ class FocalPointAlignerCore:
         if save:
             self.save_focal_points()
         return True
+
+    def hold_of(self, idx):
+        """Frames this still holds in a sequence, or None (the player's pace)."""
+        return normalize_hold((self.framing.get(idx) or {}).get("hold_frames"))
+
+    def set_hold(self, idx, frames, save=True):
+        """Set (or with None clear) how many frames one still holds. Previews stay as they are."""
+        e = dict(self.framing.get(idx) or {})
+        hold = normalize_hold(frames)
+        if hold:
+            e["hold_frames"] = hold
+        else:
+            e.pop("hold_frames", None)
+        if e:
+            self.framing[idx] = e
+        else:
+            self.framing.pop(idx, None)
+        if save:
+            self.save_focal_points()
 
     def set_default_framing(self, framing):
         self.default_framing = normalize_framing(framing)

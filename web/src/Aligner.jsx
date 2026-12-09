@@ -35,6 +35,8 @@ import { SIZE_RATIOS, matchRatio, sizeLabel } from './presets.js'
 import ExportModeSwitch from './ExportMode.jsx'
 import { IconBtn } from './IconBtn.jsx'
 import SequencePlayer from './SequencePlayer.jsx'
+import HoldControl from './HoldControl.jsx'
+import { holdLabel } from './hold.js'
 import { inPlaceNames } from './exportMode.js'
 import {
   IconSun,
@@ -441,6 +443,10 @@ function SortableThumb({
       <span className="idx">{img.id + 1}</span>
       {img.media_kind === 'video' && (
         <span className="thumb-video-badge" title="Video" aria-label="Video">▶</span>
+      )}
+      {img.media_kind !== 'video' && img.hold_frames && (
+        <span className="thumb-hold-badge" title={`Own length: ${holdLabel(img.hold_frames)} (set in Preview)`}
+          aria-label={`Own length ${holdLabel(img.hold_frames)}`}>{img.hold_frames}f</span>
       )}
       {isDragging && multiCount > 1 && <span className="thumb-multi-badge">{multiCount}</span>}
       {aligned && !img.focal && <span className="thumb-note">no focal</span>}
@@ -2914,6 +2920,19 @@ function PreviewStage({
           />
         </div>
         <div className="preview-toolbar-right">
+          {img && !isVideo && (
+            <HoldControl
+              key={img.filename}
+              frames={img.hold_frames}
+              onChange={((index) => async (frames) => {
+                try {
+                  onSession(await api.setFraming(frames == null ? { index, clear_hold: true } : { index, hold_frames: frames }))
+                } catch (e) {
+                  onError?.(e.message || String(e))
+                }
+              })(session.current_idx)}
+            />
+          )}
           {isVideo && (
             <IconBtn
               icon={playing ? <IconPause /> : <IconPlay />}

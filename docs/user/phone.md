@@ -1,0 +1,62 @@
+# On the phone
+
+The phone app frames photos and video clips the same way as the desktop app, on your iPhone, also without a connection. When you are home, send the set to the computer and carry on there.
+
+## Start
+
+1. Open the app's web address in Safari.
+2. Tap **Share**, then **Add to Home Screen**, and open the app from there. Only then does the iPhone keep your photos and focal points for good; in Safari alone it may clear them after a while.
+3. Tap **New set from Photos** and pick photos and clips. The app keeps its own copy; your Photos library is never changed.
+
+Your sets are listed on the first screen. Tap a set to open it, the bin to delete it from the app.
+
+## Focal
+
+The whole photo, with the frame the picture will use.
+
+- **Tap** the subject: that is the focal point.
+- **Drag** anywhere to move it a little: the point moves with your finger, so your finger never covers it.
+- **Pinch** to make the frame bigger or smaller.
+- **Double-tap** to keep it and go to the next photo.
+- Under the photo: tags (they go to Montage with the set), **Centre**, **Clear** and **Remove from the set** (with Undo). The strip at the bottom shows every photo; a green square means it has a focal point.
+
+## Clips
+
+A clip shows one frame at a time, the one at the **playhead** (the white line on the bar under the picture). Its square in the strips has a ▶.
+
+- **Drag along the bar** to move the playhead; the picture follows. It snaps to In, Out and keyframes.
+- **In** and **Out** (the two bracket buttons) start and end the clip at the playhead. The part outside is dimmed on the bar and is not saved or played.
+- The first time you tap the subject, the clip gets a **keyframe** (a diamond) at In and one at Out, so the whole clip uses that focal point. Move the playhead and tap again (or drag, or pinch) to add a keyframe there: the frame then moves smoothly from one keyframe to the next.
+- On a keyframe, the button beside it removes it, and the chip says how the move to the next keyframe runs (**Ease in-out**, **Linear**, **Ease in**, **Ease out**); tap it to change. In and Out stay: they belong to the trim.
+- **Play** plays the trimmed clip in a loop, with the frame moving as it will be saved. Pause leaves the playhead where it stopped. The picture in the strip is the frame at the playhead.
+- **Clear** (the ✕ under the picture) removes every keyframe of the clip.
+- Preview works the same way: dragging, pinching, **Place** and its buttons change the keyframe at the playhead. Flips and Fill / Place belong to the whole clip. The Overlay shows the end of the previous clip and the start of the next one, to line up the cut.
+
+## Preview
+
+The aligned picture as it will be saved.
+
+- **Fill** (the usual): drag to move the picture in the frame, pinch to zoom.
+- **Place**: the picture sits on a clear canvas. Drag to move it (it snaps to the middle and the thirds), pinch to resize it. **Fit**, **Fill size**, **1:1** and **Centre** set it in one tap.
+- The two flip buttons turn the picture left ↔ right or upside down.
+- **Overlay** (the first slider under the picture): lays the previous photo (slide left) or the next one (slide right) over this one, fainter or stronger, so you can line them up. It stays on as you go from photo to photo; the middle is off.
+- **Length** (the hourglass slider): how long this photo stays on screen when the set plays, in frames at 60 per second (*12f* = 0.2 s, *120f* = 2 s). Until you move it, the photo follows the pace chosen in Play. Tap the value to put it back on the pace. In Arrange the photo then shows its length in the corner.
+
+## Arrange
+
+Every aligned picture in order.
+
+- Tap a picture to choose it, double-tap to open it in Focal. **Press and hold, then drag** to move it.
+- **Sort by colour** puts white, grey and black first, then the rainbow, into a new numbered arrangement. **Original** (the order you picked them in) never changes; your own changes also go into a numbered arrangement. Tap a number to switch.
+- **Reverse** turns the order around. **Play** shows the pictures one after another, full screen; choose how long each stays (photos with their own length keep it).
+
+The size button at the top (for example `1920×1080`) changes the picture size of the whole set.
+
+## Save and send
+
+The arrow button at the top right:
+
+- **Pictures to Photos**: makes every aligned picture (JPEG, or PNG with a clear background for Place; a clip becomes an aligned MP4 of its trim, Place clips on black or white), then **Share** opens the iPhone's share sheet: choose **Save Images** (with clips: **Save to Photos**). Many pictures go 20 at a time.
+- **Video**: the set as an MP4, each photo for its length (or the pace chosen in Play), each clip for its trim. Place pictures sit on black or white. Then **Share** and choose **Save Video**. The sound of clips is not kept.
+- **Collage**: one picture with every photo in order. Choose columns, gaps and background.
+- **Send to Mac**: **Pack the set**, then **Send** and choose AirDrop to your Mac. On the computer, press **Add from phone…** on the start screen and pick the `.zip` from Downloads (see [Folders & downloads](import-batch.md#from-the-phone-app)). The set opens there with its focal points, order, arrangements and tags; clips keep their trim and keyframes. The clips themselves go as they are, so a set with long clips makes a big zip (at most 4 GB).

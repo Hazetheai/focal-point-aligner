@@ -11,6 +11,7 @@ const GUIDE_PAGES = [
   { id: 'framing.md', label: 'Fill or Place' },
   { id: 'import-batch.md', label: 'Folders & downloads' },
   { id: 'video-keyframes.md', label: 'Videos' },
+  { id: 'phone.md', label: 'On the phone' },
   { id: 'keyboard.md', label: 'Keyboard shortcuts' },
   { id: 'troubleshooting.md', label: 'Something not working?' },
 ]

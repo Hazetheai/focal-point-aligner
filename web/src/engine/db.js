@@ -1,0 +1,78 @@
+// Phone storage (IndexedDB): sets, items (focal data), original files, thumbnails.
+// The phone check showed IndexedDB keeps large blobs fine on iOS, and persistent storage
+// is granted once the app runs from the Home Screen.
+
+const DB_NAME = 'fpa-phone'
+const VERSION = 1
+let dbPromise = null
+
+function open() {
+  if (dbPromise) return dbPromise
+  dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, VERSION)
+    req.onupgradeneeded = () => {
+      const db = req.result
+      if (!db.objectStoreNames.contains('sets')) db.createObjectStore('sets', { keyPath: 'id' })
+      if (!db.objectStoreNames.contains('items')) {
+        db.createObjectStore('items', { keyPath: 'id' }).createIndex('set_id', 'set_id')
+      }
+      if (!db.objectStoreNames.contains('files')) db.createObjectStore('files')
+      if (!db.objectStoreNames.contains('thumbs')) db.createObjectStore('thumbs')
+    }
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => { dbPromise = null; reject(req.error) }
+  })
+  return dbPromise
+}
+
+async function tx(stores, mode, fn) {
+  const db = await open()
+  return new Promise((resolve, reject) => {
+    const t = db.transaction(stores, mode)
+    let result
+    Promise.resolve(fn(...[].concat(stores).map((s) => t.objectStore(s))))
+      .then((r) => { result = r })
+      .catch((e) => { try { t.abort() } catch { /* already done */ } reject(e) })
+    t.oncomplete = () => resolve(result)
+    t.onerror = () => reject(t.error)
+    t.onabort = () => reject(t.error || new Error('Storage write was cancelled'))
+  })
+}
+
+const req = (r) => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error) })
+
+export const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`)
+
+export const listSets = () => tx('sets', 'readonly', (s) => req(s.getAll()))
+export const getSet = (id) => tx('sets', 'readonly', (s) => req(s.get(id)))
+export const putSet = (set) => tx('sets', 'readwrite', (s) => req(s.put(set)))
+export const listItems = (setId) => tx('items', 'readonly', (s) => req(s.index('set_id').getAll(setId)))
+export const putItems = (items) => tx('items', 'readwrite', (s) => Promise.all(items.map((it) => req(s.put(it)))))
+export const getFile = (id) => tx('files', 'readonly', (s) => req(s.get(id)))
+export const getThumb = (id) => tx('thumbs', 'readonly', (s) => req(s.get(id)))
+export const putThumb = (id, blob) => tx('thumbs', 'readwrite', (s) => req(s.put(blob, id)))
+
+/** Add one item with its original file and thumbnail in one transaction. */
+export const addItem = (item, file, thumb) => tx(['items', 'files', 'thumbs'], 'readwrite', (items, files, thumbs) => Promise.all([
+  req(items.put(item)), req(files.put(file, item.id)), req(thumbs.put(thumb, item.id)),
+]))
+
+export const deleteItems = (ids) => tx(['items', 'files', 'thumbs'], 'readwrite', (items, files, thumbs) => Promise.all(
+  ids.flatMap((id) => [req(items.delete(id)), req(files.delete(id)), req(thumbs.delete(id))]),
+))
+
+export async function deleteSet(id) {
+  const items = await listItems(id)
+  await deleteItems(items.map((it) => it.id))
+  await tx('sets', 'readwrite', (s) => req(s.delete(id)))
+}
+
+/** Ask the browser to keep this app's data (granted on iOS once it runs from the Home Screen). */
+export async function persistStorage() {
+  try {
+    if (!navigator.storage?.persist) return false
+    return (await navigator.storage.persisted()) || (await navigator.storage.persist())
+  } catch {
+    return false
+  }
+}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { IconBtn } from './IconBtn.jsx'
+import { PACES, holdMs, readPace, writePace } from './hold.js'
 import {
   IconChevronLeft,
   IconChevronRight,
@@ -9,25 +10,7 @@ import {
   IconPlay,
 } from './icons.jsx'
 
-/** How long each picture holds (Montage plays at 60 fps: 6 frames = 0.1 s). */
-const PACES = [
-  { id: '6f', label: '6f', ms: 100, title: '6 frames each (0.1 s at 60 fps): a fast cut' },
-  { id: '12f', label: '12f', ms: 200, title: '12 frames each (0.2 s at 60 fps)' },
-  { id: '0.5s', label: '½ s', ms: 500, title: 'Half a second each' },
-  { id: '1s', label: '1 s', ms: 1000, title: 'One second each' },
-  { id: '2s', label: '2 s', ms: 2000, title: 'Two seconds each (Montage’s first draft for cutting by hand)' },
-]
-const PACE_KEY = 'fpa-play-pace'
 const AHEAD = 4 // pictures loaded at the same time
-
-function readPace() {
-  try {
-    const id = localStorage.getItem(PACE_KEY)
-    return PACES.find((p) => p.id === id) || PACES[2]
-  } catch {
-    return PACES[2]
-  }
-}
 
 /**
  * Flip through the aligned pictures in the current order, the way a montage would show them.
@@ -77,7 +60,7 @@ export default function SequencePlayer({ images, start = 0, urlFor, onClose, onO
     const t = setTimeout(() => {
       const n = (posRef.current + 1) % images.length
       if (urlsRef.current[images[n].filename]) setPos(n) // else wait: `urls` changes when it arrives
-    }, pace.ms)
+    }, holdMs(images[posRef.current], pace)) // a picture's own length, else the pace
     return () => clearTimeout(t)
   }, [playing, pace, pos, urls, images])
 
@@ -96,7 +79,7 @@ export default function SequencePlayer({ images, start = 0, urlFor, onClose, onO
 
   function choosePace(p) {
     setPace(p)
-    try { localStorage.setItem(PACE_KEY, p.id) } catch { /* private mode */ }
+    writePace(p)
   }
 
   const im = images[pos]
@@ -118,7 +101,7 @@ export default function SequencePlayer({ images, start = 0, urlFor, onClose, onO
           disabled={pos === 0} onClick={() => { setPlaying(false); setPos((p) => Math.max(0, p - 1)) }} />
         <IconBtn icon={<IconChevronRight />} title="Next picture (→)" label="Next picture"
           disabled={pos >= images.length - 1} onClick={() => { setPlaying(false); setPos((p) => Math.min(images.length - 1, p + 1)) }} />
-        <div className="sequence-pace" role="radiogroup" aria-label="How long each picture shows">
+        <div className="sequence-pace" role="radiogroup" aria-label="How long each picture shows, unless it has its own length">
           {PACES.map((p) => (
             <button
               key={p.id}
@@ -126,8 +109,8 @@ export default function SequencePlayer({ images, start = 0, urlFor, onClose, onO
               role="radio"
               aria-checked={pace.id === p.id}
               className={pace.id === p.id ? '' : 'secondary'}
-              title={p.title}
-              aria-label={p.title}
+              title={`${p.title}; pictures with their own length keep it`}
+              aria-label={`${p.title}; pictures with their own length keep it`}
               onClick={() => choosePace(p)}
             >
               {p.label}

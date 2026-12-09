@@ -114,6 +114,8 @@ class FramingBody(BaseModel):
     place_y: Optional[float] = None
     trim: Optional[list[float]] = None      # [x, y, w, h] in oriented source px
     clear_trim: bool = False
+    hold_frames: Optional[int] = None       # frames this still holds in a sequence (60 fps)
+    clear_hold: bool = False
 
 
 class NavigateBody(BaseModel):
@@ -163,7 +165,8 @@ class FolderDialogBody(BaseModel):
 
 class FileDialogBody(BaseModel):
     title: Optional[str] = "Select file"
-    types: Optional[list[str]] = None  # e.g. ["txt"]
+    types: Optional[list[str]] = None  # e.g. ["txt"], ["zip"]
+    label: Optional[str] = None  # filter name on Windows, e.g. "Zip archive"
 
 
 class TargetBody(BaseModel):
@@ -338,7 +341,9 @@ def pick_folders_dialog(title: str = "Select folders") -> list[str]:
     return [one] if one else []
 
 
-def pick_file_dialog(title: str = "Select file", types: Optional[list[str]] = None) -> Optional[str]:
+def pick_file_dialog(
+    title: str = "Select file", types: Optional[list[str]] = None, label: Optional[str] = None,
+) -> Optional[str]:
     system = platform.system()
     try:
         if system == "Darwin":
@@ -363,7 +368,8 @@ def pick_file_dialog(title: str = "Select file", types: Optional[list[str]] = No
             filt = "All files (*.*)|*.*"
             if types:
                 pats = ";".join(f"*.{t}" for t in types)
-                filt = f"Text ({pats})|{pats}|All files (*.*)|*.*"
+                name = (label or "Text").replace("|", "").replace("'", "")
+                filt = f"{name} ({pats})|{pats}|All files (*.*)|*.*"
             ps = (
                 "Add-Type -AssemblyName System.Windows.Forms; "
                 "$d = New-Object System.Windows.Forms.OpenFileDialog; "
@@ -556,7 +562,7 @@ def dialog_folder(body: Optional[FolderDialogBody] = None):
 def dialog_file(body: Optional[FileDialogBody] = None):
     title = (body.title if body else None) or "Select file"
     types = body.types if body else None
-    path = pick_file_dialog(title, types)
+    path = pick_file_dialog(title, types, body.label if body else None)
     if not path:
         return {"path": None, "cancelled": True}
     resolved = Path(path).expanduser().resolve()
@@ -819,6 +825,8 @@ def set_item_framing(body: FramingBody):
     if not 0 <= idx < len(core.image_files):
         raise HTTPException(400, "Index out of range")
     trim = None if body.clear_trim else (body.trim if body.trim is not None else False)
+    if body.clear_hold or body.hold_frames is not None:
+        core.set_hold(idx, None if body.clear_hold else body.hold_frames, save=False)
     core.set_framing(idx, framing=body.framing, place_x=body.place_x, place_y=body.place_y,
                      trim=trim, save=False)
     if body.framing is not None and normalize_framing(body.framing) == "fill" and idx in core.crop_scales:
@@ -1397,6 +1405,10 @@ class WorkdirSetBody(BaseModel):
     name: str
 
 
+class WorkdirArchiveBody(BaseModel):
+    path: str
+
+
 class WorkdirNextBody(BaseModel):
     reset: bool = False
 
@@ -1477,6 +1489,25 @@ def workdir_add(body: WorkdirAddBody):
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     return _workdir_payload({"added": added})
+
+
+@app.post("/workdir/import-archive")
+def workdir_import_archive(body: WorkdirArchiveBody):
+    """Import a set sent from the phone app (``<Set name>.zip``) as a new in-workdir set,
+    with its focal points, order, arrangements and tags."""
+    report: dict = {}
+    try:
+        name = _proj().import_archive(body.path, report=report)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return _workdir_payload({
+        "added": [name],
+        "name": name,
+        "media": report.get("media", 0),
+        "skipped": report.get("skipped", []),
+        "focal_points": report.get("focal_points", False),
+        "tags": report.get("tags", False),
+    })
 
 
 @app.post("/workdir/mode")

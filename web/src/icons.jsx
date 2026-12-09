@@ -36,6 +36,16 @@ const P = {
   fixExt: <g><path d="M5 2.5h6.5L15 6v4M11.5 2.5V6H15M5 2.5v15h5" /><path d="M11.5 15l2 2 4-4.5" /></g>,
   play2: <path d="M6 4.5v11l9-5.5z" fill="currentColor" stroke="none" />,
   close: <path d="M5 5l10 10M15 5L5 15" />,
+  // Add from phone: a phone with an arrow leaving it (a set sent to the computer).
+  // Trim: set the clip's In (start) / Out (end) at the playhead line.
+  trimIn: <path d="M9 3.5H5.5v13H9M13 3.5v13" />,
+  trimOut: <path d="M11 3.5h3.5v13H11M7 3.5v13" />,
+  // Keyframe (diamond): add one at the playhead / remove the one there.
+  keyframeAdd: <path d="M10 3.5l6.5 6.5-6.5 6.5L3.5 10zM10 7.5v5M7.5 10h5" />,
+  keyframeRemove: <path d="M10 3.5l6.5 6.5-6.5 6.5L3.5 10zM7.5 10h5" />,
+  // Hold: how long one still stays on screen in a sequence (hourglass).
+  hold: <path d="M5.5 3h9M5.5 17h9M7 3v2.5L10 10l-3 4.5V17M13 3v2.5L10 10l3 4.5V17" />,
+  phoneImport: <g><path d="M5 2.5h5.5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1zM6.75 15h2" /><path d="M13.5 10h4M15.5 8l2 2-2 2" /></g>,
   // Add folder: folder with a plus.
   folderPlus: <g><path d="M2.5 15.5V5h5l1.5 2h8.5v8.5z" /><path d="M10 9.5v4M8 11.5h4" /></g>,
   // External source: chain link (the folder lives elsewhere and is only referenced).
@@ -157,6 +167,8 @@ export const IconMove = named('move')
 export const IconFixExt = named('fixExt')
 export const IconClose = named('close')
 export const IconFolderPlus = named('folderPlus')
+export const IconPhoneImport = named('phoneImport')
+export const IconHold = named('hold')
 export const IconLink = named('link')
 export const IconHistory = named('history')
 export const IconPlayNext = named('playNext')

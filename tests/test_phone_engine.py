@@ -1,0 +1,271 @@
+"""The phone app's JS engine (web/src/engine/) against the Python core: Color sort,
+tag rules, the zip it sends to the Mac, and the focal_points.json / montage.json it writes."""
+import json
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import arrange_auto  # noqa: E402
+import tags as montage_tags  # noqa: E402
+from aligner_core import FocalPointAlignerCore  # noqa: E402
+
+ENGINE = ROOT / "web" / "src" / "engine"
+pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+
+
+def run_node(script: str, *imports: str):
+    head = "".join(f"import * as {alias} from {json.dumps((ENGINE / f).as_uri())};\n" for alias, f in
+                   (i.split("=") for i in imports))
+    proc = subprocess.run(["node", "--input-type=module"], input=head + script,
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout) if proc.stdout.strip() else None
+
+
+def test_hsv_matches_opencv_exactly():
+    rng = np.random.default_rng(1)
+    rgb = rng.integers(0, 256, size=(1, 4000, 3), dtype=np.uint8)
+    # Every grey, every pure channel and some edge cases too.
+    extra = [[v, v, v] for v in range(256)] + [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 0, 1], [1, 0, 255]]
+    rgb = np.concatenate([rgb, np.array([extra], dtype=np.uint8)], axis=1)
+    expected = cv2.cvtColor(rgb[:, :, ::-1].copy(), cv2.COLOR_BGR2HSV)[0].tolist()
+    got = run_node(f"console.log(JSON.stringify({json.dumps(rgb[0].tolist())}.map(([r, g, b]) => c.hsv8(r, g, b))))",
+                   "c=color.js")
+    assert got == expected
+
+
+def _images():
+    rng = np.random.default_rng(7)
+    out = {}
+    out["white"] = np.full((60, 80, 3), 235, np.uint8)
+    out["black"] = np.full((60, 80, 3), 12, np.uint8)
+    out["gray"] = np.full((60, 80, 3), 128, np.uint8) + rng.integers(0, 10, (60, 80, 3), dtype=np.uint8)
+    for name, bgr in {"red": (30, 30, 220), "green": (40, 200, 50), "blue": (210, 90, 20),
+                      "yellow": (20, 210, 230), "purple": (200, 40, 160), "cyan": (210, 200, 30)}.items():
+        img = np.empty((70, 90, 3), np.uint8)
+        img[:] = bgr
+        noise = rng.integers(-15, 15, img.shape)
+        out[name] = np.clip(img.astype(int) + noise, 0, 255).astype(np.uint8)
+    mixed = rng.integers(0, 256, (90, 120, 3), dtype=np.uint8)
+    out["mixed"] = mixed
+    return out
+
+
+def test_color_sort_matches_python(tmp_path):
+    images = _images()
+    paths, rgba = [], []
+    for name, bgr in images.items():
+        p = tmp_path / f"{name}.png"
+        cv2.imwrite(str(p), bgr)
+        paths.append(p)
+        rgb = bgr[:, :, ::-1]
+        a = np.concatenate([rgb, np.full(rgb.shape[:2] + (1,), 255, np.uint8)], axis=2)
+        rgba.append(a.ravel().tolist())
+    expected = [arrange_auto.classify_dominant_color(p) for p in paths]
+    expected_order, _ = arrange_auto.sort_indices_by_color(paths)
+    got = run_node(f"""
+const imgs = {json.dumps(rgba)};
+const r = imgs.map((px) => c.classifyColor(Uint8ClampedArray.from(px)));
+console.log(JSON.stringify({{ r, order: c.sortByColor(r.map((x) => x.key)) }}));
+""", "c=color.js")
+    for (label, key), g in zip(expected, got["r"]):
+        assert g["label"] == label
+        assert g["key"] == pytest.approx(key, abs=1e-4)
+    assert got["order"] == expected_order
+
+
+@pytest.mark.parametrize("raw", ["Beach", "  Golden  Hour ", "night;sky", "a,b , c", "x(y)", "", "Ünïcode Tag", "a|b"])
+def test_tags_match_python(raw):
+    try:
+        expected = {"ok": sorted(montage_tags.parse_tags([raw]))}
+    except ValueError:
+        expected = {"error": True}
+    got = run_node(f"""
+try {{ console.log(JSON.stringify({{ ok: t.parseTags([{json.dumps(raw)}]) }})) }}
+catch {{ console.log(JSON.stringify({{ error: true }})) }}
+""", "t=tags.js")
+    assert got == expected
+
+
+def test_zip_reads_in_python(tmp_path):
+    out = tmp_path / "set.zip"
+    run_node(f"""
+import {{ writeFileSync }} from 'node:fs';
+const bytes = new Uint8Array(70000).map((_, i) => (i * 31) & 255);
+const blob = await z.makeZip([
+  {{ name: 'Café set/IMG_1.jpeg', data: bytes }},
+  {{ name: 'Café set/focal_points.json', data: '{{"a": 1}}' }},
+  {{ name: 'Café set/empty.txt', data: new Blob([]) }},
+]);
+writeFileSync({json.dumps(str(out))}, new Uint8Array(await blob.arrayBuffer()));
+""", "z=zip.js")
+    with zipfile.ZipFile(out) as zf:
+        assert zf.testzip() is None
+        assert zf.namelist() == ["Café set/IMG_1.jpeg", "Café set/focal_points.json", "Café set/empty.txt"]
+        assert zf.read("Café set/IMG_1.jpeg") == bytes((i * 31) & 255 for i in range(70000))
+        assert json.loads(zf.read("Café set/focal_points.json")) == {"a": 1}
+        assert all(i.compress_type == zipfile.ZIP_STORED for i in zf.infolist())
+
+
+def test_focal_json_loads_in_core(tmp_path):
+    folder = tmp_path / "Phone set"
+    folder.mkdir()
+    for name, (w, h) in {"a.jpeg": (400, 300), "b.jpeg": (300, 400), "c.png": (200, 200)}.items():
+        cv2.imwrite(str(folder / name), np.full((h, w, 3), 128, np.uint8))
+    data = run_node("""
+const items = [
+  { id: 'i1', name: 'a.jpeg', width: 400, height: 300, focal_x: 100, focal_y: 80, crop_scale: 0.8, flip_h: true, tags: ['sea', 'blue'] },
+  { id: 'i2', name: 'b.jpeg', width: 300, height: 400, focal_x: 150, focal_y: 300, framing: 'place', place_x: 0.25, place_y: 0.7, hold_frames: 36 },
+  { id: 'i3', name: 'c.png', width: 200, height: 200, hold_frames: 2.4 },
+];
+const set = { target_width: 640, target_height: 360, order: ['i3', 'i1', 'i2'], current: 1,
+  arrangements: { original: ['i1', 'i2', 'i3'], '1': ['i3', 'i1', 'i2'] }, arrangement_active: '1',
+  arrangement_methods: { '1': 'color' } };
+console.log(JSON.stringify({ focal: f.buildFocalPoints(set, items), sidecar: f.buildMontageSidecar(items),
+  text: f.jsonText(f.buildMontageSidecar(items), true) }));
+""", "f=focalJson.js")
+    (folder / "focal_points.json").write_text(json.dumps(data["focal"], indent=1))
+    (folder / "montage.json").write_text(data["text"])
+    core = FocalPointAlignerCore({"input_folder": str(folder), "output_folder": str(tmp_path / "out"),
+                                  "target_width": 640, "target_height": 360})
+    names = [p.name for p in core.image_files]
+    assert names == ["c.png", "a.jpeg", "b.jpeg"]
+    a, b = names.index("a.jpeg"), names.index("b.jpeg")
+    assert core.focal_points[a] == pytest.approx((100, 80))
+    assert core.crop_scales[a] == pytest.approx(0.8)
+    assert core.flip_h[a] is True
+    assert names.index("c.png") not in core.focal_points
+    assert core.hold_of(b) == 36 and core.hold_of(names.index("c.png")) == 2
+    assert core.hold_of(a) is None
+    fr = core.framing_for(b)
+    assert fr["framing"] == "place"
+    assert (fr["place_x"], fr["place_y"]) == pytest.approx((0.25, 0.7))
+    assert core.arrangements["original"] == ["a.jpeg", "b.jpeg", "c.png"]
+    assert core.arrangement_active == "1"
+    assert core.arrangement_methods.get("1") == "color"
+    sidecar = montage_tags.load_sidecar(folder) if hasattr(montage_tags, "load_sidecar") else json.loads(
+        (folder / "montage.json").read_text())
+    assert sidecar["assets"]["a.jpeg"]["tags"] == ["blue", "sea"]
+
+
+# ------------------------------------------------------------------ clips (phase 4)
+
+needs_ffmpeg = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")),
+                                  reason="ffmpeg / ffprobe not installed")
+
+
+def _vfr_clip(path: Path):
+    """40 frames at 5 fps then 40 at 25 fps, B-frames on (frame n = n-th in presentation order)."""
+    from tests.test_vfr_frames import _pattern  # noqa: PLC0415
+    src = path.parent / "vfr_src"
+    src.mkdir()
+    lines = ["ffconcat version 1.0"]
+    for i in range(80):
+        cv2.imwrite(str(src / f"{i:04d}.png"), _pattern(i))
+        lines += [f"file '{i:04d}.png'", f"duration {0.2 if i < 40 else 0.04}"]
+    lines.append("file '0079.png'")
+    (src / "list.ffconcat").write_text("\n".join(lines) + "\n")
+    subprocess.run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0",
+                    "-i", str(src / "list.ffconcat"), "-fps_mode", "passthrough", "-frames:v", "80",
+                    "-enc_time_base", "1:1000", "-video_track_timescale", "1000", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", "-g", "30", "-bf", "2", str(path)], check=True, capture_output=True)
+
+
+@needs_ffmpeg
+def test_clip_frame_table_matches_desktop(tmp_path):
+    """The phone numbers frames like the desktop: packet timestamps sorted (ffprobe there)."""
+    from aligner_core import video_frame_times  # noqa: PLC0415
+    clip = tmp_path / "vfr.mp4"
+    _vfr_clip(clip)
+    got = run_node(f"""
+import {{ readFileSync }} from 'node:fs';
+const p = await v.probeClip(new Blob([readFileSync({json.dumps(str(clip))})]));
+console.log(JSON.stringify(p));
+""", "v=videoMedia.js")
+    expected = video_frame_times(clip)
+    assert got["frame_count"] == len(expected) == 80
+    assert got["times"] == pytest.approx(expected, abs=1e-6)
+    assert (got["width"], got["height"]) == (cv2.VideoCapture(str(clip)).get(3), cv2.VideoCapture(str(clip)).get(4))
+    # Average rate like ffprobe's avg_frame_rate (80 frames over 9.6 s).
+    assert got["fps"] == pytest.approx(80 / 9.6, rel=0.02)
+
+
+def test_clip_keyframe_rules_match_core():
+    """engine/clip.js follows aligner_core: first focal seeds In / Out, trim moves the end keys."""
+    got = run_node("""
+let it = { media_kind: 'video', width: 400, height: 300, frame_count: 100, in_frame: 0, out_frame: 99, work_frame: 50, keyframes: [] };
+const step = (p) => { it = { ...it, ...p }; return it };
+const out = {};
+step(c.upsertKeyframe(it, 50, { focal_x: 100, focal_y: 80, crop_scale: 0.9 }));
+out.first = it.keyframes.map((k) => k.frame);
+step(c.upsertKeyframe(it, 70, { focal_x: 300, focal_y: 200 }));
+out.second = it.keyframes.map((k) => [k.frame, k.focal_x]);
+step(c.withRange(it, { in_frame: 10, out_frame: 80 }));
+out.trimmed = it.keyframes.map((k) => k.frame);
+out.at60 = c.itemAt(it, 60).focal_x;
+step(c.setKeyframeEase(it, 50, 'linear'));
+out.linear = c.itemAt(it, 60).focal_x;
+out.endDelete = c.deleteKeyframe(it, 10);
+step(c.deleteKeyframe(it, 70));
+out.afterDelete = it.keyframes.map((k) => k.frame);
+step(c.editAt(it, 30, { place_x: 0.2, place_y: 0.4, framing: 'place' }));
+out.place = it.keyframes.map((k) => [k.frame, k.place_x ?? null]);
+out.framing = it.framing;
+out.outside = c.editAt(it, 95, { focal_x: 1, focal_y: 1 });
+console.log(JSON.stringify(out));
+""", "c=clip.js")
+    assert got["first"] == [0, 50, 99]
+    assert got["second"] == [[0, 100], [50, 100], [70, 300], [99, 100]]
+    # Old In (0) → 10 and old Out (99) → 80; 50 and 70 stay.
+    assert got["trimmed"] == [10, 50, 70, 80]
+    # ease-in-out between 50 and 70 at the middle = halfway.
+    assert got["at60"] == pytest.approx(200)
+    assert got["linear"] == pytest.approx(200)
+    assert got["endDelete"] is None
+    assert got["afterDelete"] == [10, 50, 80]
+    # Place goes on the key at the frame and on keys that had none (desktop apply_keyframe_place).
+    assert got["place"] == [[10, 0.2], [30, 0.2], [50, 0.2], [80, 0.2]]
+    assert got["framing"] == "place"
+    assert got["outside"] == {}
+
+
+@needs_ffmpeg
+def test_clip_entry_loads_in_core(tmp_path):
+    folder = tmp_path / "Clips"
+    folder.mkdir()
+    _vfr_clip(folder / "walk.mp4")
+    cv2.imwrite(str(folder / "a.jpeg"), np.full((300, 400, 3), 128, np.uint8))
+    data = run_node("""
+let clip = { id: 'v', name: 'walk.mp4', media_kind: 'video', width: 160, height: 120, fps: 8.333,
+  frame_count: 80, in_frame: 0, out_frame: 79, work_frame: 40, keyframes: [], crop_scale: 1 };
+clip = { ...clip, ...c.withRange(clip, { in_frame: 5, out_frame: 70, work_frame: 20 }) };
+clip = { ...clip, ...c.upsertKeyframe(clip, 20, { focal_x: 40, focal_y: 30, crop_scale: 0.8 }) };
+clip = { ...clip, ...c.upsertKeyframe(clip, 60, { focal_x: 120, focal_y: 90 }) };
+const items = [clip, { id: 'a', name: 'a.jpeg', width: 400, height: 300, focal_x: 10, focal_y: 20, hold_frames: 30 }];
+const set = { target_width: 320, target_height: 180, order: ['a', 'v'], arrangements: { original: ['v', 'a'] }, arrangement_active: 'original' };
+console.log(JSON.stringify(f.buildFocalPoints(set, items)));
+""", "f=focalJson.js", "c=clip.js")
+    entry = data["walk.mp4"]
+    assert entry["media_kind"] == "video" and "hold_frames" not in entry
+    (folder / "focal_points.json").write_text(json.dumps(data, indent=1))
+    core = FocalPointAlignerCore({"input_folder": str(folder), "output_folder": str(tmp_path / "out"),
+                                  "target_width": 320, "target_height": 180})
+    names = [p.name for p in core.image_files]
+    v = names.index("walk.mp4")
+    assert core.is_video(v)
+    # A keyframe edit leaves the playhead (work frame) on that key, as on the desktop.
+    assert (core.in_frames[v], core.out_frames[v], core.work_frames[v]) == (5, 70, 60)
+    kfs = core.keyframes_for(v)
+    assert [k["frame"] for k in kfs] == [5, 20, 60, 70]
+    assert kfs[1]["focal_x"] == pytest.approx(40) and kfs[1]["crop_scale"] == pytest.approx(0.8)
+    assert kfs[2]["focal_x"] == pytest.approx(120)
+    assert core.focal_points[v] == pytest.approx((120, 90))

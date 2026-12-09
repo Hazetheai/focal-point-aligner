@@ -11,6 +11,7 @@ export const HELP_TEXT = {
   'Separate copies': 'Exports are new files in <set>_aligned inside the working directory. Your folders stay exactly as they are. The safe choice.',
   'Work in place': 'For tidying a folder for good (an archive). Export replaces each picture with its aligned version in the same folder, renamed 0000_name, 0001_name… in your order. Originals and discarded files go to the Trash.',
   'Download images from URL lists into the working directory as new sets': 'Paste web links to pictures, or pick a text file of links. Each list is downloaded into a new set.',
+  'Add from phone': 'Import a set sent from the phone app: its photos, focal points, order and tags. Pick the .zip it made (Send to Mac puts it in Downloads); in the desktop app you can also drop the .zip on this window. It becomes a new set in the working directory.',
   'Folder tools': 'Merge several sets into one, or fix files whose type does not match their name.',
   'Open each set that is not exported yet, one after another': 'Opens the first unfinished set. When you press Done, the next one opens, until all are exported.',
   'Refresh the set list': 'Look at the folders again, for example after adding pictures to one of them.',

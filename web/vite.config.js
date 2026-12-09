@@ -5,30 +5,36 @@ import { defineConfig } from 'vite'
 const api = `http://127.0.0.1:${process.env.FPA_API_PORT || 8765}`
 const webPort = Number(process.env.FPA_WEB_PORT || 5173)
 
-// `vite build --mode phone-check` (npm run build:phone-check): only phone-check.html, a standalone
-// page that tests a phone's browser for a phone version, into dist-phone-check/index.html for static hosting.
+// Standalone pages built on their own for static hosting (Netlify), each as index.html so a
+// host serves it at / and the Home Screen app starts there:
+//   --mode phone        (npm run build:phone)       phone.html → dist-phone/        the phone app
+//   --mode phone-check  (npm run build:phone-check) phone-check.html → dist-phone-check/
+const STANDALONE = {
+  phone: { page: 'phone.html', outDir: 'dist-phone', publicDir: 'src/phone/static' },
+  'phone-check': { page: 'phone-check.html', outDir: 'dist-phone-check', publicDir: 'src/phone-check/static' },
+}
+
+function standalone({ page, outDir, publicDir }) {
+  return {
+    plugins: [react(), {
+      name: 'standalone-index',
+      enforce: 'post',
+      generateBundle(_, bundle) {
+        const html = bundle[page]
+        if (!html) return
+        delete bundle[page]
+        this.emitFile({ type: 'asset', fileName: 'index.html', source: html.source })
+      },
+    }],
+    publicDir,
+    build: { outDir, emptyOutDir: true, rollupOptions: { input: { app: page } } },
+  }
+}
+
 export default defineConfig(({ mode }) => ({
   plugins: [react()],
   clearScreen: false,
-  ...(mode === 'phone-check' && {
-    // Hosts serve / from index.html; the Home Screen app starts at /.
-    plugins: [react(), {
-      name: 'phone-check-index',
-      enforce: 'post',
-      generateBundle(_, bundle) {
-        const page = bundle['phone-check.html']
-        if (!page) return
-        delete bundle['phone-check.html']
-        this.emitFile({ type: 'asset', fileName: 'index.html', source: page.source })
-      },
-    }],
-    publicDir: 'src/phone-check/static',
-    build: {
-      outDir: 'dist-phone-check',
-      emptyOutDir: true,
-      rollupOptions: { input: { phoneCheck: 'phone-check.html' } },
-    },
-  }),
+  ...(STANDALONE[mode] && standalone(STANDALONE[mode])),
   server: {
     port: webPort,
     strictPort: true,
