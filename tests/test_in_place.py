@@ -104,7 +104,10 @@ def test_export_in_place_replaces_numbers_and_trashes(archive, fake_trash):
     assert core.original_names["0001_img0.jpg"] == "img0.jpg"
     assert core.discarded == set()
     # Tags follow the file.
-    assert montage_tags.folder_tags(core.sidecar_folder, expected)["files"]["0001_img0.jpg"] == ["sunset"]
+    tagged = montage_tags.folder_tags(core.sidecar_folder, expected)["files"]
+    assert tagged["0001_img0.jpg"] == ["sunset"]
+    assert tagged["0002_img0__dup.jpg"] == ["sunset"], "the duplicate's tags came into the folder"
+    assert not (proj.state_dir("archive") / "media" / "montage.json").exists()
     data = json.loads(core.json_path.read_text())
     assert data["order"] == expected
     assert data["arrangements"] == {"original": expected}

@@ -223,7 +223,9 @@ def test_library_vocabulary_and_overrides(tmp_path, monkeypatch):
     assert montage_tags.library_vocabulary(tmp_path / "bad.json") == Counter()
 
     monkeypatch.delenv(montage_tags.LIBRARY_INDEX_ENV, raising=False)
-    assert montage_tags.library_index_path({}) == montage_tags.DEFAULT_LIBRARY_INDEX
+    monkeypatch.setenv("FPA_MONTAGE_ROOT", str(tmp_path / "no-montage"))
+    import montage_home
+    assert montage_tags.library_index_path({}) == montage_home.CACHE_INDEX
     assert montage_tags.library_index_path({"montage_index": str(index)}) == index
     assert montage_tags.library_index_path({"montage_index": ""}) is None
     monkeypatch.setenv(montage_tags.LIBRARY_INDEX_ENV, str(tmp_path / "env.json"))

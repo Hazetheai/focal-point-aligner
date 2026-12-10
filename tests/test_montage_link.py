@@ -103,6 +103,95 @@ def test_unreadable_media_sidecar_blocks_the_move(workset):
     _core(proj)  # opening the set still works (it only logs)
 
 
+def _dup_first(core):
+    core.navigate_to(0)
+    ok, err = core.duplicate_current()
+    assert ok, err
+    return core.image_files[1]
+
+
+def test_duplicate_tags_live_beside_the_duplicate(workset):
+    proj, folder = workset
+    core = _core(proj)
+    montage_tags.edit_tags(core.sidecar_folder, ["img0.jpg"], add=["beach"])
+    dup = _dup_first(core)
+    media = proj.state_dir("shoot") / "media"
+    assert dup.parent == media and dup.name == "img0__dup.jpg"
+    assert "img0__dup.jpg" not in json.loads((folder / "montage.json").read_text())["assets"]
+    assert json.loads((media / "montage.json").read_text())["assets"]["img0__dup.jpg"] == {"tags": ["beach"]}
+
+    # Edits on a mixed selection go to each file's own sidecar.
+    names = ["img0.jpg", "img0__dup.jpg"]
+    out = montage_tags.edit_tags_in(core.tag_groups(names), add=["dog"])
+    assert out == {"img0.jpg": ["beach", "dog"], "img0__dup.jpg": ["beach", "dog"]}
+    assert "img0__dup.jpg" not in json.loads((folder / "montage.json").read_text())["assets"]
+    info = montage_tags.folders_tags(core.tag_groups([p.name for p in core.image_files]))
+    assert info["available"] and info["files"]["img0__dup.jpg"] == ["beach", "dog"]
+
+    # A duplicate of the duplicate copies from beside the first one.
+    core.navigate_to(1)
+    ok, err = core.duplicate_current()
+    assert ok, err
+    second = json.loads((media / "montage.json").read_text())["assets"]
+    assert second["img0__dup__dup.jpg"] == {"tags": ["beach", "dog"]}
+
+
+def test_mixed_edit_is_all_or_nothing(workset):
+    proj, folder = workset
+    core = _core(proj)
+    _dup_first(core)
+    media = proj.state_dir("shoot") / "media"
+    (media / "montage.json").write_text("{ broken")
+    with pytest.raises(montage_tags.SidecarError):
+        montage_tags.edit_tags_in(core.tag_groups(["img1.jpg", "img0__dup.jpg"]), add=["x"])
+    assert not (folder / "montage.json").exists(), "the media folder's sidecar is not written either"
+    info = montage_tags.folders_tags(core.tag_groups([p.name for p in core.image_files]))
+    assert info["available"] is False and "montage.json" in info["error"]
+
+
+def test_stray_duplicate_tags_move_beside_the_duplicate(workset):
+    proj, folder = workset
+    core = _core(proj)
+    _dup_first(core)
+    media = proj.state_dir("shoot") / "media"
+    # What earlier versions wrote: the duplicate's entry in the media folder's sidecar.
+    (folder / "montage.json").write_text(json.dumps({
+        "_meta": {"format": "montage.sidecar", "version": 0},
+        "assets": {"img0.jpg": {"tags": ["beach"]},
+                   "img0__dup.jpg": {"tags": ["beach"], "note": "mine"}},
+    }))
+    (media / "montage.json").write_text(json.dumps({"assets": {"img0__dup.jpg": {"tags": ["old"]}}}))
+    _core(proj)
+    assert json.loads((folder / "montage.json").read_text())["assets"] == {"img0.jpg": {"tags": ["beach"]}}
+    moved = json.loads((media / "montage.json").read_text())["assets"]["img0__dup.jpg"]
+    assert moved == {"tags": ["beach", "old"], "note": "mine"}
+    before = (folder / "montage.json").read_text()
+    _core(proj)  # once: nothing left to move
+    assert (folder / "montage.json").read_text() == before
+
+
+def test_api_tags_follow_the_duplicate(workset, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import api.app as api_app
+
+    proj, folder = workset
+    monkeypatch.setattr(api_app, "PREFS_PATH", tmp_path / "config.json")
+    monkeypatch.setenv(montage_tags.LIBRARY_INDEX_ENV, "")
+    core = _core(proj)
+    _dup_first(core)
+    monkeypatch.setattr(api_app, "_session", core)
+    client = TestClient(api_app.app)
+    r = client.post("/tags", json={"files": ["img0.jpg", "img0__dup.jpg"], "add": ["sea"]})
+    assert r.status_code == 200, r.text
+    media = proj.state_dir("shoot") / "media"
+    assert json.loads((media / "montage.json").read_text())["assets"] == {"img0__dup.jpg": {"tags": ["sea"]}}
+    assert json.loads((folder / "montage.json").read_text())["assets"] == {"img0.jpg": {"tags": ["sea"]}}
+    data = client.get("/tags").json()
+    assert data["files"]["img0__dup.jpg"] == ["sea"] and data["vocabulary"] == {"sea": 2}
+    assert data["sidecar"] == str(folder / "montage.json")
+
+
 # ---------------------------------------------------------------- export record
 
 def test_export_writes_a_record_and_removes_stale_numbers(workset):
@@ -165,21 +254,55 @@ def test_sequence_name_is_montage_safe():
         assert ok.match(montage_link.sequence_name(raw)), raw
 
 
-def test_montage_root_lookup(tmp_path, monkeypatch):
-    root = tmp_path / "montage"
+def _montage(root: Path, index=None) -> Path:
     (root / "bridge").mkdir(parents=True)
     (root / "bridge" / "webui.py").write_text("")
-    (root / "library").mkdir()
+    if index is not None:
+        (root / "bridge" / "paths.py").write_text(f"import os\nINDEX = os.path.join({str(index)!r})\n")
+    return root
+
+
+def test_montage_root_lookup(tmp_path, monkeypatch):
+    import montage_home
+
+    root = _montage(tmp_path / "montage")
     monkeypatch.delenv("FPA_MONTAGE_ROOT", raising=False)
-    monkeypatch.delenv("FPA_MONTAGE_INDEX", raising=False)
-    # From the library index pref (two folders up).
-    assert montage_link.montage_root({"montage_index": str(root / "library" / "index.json")}) == root
-    # Explicit pref wins; a folder without bridge/webui.py is not Montage.
-    assert montage_link.montage_root({"montage_root": str(tmp_path)}) is None
+    monkeypatch.setattr(montage_home, "DEFAULT_HOME", tmp_path / "Dev" / "montage")
+    assert montage_link.montage_root({}) is None, "default ~/Dev/montage absent"
+    _montage(tmp_path / "Dev" / "montage")
+    assert montage_link.montage_root({}) == tmp_path / "Dev" / "montage"
+    # The montage_home pref wins (the older montage_root pref still works); a folder without
+    # bridge/webui.py is not Montage.
+    assert montage_link.montage_root({"montage_home": str(root)}) == root
+    assert montage_link.montage_root({"montage_root": str(root)}) == root
+    assert montage_link.montage_root({"montage_home": str(tmp_path)}) is None
+    assert montage_link.montage_root({"montage_home": ""}) is None
     monkeypatch.setenv("FPA_MONTAGE_ROOT", str(root))
-    assert montage_link.montage_root({"montage_root": str(tmp_path)}) == root
+    assert montage_link.montage_root({"montage_home": str(tmp_path)}) == root
     monkeypatch.setenv("FPA_MONTAGE_ROOT", "")
     assert montage_link.montage_root({}) is None
+
+
+def test_library_index_comes_from_montage_paths(tmp_path, monkeypatch):
+    import montage_home
+
+    monkeypatch.delenv("FPA_MONTAGE_INDEX", raising=False)
+    monkeypatch.delenv("FPA_MONTAGE_ROOT", raising=False)
+    index = tmp_path / "cache" / "library" / "index.json"
+    root = _montage(tmp_path / "montage", index=index)
+    prefs = {"montage_home": str(root)}
+    assert montage_tags.library_index_path(prefs) == index
+    # Without paths.py (or with a broken one): the cache default.
+    other = _montage(tmp_path / "old")
+    assert montage_tags.library_index_path({"montage_home": str(other)}) == montage_home.CACHE_INDEX
+    (other / "bridge" / "paths.py").write_text("raise RuntimeError('nope')\n")
+    assert montage_tags.library_index_path({"montage_home": str(other)}) == montage_home.CACHE_INDEX
+    # bridge/ never lands on sys.path.
+    import sys
+    assert not any(str(p).startswith(str(tmp_path)) for p in sys.path)
+    # The montage_index pref / env still override.
+    assert montage_tags.library_index_path({**prefs, "montage_index": str(tmp_path / "x.json")}) == tmp_path / "x.json"
+    assert montage_tags.library_index_path({**prefs, "montage_index": ""}) is None
 
 
 def test_folder_for_picks_what_montage_can_link(tmp_path):

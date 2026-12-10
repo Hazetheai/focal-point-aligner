@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
+import montage_home
 import montage_link
 import tags as montage_tags
 from aligner_core import DEFAULT_MAX_ZOOM, FocalPointAlignerCore
@@ -507,6 +508,18 @@ def diagnostics():
             add("workdir", "Working directory", "ok", wd)
 
     try:
+        home = montage_home.home(prefs)
+        root = montage_link.montage_root(prefs)
+        if root is not None:
+            add("montage_home", "Montage", "ok", str(root))
+        else:
+            add("montage_home", "Montage", "ok",
+                "Not found (optional)" + (f": nothing at {home}" if home else ": turned off"),
+                "Open in Montage appears once Montage is in ~/Dev/montage, or set montage_home in the prefs.")
+    except Exception as e:  # noqa: BLE001
+        add("montage_home", "Montage", "warn", str(e))
+
+    try:
         index = montage_tags.library_index_path(prefs)
         if index is None:
             add("montage", "Montage tag suggestions", "ok", "Turned off")
@@ -917,7 +930,7 @@ def get_tags():
     and a vocabulary (tag -> count) from this folder plus Montage's library index."""
     core = _core()
     folder = Path(core.sidecar_folder)
-    info = montage_tags.folder_tags(folder, [p.name for p in core.image_files])
+    info = montage_tags.folders_tags(core.tag_groups([p.name for p in core.image_files]))
     library = montage_tags.library_vocabulary(montage_tags.library_index_path(load_prefs()))
     info["vocabulary"] = montage_tags.vocabulary(info, library)
     info["sidecar"] = str(montage_tags.sidecar_path(folder))
@@ -936,7 +949,8 @@ def post_tags(body: TagsBody):
     if unknown:
         raise HTTPException(400, f"Not in this session: {', '.join(unknown[:5])}")
     try:
-        files = montage_tags.edit_tags(core.sidecar_folder, body.files, body.add, body.remove)
+        files = montage_tags.edit_tags_in(
+            {f: n for f, n in core.tag_groups(body.files).items() if n}, body.add, body.remove)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     except montage_tags.SidecarError as e:
@@ -969,7 +983,7 @@ def montage_open(body: MontageOpenBody = MontageOpenBody()):
     core = _core()
     root = montage_link.montage_root(load_prefs())
     if root is None:
-        raise HTTPException(404, "Montage is not on this computer (set montage_root in the prefs)")
+        raise HTTPException(404, "Montage is not on this computer (set montage_home in the prefs; default ~/Dev/montage)")
     port = montage_link.find_webui(root)
     started = False
     if port is None:

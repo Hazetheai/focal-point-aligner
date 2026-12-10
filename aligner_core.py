@@ -1276,6 +1276,7 @@ class FocalPointAlignerCore:
                     logger.info(f"Tags moved from {self.state_folder} into {self.input_folder}/montage.json")
             except (montage_tags.SidecarError, OSError) as e:
                 logger.warning(f"Tags not moved to the media folder: {e}")
+            self._move_stray_tags()
         
         default_output = self.input_folder.parent / f"{self.input_folder.name}_aligned"
         self.output_folder = Path(config.get('output_folder', default_output))
@@ -2652,7 +2653,8 @@ class FocalPointAlignerCore:
             return False, f"Could not copy image: {e}"
         # Montage sidecar: the copy gets the source's tags (Resolve sync state excluded).
         try:
-            montage_tags.copy_key(self.sidecar_folder, src.name, dest.name)
+            montage_tags.copy_key(self.tag_folder(src), src.name, dest.name,
+                                  dst_folder=self.tag_folder(dest))
         except montage_tags.SidecarError as e:
             logger.warning(f"montage.json tags not copied to {dest.name}: {e}")
 
@@ -3117,6 +3119,39 @@ class FocalPointAlignerCore:
         except (OSError, ValueError):
             return False
 
+    def tag_folder(self, path: Path) -> Path:
+        """Where a file's Montage tags live: the sidecar beside the file. Duplicates and split
+        parts in the state folder's media/ have their own; everything else uses the media
+        folder's (``sidecar_folder``)."""
+        return self.extra_media_folder if self._is_own_media(Path(path)) else self.sidecar_folder
+
+    def tag_groups(self, names) -> dict:
+        """``{tag folder: [names]}`` for session file names, the media folder first."""
+        by_name = {p.name: p for p in self.image_files}
+        groups = {self.sidecar_folder: []}
+        for n in names:
+            path = by_name.get(n)
+            folder = self.tag_folder(path) if path is not None else self.sidecar_folder
+            groups.setdefault(folder, []).append(n)
+        return groups
+
+    def _move_stray_tags(self):
+        """Up to v0.7 a duplicate's tags were written into the media folder's montage.json
+        although the file is in the state folder's media/: move those entries beside it."""
+        folder = self.extra_media_folder
+        if not folder.is_dir():
+            return
+        names = [f.name for f in folder.iterdir()
+                 if f.suffix.lower() in MEDIA_EXTENSIONS
+                 and not (self.input_folder / f.name).exists()]
+        try:
+            moved = montage_tags.move_keys(self.sidecar_folder, folder, names)
+        except (montage_tags.SidecarError, OSError) as e:
+            logger.warning(f"Duplicate tags not moved to {folder}: {e}")
+            return
+        if moved:
+            logger.info(f"Tags of {len(moved)} duplicate(s) moved to {folder}/montage.json")
+
     def export_in_place(self, orientation="landscape", progress_callback=None, trash=None):
         """Replace the media in input_folder with their aligned export, in the current order.
 
@@ -3283,6 +3318,11 @@ class FocalPointAlignerCore:
         tmp = self.json_path.with_name(f".{self.json_path.name}.tmp{os.getpid()}-inplace")
         tmp.write_text(json.dumps(out, indent=2))
         tmp.replace(self.json_path)
+        try:  # duplicates kept from the state folder now live in the media folder
+            own = [old.name for old in old_files if self._is_own_media(old)]
+            montage_tags.move_keys(self.extra_media_folder, self.sidecar_folder, own)
+        except (montage_tags.SidecarError, OSError) as e:
+            logger.warning(f"Duplicate tags not moved into the folder: {e}")
         try:
             montage_tags.rename_keys(self.sidecar_folder, renames)
         except montage_tags.SidecarError as e:

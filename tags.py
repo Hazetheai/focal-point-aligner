@@ -1,6 +1,6 @@
 """Montage tags: read and edit the ``montage.json`` sidecar beside the media.
 
-Montage (the TouchDesigner player in ``toolkit/montage``) builds its media library from
+Montage (the TouchDesigner player in ``~/Dev/montage``) builds its media library from
 one ``montage.json`` per media folder. Its scanner and CLI tagger are
 ``bridge/library.py`` there; this module writes the same file so tags added while
 aligning reach Montage (and from there Resolve).
@@ -33,6 +33,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Iterable, Optional
 
+import montage_home
+
 logger = logging.getLogger(__name__)
 
 SIDECAR = "montage.json"
@@ -43,10 +45,6 @@ SF_DATALESS = 0x40000000  # macOS st_flags: content not on disk (cloud placehold
 # the default; an empty value turns the library vocabulary off.
 LIBRARY_INDEX_ENV = "FPA_MONTAGE_INDEX"
 LIBRARY_INDEX_PREF = "montage_index"
-DEFAULT_LIBRARY_INDEX = (
-    Path.home() / "Library" / "CloudStorage" / "Dropbox" / "_software" / "touchdesigner"
-    / "toolkit" / "montage" / "library" / "index.json"
-)
 # Derived index tags that are not worth suggesting (``kind:image`` etc. contain ':').
 LIBRARY_SKIP = {"offline", "discarded"}
 
@@ -219,6 +217,35 @@ def edit_tags(folder, filenames: Iterable[str], add: Iterable = (), remove: Iter
     return result
 
 
+def folders_tags(groups: dict) -> dict:
+    """``folder_tags`` over several folders (``{folder: [names]}``; the first one is the media
+    folder, whose folder tags are shown). Files kept elsewhere (the Aligner's duplicates and
+    split parts) have their own sidecar beside them. Unavailable when any sidecar is."""
+    items = list(groups.items())
+    if not items:
+        return {"available": True, "error": None, "folder_tags": [], "files": {}}
+    info = folder_tags(*items[0])
+    for folder, names in items[1:]:
+        more = folder_tags(folder, names)
+        info["files"].update(more["files"])
+        if not more["available"] and info["available"]:
+            info["available"], info["error"] = False, more["error"]
+    return info
+
+
+def edit_tags_in(groups: dict, add: Iterable = (), remove: Iterable = ()) -> dict:
+    """``edit_tags`` over several folders (``{folder: [names]}``). All or nothing: every
+    sidecar is checked and the tags parsed before the first one is written."""
+    parse_tags(add)
+    with _lock:
+        for folder in groups:
+            read_sidecar(folder)
+        out = {}
+        for folder, names in groups.items():
+            out.update(edit_tags(folder, names, add, remove))
+        return out
+
+
 def check_sidecar(folder) -> None:
     """Raise SidecarError when the folder has a sidecar that cannot be read (callers about to
     rename files check this first, so tags are never left on the old names)."""
@@ -239,39 +266,82 @@ def rename_keys(folder, renames: dict) -> bool:
         for old, new in renames.items():
             if old == new or old not in assets:
                 continue
-            moved = assets.pop(old)
-            existing = assets.get(new)
-            if isinstance(existing, dict) and isinstance(moved, dict):
-                merged = {**existing, **moved}
-                tags = set(_entry_tags(existing)) | set(_entry_tags(moved))
-                if tags:
-                    merged["tags"] = sorted(tags)
-                moved = merged
-            assets[new] = moved
+            assets[new] = _merge_entry(assets.get(new), assets.pop(old))
             changed = True
         if changed:
             write_sidecar(folder, sc)
         return changed
 
 
-def copy_key(folder, src: str, dst: str) -> bool:
+def copy_key(folder, src: str, dst: str, dst_folder=None) -> bool:
     """Give a duplicated file its source's sidecar entry (tags, sound, relations...), without
-    the Resolve sync state. Returns True when the file changed."""
+    the Resolve sync state. ``dst_folder`` (default ``folder``) is where the copy lives: its
+    entry goes into that folder's sidecar. Returns True when a file changed."""
+    dst_folder = Path(dst_folder) if dst_folder is not None else Path(folder)
     if not sidecar_path(folder).exists():
         return False
     with _lock:
         sc = read_sidecar(folder)
-        assets = sc.get("assets") or {}
-        entry = assets.get(src)
+        entry = (sc.get("assets") or {}).get(src)
         if not isinstance(entry, dict):
             return False
         new = {k: copy.deepcopy(v) for k, v in entry.items() if k not in RESOLVE_KEYS}
-        if not new or assets.get(dst) == new:
+        if not new:
+            return False
+        same = sidecar_path(dst_folder).resolve() == sidecar_path(folder).resolve()
+        out = sc if same else (read_sidecar(dst_folder) if sidecar_path(dst_folder).exists() else {})
+        assets = out.get("assets") or {}
+        if assets.get(dst) == new:
             return False
         assets[dst] = new
-        sc["assets"] = assets
-        write_sidecar(folder, sc)
+        out.setdefault("_meta", dict(SIDECAR_META))
+        out["assets"] = assets
+        write_sidecar(dst_folder, out)
         return True
+
+
+def _merge_entry(existing, moved):
+    """``moved`` over ``existing``, tags united (a rename or move onto a name with an entry)."""
+    if isinstance(existing, dict) and isinstance(moved, dict):
+        merged = {**existing, **moved}
+        tags = set(_entry_tags(existing)) | set(_entry_tags(moved))
+        if tags:
+            merged["tags"] = sorted(tags)
+        return merged
+    return moved
+
+
+def move_keys(src_folder, dst_folder, names: Iterable[str]) -> list:
+    """Move the entries of ``names`` from ``src_folder``'s sidecar into ``dst_folder``'s (the
+    files moved, or their entries were written to the wrong folder). An entry already in the
+    destination merges (tags united). The source file is removed when nothing is left in it.
+    Returns the names moved. Raises SidecarError when either file cannot be read (nothing is
+    changed then)."""
+    names = list(dict.fromkeys(names))
+    if not names or not sidecar_path(src_folder).exists():
+        return []
+    if sidecar_path(src_folder).resolve() == sidecar_path(dst_folder).resolve():
+        return []
+    with _lock:
+        src = read_sidecar(src_folder)
+        src_assets = src.get("assets") or {}
+        moving = [n for n in names if n in src_assets]
+        if not moving:
+            return []
+        dst = read_sidecar(dst_folder) if sidecar_path(dst_folder).exists() else {}
+        dst.setdefault("_meta", dict(SIDECAR_META))
+        dst_assets = dst.get("assets") or {}
+        for n in moving:
+            dst_assets[n] = _merge_entry(dst_assets.get(n), src_assets.pop(n))
+        dst["assets"] = dst_assets
+        write_sidecar(dst_folder, dst)
+        src["assets"] = src_assets
+        rest = {k: v for k, v in src.items() if k not in ("_meta", "assets")}
+        if not src_assets and not rest:
+            sidecar_path(src_folder).unlink()
+        else:
+            write_sidecar(src_folder, src)
+        return moving
 
 
 def move_sidecar(src_folder, dst_folder) -> str:
@@ -316,14 +386,15 @@ def move_sidecar(src_folder, dst_folder) -> str:
 # ---------------------------------------------------------------- vocabulary
 
 def library_index_path(prefs: Optional[dict] = None) -> Optional[Path]:
-    """Montage's library index: $FPA_MONTAGE_INDEX, else the ``montage_index`` pref, else the
-    default. None when set to an empty value."""
+    """Montage's library index: $FPA_MONTAGE_INDEX, else the ``montage_index`` pref, else
+    where Montage says it is (``montage_home.index_path``: its ``bridge/paths.py``, else
+    ``~/Library/Caches/Montage/library/index.json``). None when set to an empty value."""
     if LIBRARY_INDEX_ENV in os.environ:
         value = os.environ[LIBRARY_INDEX_ENV].strip()
     elif prefs and LIBRARY_INDEX_PREF in prefs:
         value = str(prefs.get(LIBRARY_INDEX_PREF) or "").strip()
     else:
-        return DEFAULT_LIBRARY_INDEX
+        return montage_home.index_path(prefs)
     return Path(value).expanduser() if value else None
 
 

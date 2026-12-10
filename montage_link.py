@@ -5,9 +5,8 @@ Make form filled in from the URL: ``#/make/cut?folder=…&arrangement=…&use=�
 (its RouteForm takes any field of the route as a parameter). Nothing here changes Montage;
 when it is not installed the Aligner simply shows no Montage button.
 
-Where Montage is: $FPA_MONTAGE_ROOT, else the ``montage_root`` pref, else two folders up
-from Montage's library index (``tags.library_index_path``), when that folder holds
-``bridge/webui.py``.
+Where Montage is: ``montage_home.home`` ($FPA_MONTAGE_ROOT, else the ``montage_home`` pref,
+else ``~/Dev/montage``), when that folder holds ``bridge/webui.py``.
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlencode
 
-import tags as montage_tags
+import montage_home
 
 WEBUI = Path("bridge") / "webui.py"
 PORTS = range(9890, 9900)
@@ -32,23 +31,9 @@ _NAME_BAD = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
 def montage_root(prefs: Optional[dict] = None) -> Optional[Path]:
-    prefs = prefs or {}
-    candidates = []
-    env = os.environ.get("FPA_MONTAGE_ROOT")
-    if env is not None:
-        candidates.append(env)
-    elif prefs.get("montage_root"):
-        candidates.append(prefs["montage_root"])
-    else:
-        index = montage_tags.library_index_path(prefs)
-        if index is not None:
-            candidates.append(str(Path(index).parent.parent))
-    for c in candidates:
-        if not c:
-            continue
-        root = Path(c).expanduser()
-        if (root / WEBUI).is_file():
-            return root
+    root = montage_home.home(prefs)
+    if root is not None and (root / WEBUI).is_file():
+        return root
     return None
 
 
