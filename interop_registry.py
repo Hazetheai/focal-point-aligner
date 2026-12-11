@@ -135,7 +135,15 @@ def write_entry(entry, directory=None):
 		with os.fdopen(fd, 'w', encoding='utf-8') as f:
 			json.dump(entry, f, indent=1, ensure_ascii=False)
 			f.write('\n')
-		os.replace(tmp, path)
+		for attempt in range(20):   # Windows: Dropbox (or a reader) can hold the file for a moment
+			try:
+				os.replace(tmp, path)
+				break
+			except PermissionError:
+				if attempt == 19:
+					raise
+				import time
+				time.sleep(0.25)
 	finally:
 		if os.path.exists(tmp):
 			os.remove(tmp)
