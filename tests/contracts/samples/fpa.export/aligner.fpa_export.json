@@ -1,0 +1,62 @@
+{
+ "_meta": {
+  "format": "fpa.export",
+  "version": 1,
+  "exported": "2026-12-11T13:49:18",
+  "written_by": "Focal Point Aligner 0.6.2",
+  "written_at": "2026-12-11T13:49:18+01:00"
+ },
+ "source_folder": "/Users/jakeriordan/Library/CloudStorage/Dropbox/Visual/02_processed/collections/poly_tunnels/picks",
+ "source_folder_rel": "../02_processed/collections/poly_tunnels/picks",
+ "source_folder_dropbox": "dropbox://Visual/02_processed/collections/poly_tunnels/picks",
+ "focal_points": "/Users/jakeriordan/Library/CloudStorage/Dropbox/Visual/02_processed/collections/poly_tunnels/picks/focal_points.json",
+ "focal_points_rel": "../02_processed/collections/poly_tunnels/picks/focal_points.json",
+ "focal_points_dropbox": "dropbox://Visual/02_processed/collections/poly_tunnels/picks/focal_points.json",
+ "target_width": 1920,
+ "target_height": 1080,
+ "orientation": "landscape",
+ "arrangement": "original",
+ "order": [
+  "tunnel_dawn.jpg",
+  "tunnel_mist.jpg",
+  "tunnel_wide.jpg",
+  "walk.mp4"
+ ],
+ "content_hash": "sha256:ddccea9c743fc2c7d25a249f8ec2e24839a493deb51facf1be1740e8302970db",
+ "files": [
+  {
+   "file": "0000.jpg",
+   "index": 0,
+   "source": "tunnel_dawn.jpg",
+   "source_path": "/Users/jakeriordan/Library/CloudStorage/Dropbox/Visual/02_processed/collections/poly_tunnels/picks/tunnel_dawn.jpg",
+   "source_path_rel": "../02_processed/collections/poly_tunnels/picks/tunnel_dawn.jpg",
+   "source_path_dropbox": "dropbox://Visual/02_processed/collections/poly_tunnels/picks/tunnel_dawn.jpg",
+   "kind": "image",
+   "framing": "fill",
+   "hold_frames": 48
+  },
+  {
+   "file": "0001.jpg",
+   "index": 1,
+   "source": "tunnel_mist.jpg",
+   "source_path": "/Users/jakeriordan/Library/CloudStorage/Dropbox/Visual/02_processed/collections/poly_tunnels/picks/tunnel_mist.jpg",
+   "source_path_rel": "../02_processed/collections/poly_tunnels/picks/tunnel_mist.jpg",
+   "source_path_dropbox": "dropbox://Visual/02_processed/collections/poly_tunnels/picks/tunnel_mist.jpg",
+   "kind": "image",
+   "framing": "place"
+  },
+  {
+   "file": "0002.mp4",
+   "index": 3,
+   "source": "walk.mp4",
+   "source_path": "/Users/jakeriordan/Library/CloudStorage/Dropbox/Visual/02_processed/collections/poly_tunnels/picks/walk.mp4",
+   "source_path_rel": "../02_processed/collections/poly_tunnels/picks/walk.mp4",
+   "source_path_dropbox": "dropbox://Visual/02_processed/collections/poly_tunnels/picks/walk.mp4",
+   "kind": "video",
+   "framing": "fill",
+   "in_frame": 2,
+   "out_frame": 27,
+   "fps": 30.0
+  }
+ ]
+}

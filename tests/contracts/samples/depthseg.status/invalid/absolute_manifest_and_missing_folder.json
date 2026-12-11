@@ -1,0 +1,24 @@
+{
+ "format": "depthseg.status",
+ "version": 1,
+ "app": "DepthSeg Studio",
+ "app_version": "0.12.2",
+ "deliveries": [
+  {
+   "collection": "lubecker_str_studio",
+   "clip": "lubecker_str_studio \u00b7 photos test 7",
+   "folder": "lubecker_str_studio/lubecker_str_studio",
+   "manifest": "C:\\Users\\jrior\\Dropbox\\Visual\\x\\depthseg_manifest.json",
+   "written_by": "DepthSeg Studio 0.12.1",
+   "written_at": "2026-12-11T12:07:11+01:00"
+  },
+  {
+   "collection": "poly_tunnels",
+   "clip": "Poly Tunnels 3",
+   "manifest": "dropbox://Visual/02_processed/collections/poly_tunnels/Poly_Tunnels_3/depthseg_manifest.json",
+   "written_by": "DepthSeg Studio 0.12.1",
+   "written_at": "2026-12-11T12:06:28+01:00"
+  }
+ ],
+ "updated": "2026-12-11T12:48:42+01:00"
+}

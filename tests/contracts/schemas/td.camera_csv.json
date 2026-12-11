@@ -1,0 +1,30 @@
+{
+ "id": "td.camera_csv",
+ "version": 1,
+ "title": "td.camera_csv v1: camera.csv of a DepthSeg TouchDesigner package (one row per recorded frame)",
+ "description": "Written by DepthSeg (td_export.py camera path, scene_export.camera_rows, package_refresh.fix_camera). Read by the DepthSeg package in TouchDesigner (td_setup.py: camera_path Lookup CHOP, cam_animator, the clip pack), the Animator's reference camera_keys, Montage (bridge/camera_path.py Path.from_csv) and DepthSeg itself (focal.py, camera_path.read_td_csv). Readers look columns up by name; the Animator's and DepthSeg's readers turn every cell into a float. Not a JSON Schema: contract_check.py reads this form.",
+ "encoding": "utf-8",
+ "delimiter": ",",
+ "line_terminator": "\r\n",
+ "header": true,
+ "columns_in_order": true,
+ "extra_columns": "allowed after the last column, numbers only (every cell of every column must parse as a float)",
+ "min_rows": 2,
+ "columns": [
+  {"name": "frame", "type": "integer", "minimum": 0, "unit": "frame index of the package's videos", "increasing": true},
+  {"name": "t", "type": "number", "minimum": 0, "unit": "seconds from the package's first frame (frame / fps)", "increasing": true},
+  {"name": "tx", "type": "number", "unit": "TouchDesigner units (metres when the depth is metric), +X right"},
+  {"name": "ty", "type": "number", "unit": "TouchDesigner units, +Y up"},
+  {"name": "tz", "type": "number", "unit": "TouchDesigner units; the camera looks down -Z"},
+  {"name": "rx", "type": "number", "unit": "degrees, R = Rz * Ry * Rx (TouchDesigner's xyz rotate order), continuous from row to row"},
+  {"name": "ry", "type": "number", "unit": "degrees"},
+  {"name": "rz", "type": "number", "unit": "degrees"},
+  {"name": "fov_h", "type": "number", "exclusiveMinimum": 0, "maximum": 360, "unit": "degrees, horizontal field of view"},
+  {"name": "fov_v", "type": "number", "exclusiveMinimum": 0, "maximum": 180, "unit": "degrees, vertical field of view"},
+  {"name": "focal_mm", "type": "number", "exclusiveMinimum": 0, "unit": "millimetres (for aperture_mm)"},
+  {"name": "aperture_mm", "type": "number", "exclusiveMinimum": 0, "unit": "millimetres, horizontal film aperture (36)"},
+  {"name": "near", "type": "number", "exclusiveMinimum": 0, "unit": "TouchDesigner units, near clip plane"},
+  {"name": "far", "type": "number", "exclusiveMinimum": 0, "unit": "TouchDesigner units, far clip plane"}
+ ],
+ "strict_max_rotation_step_deg": 180
+}

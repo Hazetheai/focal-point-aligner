@@ -1,0 +1,44 @@
+{
+ "id": "animator",
+ "name": "Animator",
+ "version": "0.2.2",
+ "machine": "mac",
+ "release": [
+  "dropbox://_software/touchdesigner/components/Animations/Animator.tox"
+ ],
+ "docs": "https://app.notion.com/p/2c370fd91edd80ab9b2ef4dc2d373da0",
+ "produces": {
+  "animator.clips": "1"
+ },
+ "consumes": {
+  "animator.clips": [
+   1
+  ],
+  "abl.bus": [
+   1,
+   1
+  ],
+  "td.camera_csv": [
+   1,
+   1
+  ]
+ },
+ "checked_with": {
+  "depthseg": "0.12.2",
+  "abl_hub": "0.2.2",
+  "montage": "0.17.5"
+ },
+ "changes": [
+  {
+   "version": "0.2.1",
+   "for_others": "Clip pack prefix is the results folder name (<clip>_)."
+  },
+  {
+   "version": "0.2.2",
+   "for_others": "Pulls clip packs itself: any COMP holding an animator_clips DAT under the Target Root (a DepthSeg package) is imported within 10 s and re-imported when it changes (Setup > Watch For Clip Packs; waits while clips play). DepthSeg's Send to Animator is no longer needed; the pack's optional top-level 'prefix' names the clips. Hub bus channels are offered as mod sources in the editor. About page shows the tools registry."
+  }
+ ],
+ "format": "interop.tool",
+ "format_version": 1,
+ "released_at": "2026-12-11T12:28:29+01:00"
+}

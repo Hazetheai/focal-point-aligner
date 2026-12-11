@@ -1,0 +1,94 @@
+{
+ "_meta": {
+  "version": "3.0",
+  "target_width": 1920,
+  "target_height": 1080,
+  "written_by": "Focal Point Aligner 0.6.2",
+  "written_at": "2026-12-11T13:49:19+01:00"
+ },
+ "current_idx": 3,
+ "order": [
+  "tunnel_dawn.jpg",
+  "tunnel_mist.jpg",
+  "tunnel_wide.jpg",
+  "walk.mp4"
+ ],
+ "tunnel_dawn.jpg": {
+  "timestamp": "2026-12-11T13:49:19.091754",
+  "focal_x": 1210.5,
+  "focal_y": 488.0,
+  "original_width": 1920,
+  "original_height": 1080,
+  "auto_center": false,
+  "crop_scale": 1.25,
+  "flip_h": false,
+  "flip_v": false,
+  "hold_frames": 48
+ },
+ "tunnel_mist.jpg": {
+  "timestamp": "2026-12-11T13:49:19.091834",
+  "focal_x": 540.0,
+  "focal_y": 600.0,
+  "original_width": 1080,
+  "original_height": 1350,
+  "auto_center": false,
+  "crop_scale": 1.0,
+  "flip_h": false,
+  "flip_v": false,
+  "framing": "place",
+  "place_x": 0.25,
+  "place_y": 0.5
+ },
+ "walk.mp4": {
+  "timestamp": "2026-12-11T13:49:19.091932",
+  "focal_x": 700.0,
+  "focal_y": 380.0,
+  "original_width": 1280,
+  "original_height": 720,
+  "auto_center": false,
+  "crop_scale": 1.1,
+  "flip_h": false,
+  "flip_v": false,
+  "media_kind": "video",
+  "in_frame": 2,
+  "out_frame": 27,
+  "work_frame": 20,
+  "fps": 30.0,
+  "frame_count": 30,
+  "keyframes": [
+   {
+    "frame": 2,
+    "focal_x": 640.0,
+    "focal_y": 360.0,
+    "crop_scale": 1.0,
+    "ease": "ease-in-out"
+   },
+   {
+    "frame": 20,
+    "focal_x": 700.0,
+    "focal_y": 380.0,
+    "crop_scale": 1.1,
+    "ease": "ease-in-out"
+   },
+   {
+    "frame": 27,
+    "focal_x": 640.0,
+    "focal_y": 360.0,
+    "crop_scale": 1.0,
+    "ease": "ease-in-out"
+   }
+  ]
+ },
+ "discarded": [
+  "tunnel_wide.jpg"
+ ],
+ "arrangements": {
+  "original": [
+   "tunnel_dawn.jpg",
+   "tunnel_mist.jpg",
+   "tunnel_wide.jpg",
+   "walk.mp4"
+  ]
+ },
+ "arrangement_active": "original"
+}

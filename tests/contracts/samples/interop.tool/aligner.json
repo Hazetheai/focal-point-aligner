@@ -1,0 +1,46 @@
+{
+ "id": "aligner",
+ "name": "Focal Point Aligner",
+ "version": "0.6.2",
+ "machine": "mac",
+ "release": [
+  "~/Dev/image_toolkit/FocalPointAligner"
+ ],
+ "docs": "https://app.notion.com/p/36570fd91edd80208551e8f8879d0da7",
+ "produces": {
+  "fpa.focal": 2,
+  "fpa.export": 1,
+  "montage.sidecar": 0
+ },
+ "consumes": {
+  "fpa.focal": [
+   2,
+   2
+  ],
+  "depthseg.manifest": [
+   1,
+   1
+  ],
+  "montage.sidecar": [
+   0,
+   0
+  ]
+ },
+ "checked_with": {
+  "depthseg": "0.12.2",
+  "montage": "0.17.5"
+ },
+ "changes": [
+  {
+   "version": "0.6.2",
+   "for_others": "focal_points.json, fpa_export.json and montage.json now carry _meta.written_by (\"Focal Point Aligner 0.6.2\") and _meta.written_at; next to each absolute path, focal_points.json (_meta.source_folder) and fpa_export.json (source_folder, focal_points, files[].source_path) add <key>_rel (relative to the file) and <key>_dropbox (dropbox://...) forms, and fpa_export.json a content_hash, so read relative first, then dropbox://, then absolute; a focal_points.json another tool changes while a set is open is merged on save (its entries and _keys are kept) instead of overwritten, and working copies refresh from a changed source focal_points.json."
+  },
+  {
+   "version": "0.6.1",
+   "for_others": "focal_points.json keeps keys other tools wrote (_depthseg_focus); folders leave out DepthSeg data files; AutoArrange Depth sorts near to far correctly."
+  }
+ ],
+ "format": "interop.tool",
+ "format_version": 1,
+ "released_at": "2026-12-11T12:22:40+01:00"
+}

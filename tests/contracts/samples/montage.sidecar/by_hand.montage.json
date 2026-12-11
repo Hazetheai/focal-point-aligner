@@ -1,0 +1,48 @@
+{
+ "_meta": {
+  "format": "montage.sidecar",
+  "version": 0
+ },
+ "tags": [
+  "hands",
+  "praying"
+ ],
+ "assets": {
+  "hands_01.mp4": {
+   "tags": [
+    "close_up"
+   ],
+   "sound": "own",
+   "thread": "hands",
+   "note": "use the first 2 s",
+   "relations": {
+    "rhymes_with": [
+     "hands_02.jpg"
+    ],
+    "answers": [
+     "../faces/face_03.jpg"
+    ]
+   }
+  },
+  "hands_02.jpg": {
+   "tags": [
+    "still"
+   ],
+   "sound": {
+    "ableton": "Drums | 3",
+    "until": "cut",
+    "gain": "-6dB",
+    "fade": 4
+   },
+   "relations": [
+    "hands_01.mp4"
+   ]
+  },
+  "hands_03.jpg": {
+   "sound": "sounds/bell.wav",
+   "resolve": {
+    "clip": "hands_03"
+   }
+  }
+ }
+}

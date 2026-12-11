@@ -1,0 +1,30 @@
+{
+ "name": "ABL Hub",
+ "version": "0.2.2",
+ "machine": "linux",
+ "release": [
+  "dropbox://_software/touchdesigner/components/TD_Ableton/ABL_Hub.tox"
+ ],
+ "produces": {
+  "abl.bus": 1
+ },
+ "consumes": {},
+ "checked_with": {
+  "animator": "0.2.2",
+  "montage": "0.17.5"
+ },
+ "changes": [
+  {
+   "version": "0.2.1",
+   "for_others": "A renamed Hub keeps its Animator modulations; every COMP tagged animator is served."
+  },
+  {
+   "version": "0.2.2",
+   "for_others": "Learn reaches Animator clips: Learn, then Play or Launch on a clip (or the Animator's Clip/Play) adds a 'hub' row to that Animator's Ableton_Adapter triggers, so the Live clip or channel launches the Animator clip. About page shows the tools registry (Other Tools)."
+  }
+ ],
+ "format": "interop.tool",
+ "format_version": 1,
+ "released_at": "2026-12-11T12:31:53+01:00",
+ "docs": "https://app.notion.com/p/43370fd91edd8100b64acd1c5ae5e091"
+}

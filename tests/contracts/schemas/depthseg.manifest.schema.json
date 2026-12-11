@@ -1,0 +1,92 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "depthseg.manifest",
+ "title": "depthseg.manifest v1: depthseg_manifest.json at the top of a DepthSeg results folder",
+ "description": "Written by DepthSeg Studio (manifest.py build/write). Read by Montage (bridge/depthseg.py, MontageEngine.paired), the Aligner (data_files.py), the DepthSeg Loader and Interop (written_at / written_by). Paths are relative to the results folder, '/' separated; '#' runs stand for a frame number.",
+ "type": "object",
+ "required": ["format", "version", "written_by", "written_at", "main", "assets"],
+ "properties": {
+  "format": {"const": "depthseg.manifest"},
+  "version": {"const": 1},
+  "written_by": {"$ref": "#/$defs/written_by"},
+  "written_at": {"$ref": "#/$defs/datetime"},
+  "job": {
+   "type": "object",
+   "properties": {
+    "id": {"type": "string"},
+    "name": {"type": "string"},
+    "collection": {"type": "string", "description": "a name, not a tag: readers lowercase it and turn spaces into '_'"},
+    "collection_folder": {"type": "string"},
+    "tags": {"type": "array", "items": {"type": "string"}},
+    "app_version": {"type": "string"}
+   }
+  },
+  "source": {
+   "type": "object",
+   "properties": {
+    "file": {"type": ["string", "null"]},
+    "path": {"anyOf": [{"$ref": "#/$defs/dropbox"}, {"type": "string"}, {"type": "null"}]},
+    "projection": {"type": ["string", "null"]},
+    "fps": {"type": ["number", "null"]},
+    "duration_s": {"type": ["number", "null"]}
+   }
+  },
+  "time": {
+   "type": "object",
+   "properties": {
+    "fps": {"type": ["number", "null"], "exclusiveMinimum": 0},
+    "frames": {"type": ["integer", "null"], "minimum": 0},
+    "start_s": {"type": "number"},
+    "note": {"type": "string"}
+   }
+  },
+  "main": {
+   "description": "the clip every 'pairs: main' asset has the frames of (a video), or a photo set's photo sequence pattern; null when there is neither",
+   "anyOf": [{"$ref": "#/$defs/relpath"}, {"type": "null"}]
+  },
+  "world": {
+   "type": ["object", "null"],
+   "properties": {
+    "cameras": {"anyOf": [{"$ref": "#/$defs/relpath"}, {"type": "null"}]},
+    "convention": {"type": ["string", "null"]},
+    "units": {"type": "string"},
+    "touchdesigner_space": {"type": ["string", "null"]}
+   }
+  },
+  "same_as": {
+   "description": "byte-identical copies left out of the folder: {duplicate path: the file it is identical to}",
+   "type": "object",
+   "propertyNames": {"$ref": "#/$defs/relpath"},
+   "additionalProperties": {"$ref": "#/$defs/relpath"}
+  },
+  "assets": {"type": "array", "items": {"$ref": "#/$defs/asset"}}
+ },
+ "$defs": {
+  "written_by": {"type": "string", "pattern": "^\\S.* \\d+\\.\\d+(\\.\\d+)?\\S*$"},
+  "datetime": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+  "dropbox": {"type": "string", "pattern": "^dropbox://"},
+  "relpath": {"type": "string", "minLength": 1, "pattern": "^(?![A-Za-z]:|/|[a-z]+://)[^\\\\]+$"},
+  "asset": {
+   "type": "object",
+   "required": ["path", "role", "kind"],
+   "properties": {
+    "path": {"$ref": "#/$defs/relpath"},
+    "role": {"enum": ["picture", "matte", "data", "3d", "camera", "doc"]},
+    "kind": {"type": "string", "minLength": 1, "description": "video, image, sequence, or the file extension (ply, json, csv, ...)"},
+    "what": {"type": "string"},
+    "encoding": {"type": "string"},
+    "decode": {"type": "string", "pattern": "#"},
+    "pairs": {"const": "main"},
+    "count": {"type": "integer", "minimum": 1},
+    "frame_of_file": {"type": "string"},
+    "files": {"type": "array", "items": {"type": "string", "pattern": "^[^/\\\\]+$"}},
+    "bytes": {"type": "integer", "minimum": 0},
+    "mtime": {"$ref": "#/$defs/datetime"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "fps": {"type": "number", "minimum": 0},
+    "frames": {"type": ["integer", "null"], "minimum": 0},
+    "size": {"type": "array", "prefixItems": [{"type": "integer", "minimum": 0}, {"type": "integer", "minimum": 0}], "minItems": 2, "maxItems": 2}
+   }
+  }
+ }
+}

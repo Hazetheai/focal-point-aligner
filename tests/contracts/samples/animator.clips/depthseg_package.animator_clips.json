@@ -1,0 +1,295 @@
+{
+ "format": "animator.clips",
+ "version": 1,
+ "written_by": "DepthSeg Studio 0.12.1",
+ "interp": "linear()",
+ "source": {
+  "clip": "Poly_Tunnels_3",
+  "duration_s": 38.63333333333333
+ },
+ "expose": {
+  "pages": [
+   "Playback"
+  ]
+ },
+ "lanes": [
+  {
+   "target": "Speed",
+   "range": [
+    -2.0,
+    2.0
+   ]
+  },
+  {
+   "target": "Time",
+   "range": [
+    0.0,
+    38.63333333333333
+   ]
+  }
+ ],
+ "clips": [
+  {
+   "name": "camera",
+   "length": 38.633333,
+   "unit": "seconds",
+   "track": "DS Camera",
+   "channels": {
+    "cam_animator:tx": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      0.1,
+      0.0
+     ],
+     [
+      0.2,
+      0.023385
+     ],
+     [
+      0.3,
+      0.093542
+     ],
+     [
+      38.6,
+      14.966845
+     ]
+    ],
+    "cam_animator:ty": [
+     [
+      0.0,
+      0.0
+     ],
+     [
+      0.1,
+      0.0
+     ],
+     [
+      0.2,
+      -0.000367
+     ],
+     [
+      0.3,
+      -0.00147
+     ],
+     [
+      38.6,
+      0.11632
+     ]
+    ],
+    "cam_animator:tz": [
+     [
+      0.0,
+      1.0
+     ],
+     [
+      0.1,
+      1.0
+     ],
+     [
+      0.2,
+      1.008039
+     ],
+     [
+      0.3,
+      1.032156
+     ],
+     [
+      38.6,
+      17.135438
+     ]
+    ],
+    "cam_animator:rx": [
+     [
+      0.0,
+      -179.8089
+     ],
+     [
+      0.1,
+      -179.8107
+     ],
+     [
+      0.2,
+      -179.81265
+     ],
+     [
+      0.3,
+      -179.81472
+     ],
+     [
+      38.6,
+      -180.10719
+     ]
+    ],
+    "cam_animator:ry": [
+     [
+      0.0,
+      -67.65056
+     ],
+     [
+      0.1,
+      -67.42554
+     ],
+     [
+      0.2,
+      -67.17837
+     ],
+     [
+      0.3,
+      -66.9084
+     ],
+     [
+      38.6,
+      -132.68031
+     ]
+    ],
+    "cam_animator:rz": [
+     [
+      0.0,
+      179.60015
+     ],
+     [
+      0.1,
+      179.6021
+     ],
+     [
+      0.2,
+      179.60421
+     ],
+     [
+      0.3,
+      179.60646
+     ],
+     [
+      38.6,
+      179.8557
+     ]
+    ],
+    "cam_animator:fov": [
+     [
+      0.0,
+      90.0
+     ],
+     [
+      0.1,
+      90.0
+     ],
+     [
+      0.2,
+      90.0
+     ],
+     [
+      0.3,
+      90.0
+     ],
+     [
+      38.6,
+      90.0
+     ]
+    ]
+   },
+   "loop": "once",
+   "color": [
+    0.35,
+    0.65,
+    1.0
+   ],
+   "description": "The recorded camera path, 10 keys a second, on cam_animator (View > Render with: Animator)"
+  },
+  {
+   "name": "time",
+   "length": 38.633333,
+   "unit": "seconds",
+   "track": "DS Time",
+   "channels": {
+    "Time": [
+     [
+      0,
+      0.0
+     ],
+     [
+      38.63333333333333,
+      38.63333333333333
+     ]
+    ]
+   },
+   "loop": "loop",
+   "color": [
+    0.9,
+    0.9,
+    0.9
+   ],
+   "description": "Clip time in seconds (Playback > Time from = Animator). Bend, hold or reverse the keys to retime."
+  },
+  {
+   "name": "look_relit",
+   "length": 1.0,
+   "unit": "seconds",
+   "track": "DS Look",
+   "channels": {
+    "Look": [
+     [
+      0,
+      "relit"
+     ]
+    ]
+   },
+   "kind": "preset",
+   "color": [
+    0.95,
+    0.75,
+    0.3
+   ],
+   "description": "Splats look: relit"
+  },
+  {
+   "name": "mosh_hit",
+   "length": 2.0,
+   "unit": "seconds",
+   "track": "DS FX",
+   "channels": {
+    "Mosh": [
+     [
+      0,
+      1
+     ],
+     [
+      2,
+      0
+     ]
+    ],
+    "Moshstrength": [
+     [
+      0,
+      0.0,
+      "easeout()"
+     ],
+     [
+      0.25,
+      6.0,
+      "ease()"
+     ],
+     [
+      2,
+      0.0
+     ]
+    ]
+   },
+   "loop": "once",
+   "color": [
+    1.0,
+    0.35,
+    0.2
+   ],
+   "launch": {
+    "quant": "q4",
+    "glide": 0
+   },
+   "description": "A datamosh hit, on the beat"
+  }
+ ],
+ "written_at": "2026-12-11T12:23:41+01:00",
+ "prefix": "Poly_Tunnels_3_"
+}

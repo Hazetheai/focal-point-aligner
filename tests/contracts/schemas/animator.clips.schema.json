@@ -1,0 +1,77 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "animator.clips",
+ "title": "animator.clips v1: an Animator clip pack (animator_clips.json / the animator_clips DAT)",
+ "description": "Written by DepthSeg's td_setup.py (ANIMATOR_PACK build_pack/write) and the Animator (ExportClips); read by the Animator (ImportClips/_readPack/_importPack, ImportPacks). Targets are relative to the anchor COMP: 'Par' or 'path:Par'. Key times are in the clip's unit (seconds, beats, or 1/60 s for frames). Spec: animator/docs/CLIP_PACKS.md.",
+ "type": "object",
+ "required": ["format", "version", "clips"],
+ "x-recommended": ["written_by", "written_at"],
+ "properties": {
+  "format": {"const": "animator.clips"},
+  "version": {"const": 1},
+  "written_by": {"type": "string"},
+  "written_at": {"$ref": "#/$defs/datetime"},
+  "interp": {"$ref": "#/$defs/fn"},
+  "prefix": {"type": "string"},
+  "source": {"type": "object"},
+  "expose": {
+   "type": "object",
+   "properties": {
+    "path": {"type": "string"},
+    "pages": {"type": "array", "items": {"type": "string"}},
+    "names": {"type": "array", "items": {"type": "string"}}
+   }
+  },
+  "lanes": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": ["target"],
+    "properties": {
+     "target": {"$ref": "#/$defs/target"},
+     "kind": {"enum": ["float", "toggle", "menu", "string"]},
+     "range": {"$ref": "#/$defs/range"}
+    }
+   }
+  },
+  "clips": {"type": "array", "items": {"$ref": "#/$defs/clip"}}
+ },
+ "$defs": {
+  "datetime": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+  "fn": {"type": "string", "pattern": "^[a-z]+(\\([0-9.]*\\))?$"},
+  "target": {"type": "string", "pattern": "^([A-Za-z0-9_.][A-Za-z0-9_./]*:)?[A-Za-z][A-Za-z0-9_]*$"},
+  "range": {"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "minItems": 2, "maxItems": 2},
+  "value": {"type": ["number", "string", "boolean"]},
+  "key": {
+   "anyOf": [
+    {"type": "array", "prefixItems": [{"type": "number"}, {"$ref": "#/$defs/value"}, {"$ref": "#/$defs/fn"}], "minItems": 2, "maxItems": 3},
+    {"type": "object", "required": ["t", "v"], "properties": {"t": {"type": "number"}, "v": {"$ref": "#/$defs/value"}, "fn": {"$ref": "#/$defs/fn"}, "in": {"type": "number"}, "out": {"type": "number"}}}
+   ]
+  },
+  "clip": {
+   "type": "object",
+   "required": ["name"],
+   "properties": {
+    "name": {"type": "string", "minLength": 1},
+    "length": {"type": "number", "exclusiveMinimum": 0},
+    "unit": {"enum": ["seconds", "beats", "frames"]},
+    "loop": {"enum": ["loop", "once", "pingpong"]},
+    "speed": {"type": "number"},
+    "clock": {"enum": ["time", "beat", "manual"]},
+    "kind": {"enum": ["clip", "preset"]},
+    "track": {"type": "string"},
+    "slot": {"type": "integer"},
+    "color": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}, "minItems": 3, "maxItems": 4},
+    "launch": {
+     "type": "object",
+     "properties": {
+      "quant": {"enum": ["global", "none", "q16", "q8", "q4", "q2", "bar1", "bar2", "bar4", "bar8"]},
+      "glide": {"type": "number"}
+     }
+    },
+    "description": {"type": "string"},
+    "channels": {"type": "object", "propertyNames": {"$ref": "#/$defs/target"}, "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/key"}}}
+   }
+  }
+ }
+}

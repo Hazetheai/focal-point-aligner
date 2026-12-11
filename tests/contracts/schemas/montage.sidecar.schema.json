@@ -1,0 +1,64 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "montage.sidecar",
+ "title": "montage.sidecar v0: montage.json beside the media",
+ "description": "One per media folder. Written by DepthSeg (manifest.montage_sidecars + merge_sidecar) and the Focal Point Aligner (tags.py write_sidecar); read by Montage (library.load_sidecar, depthseg.Finder.skip_file, MontageEngine.paired), the Aligner (tags.read_sidecar, data_files) and DepthSeg (merge_sidecar). Every writer keeps every key it does not own. A file with no _meta is version 0.",
+ "type": "object",
+ "x-recommended": ["_meta"],
+ "properties": {
+  "_meta": {
+   "type": "object",
+   "x-recommended": ["format", "version", "written_by", "written_at"],
+   "properties": {
+    "format": {"const": "montage.sidecar"},
+    "version": {"const": 0},
+    "written_by": {"type": "string"},
+    "written_at": {"$ref": "#/$defs/datetime"}
+   }
+  },
+  "tags": {"$ref": "#/$defs/tags"},
+  "skip": {"$ref": "#/$defs/globs"},
+  "assets": {"type": "object", "propertyNames": {"$ref": "#/$defs/name"}, "additionalProperties": {"$ref": "#/$defs/asset"}},
+  "_depthseg": {
+   "description": "what DepthSeg wrote last time (DepthSeg owns it; others keep it untouched)",
+   "type": "object",
+   "properties": {
+    "tags": {"$ref": "#/$defs/tags"},
+    "skip": {"$ref": "#/$defs/globs"},
+    "assets": {"type": "object", "additionalProperties": {"$ref": "#/$defs/asset"}}
+   }
+  },
+  "_written_by": {"type": "string", "description": "DepthSeg's marker: it only rewrites a montage.json whose _written_by names DepthSeg"},
+  "written_by": {"type": "string", "description": "DepthSeg writes its stamp here (top level); the Aligner writes it in _meta"},
+  "written_at": {"$ref": "#/$defs/datetime"}
+ },
+ "$defs": {
+  "datetime": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+  "tag": {"type": "string", "minLength": 1, "pattern": "^[^A-Z\\s()&|!,;]+$", "description": "lowercase, no spaces (Montage library.clean_tag, Aligner tags.normalize_tag)"},
+  "tags": {"type": "array", "items": {"$ref": "#/$defs/tag"}},
+  "globs": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": "^[^/\\\\]+$"}},
+  "name": {"type": "string", "minLength": 1, "pattern": "^[^/\\\\]+$"},
+  "relpaths": {"type": "array", "items": {"type": "string", "minLength": 1}},
+  "asset": {
+   "type": "object",
+   "properties": {
+    "tags": {"$ref": "#/$defs/tags"},
+    "relations": {
+     "anyOf": [
+      {"$ref": "#/$defs/relpaths"},
+      {"type": "object", "properties": {"pairs": {"$ref": "#/$defs/relpaths"}, "rhymes_with": {"$ref": "#/$defs/relpaths"}, "answers": {"$ref": "#/$defs/relpaths"}},
+       "additionalProperties": {"$ref": "#/$defs/relpaths"}}
+     ]
+    },
+    "sound": {
+     "anyOf": [
+      {"type": "string", "minLength": 1},
+      {"type": "object", "minProperties": 1}
+     ]
+    },
+    "thread": {"type": "string"},
+    "note": {"type": "string"}
+   }
+  }
+ }
+}

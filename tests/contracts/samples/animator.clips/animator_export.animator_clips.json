@@ -1,0 +1,122 @@
+{
+ "format": "animator.clips",
+ "version": 1,
+ "written_by": "Animator 0.2.2",
+ "written_at": "2026-12-11T12:40:00+01:00",
+ "interp": "linear()",
+ "lanes": [
+  {
+   "target": "geo1:Pointscale",
+   "kind": "float",
+   "range": [
+    0.0,
+    4.0
+   ]
+  },
+  {
+   "target": "Look",
+   "kind": "menu"
+  },
+  {
+   "target": "Play",
+   "kind": "toggle"
+  }
+ ],
+ "clips": [
+  {
+   "name": "pulse",
+   "length": 4.0,
+   "unit": "beats",
+   "loop": "loop",
+   "speed": 1.0,
+   "clock": "beat",
+   "kind": "clip",
+   "launch": {
+    "quant": "bar1",
+    "glide": -1.0
+   },
+   "color": [
+    0.5,
+    0.9,
+    0.6
+   ],
+   "track": "FX",
+   "slot": 0,
+   "description": "Point size on the beat",
+   "channels": {
+    "geo1:Pointscale": [
+     {
+      "t": 0.0,
+      "v": 1.0,
+      "fn": "cubic()",
+      "in": 0.5,
+      "out": 0.5
+     },
+     [
+      2.0,
+      3.0,
+      "ease()"
+     ],
+     [
+      4.0,
+      1.0
+     ]
+    ],
+    "Look": [
+     [
+      0.0,
+      "relit",
+      "constant()"
+     ],
+     [
+      2.0,
+      "fog"
+     ]
+    ],
+    "Play": [
+     [
+      0.0,
+      1
+     ],
+     [
+      3.5,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "name": "hold",
+   "length": 120,
+   "unit": "frames",
+   "loop": "once",
+   "speed": 1.0,
+   "clock": "time",
+   "kind": "preset",
+   "launch": {
+    "quant": "none",
+    "glide": 0.5
+   },
+   "color": [
+    0.9,
+    0.9,
+    0.9
+   ],
+   "channels": {
+    "geo1:Pointscale": [
+     [
+      0,
+      2.0
+     ]
+    ]
+   }
+  }
+ ],
+ "_skipped": [
+  {
+   "channel": "lfo1",
+   "clip": "pulse",
+   "reason": "function lane"
+  }
+ ]
+}

@@ -1,0 +1,59 @@
+{
+ "id": "montage",
+ "name": "Montage",
+ "version": "0.17.5",
+ "machine": "mac",
+ "release": [
+  "dropbox://_software/touchdesigner/components/Video/Montage.tox"
+ ],
+ "docs": "https://app.notion.com/p/42f70fd91edd815d97b8f1690652fcbe",
+ "produces": {
+  "montage.sequence": 0,
+  "montage.sidecar": 0
+ },
+ "consumes": {
+  "depthseg.manifest": [
+   1,
+   1
+  ],
+  "montage.sidecar": [
+   0,
+   0
+  ],
+  "fpa.focal": [
+   2,
+   2
+  ],
+  "fpa.export": [
+   1,
+   1
+  ],
+  "td.camera_csv": [
+   1,
+   1
+  ],
+  "abl.bus": [
+   1,
+   1
+  ]
+ },
+ "checked_with": {
+  "depthseg": "0.12.2",
+  "aligner": "0.6.2",
+  "animator": "0.2.2",
+  "abl_hub": "0.2.2"
+ },
+ "changes": [
+  {
+   "version": "0.17.5",
+   "for_others": "Sequences carry written_by/written_at and a dropbox:// form beside each Dropbox media path (path_dropbox, ...); the library rescans a folder when its montage.json, focal_points.json, fpa_export.json or depthseg_manifest.json changes, reads the Aligner's relative and dropbox:// paths first, and flags newer format versions instead of failing."
+  },
+  {
+   "version": "0.17.4",
+   "for_others": "Reads an ABL Hub bus (song/tempo, song/play); a photo set's masks stay out of the library; online-only files found on Windows."
+  }
+ ],
+ "format": "interop.tool",
+ "format_version": 1,
+ "released_at": "2026-12-11T12:21:11+01:00"
+}

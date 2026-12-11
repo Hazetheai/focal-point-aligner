@@ -1,0 +1,122 @@
+{
+ "format": "depthseg.manifest",
+ "version": 1,
+ "written_by": "DepthSeg Studio 0.12.1",
+ "written_at": "2026-12-11T12:07:11+01:00",
+ "job": {
+  "id": "j20261102-214719-0aebbb",
+  "name": "lubecker_str_studio \u00b7 photos test 7",
+  "collection": "Lubecker Str studio",
+  "tags": [
+   "photos-test"
+  ],
+  "app_version": "0.9.4",
+  "collection_folder": "lubecker_str_studio"
+ },
+ "source": {
+  "file": "lubecker_str_studio",
+  "path": null,
+  "projection": "equirect",
+  "fps": 1.0,
+  "duration_s": 5.0
+ },
+ "time": {
+  "fps": 1.0,
+  "frames": 5,
+  "start_s": 0.0,
+  "note": "frame i of every paired video is at start_s + i / fps seconds of the source; exchange times in seconds (Montage and Animator count 1/60 s)"
+ },
+ "main": "touchdesigner/photos/photo_######.jpg",
+ "world": {
+  "cameras": "touchdesigner/camera.csv",
+  "convention": "touchdesigner_csv: per frame t (s), tx ty tz, rx ry rz in degrees with R = Rz\u00b7Ry\u00b7Rx, fov_h fov_v in degrees; TouchDesigner space (+Y up, the camera looks down -Z)",
+  "units": "metres (DA3 / DAP metric scale)",
+  "touchdesigner_space": "touchdesigner/td_meta.json#world_to_td"
+ },
+ "assets": [
+  {
+   "path": "touchdesigner/camera.csv",
+   "role": "camera",
+   "kind": "csv",
+   "bytes": 635,
+   "mtime": "2026-12-11T12:05:08+01:00",
+   "sha256": "41c5d8b4f615ce309a22b6e3919004fb877a8224ff177ada34f1d60e1ed4b1c7"
+  },
+  {
+   "path": "touchdesigner/depth/depth_######.exr",
+   "role": "data",
+   "kind": "sequence",
+   "count": 5,
+   "frame_of_file": "the digits in the name are the frame number",
+   "files": [
+    "depth_000000.exr",
+    "depth_000001.exr",
+    "depth_000002.exr",
+    "depth_000003.exr",
+    "depth_000004.exr"
+   ],
+   "bytes": 18510330,
+   "mtime": "2026-11-02T22:31:19+01:00"
+  },
+  {
+   "path": "touchdesigner/masks/mask_######.png",
+   "role": "matte",
+   "kind": "sequence",
+   "count": 5,
+   "frame_of_file": "the digits in the name are the frame number",
+   "files": [
+    "mask_000000.png",
+    "mask_000001.png",
+    "mask_000002.png",
+    "mask_000003.png",
+    "mask_000004.png"
+   ],
+   "bytes": 70556,
+   "mtime": "2026-11-02T22:31:19+01:00"
+  },
+  {
+   "path": "touchdesigner/photos/photo_######.jpg",
+   "role": "picture",
+   "kind": "sequence",
+   "count": 5,
+   "frame_of_file": "the digits in the name are the frame number",
+   "files": [
+    "photo_000000.jpg",
+    "photo_000001.jpg",
+    "photo_000002.jpg",
+    "photo_000003.jpg",
+    "photo_000004.jpg"
+   ],
+   "bytes": 4331816,
+   "mtime": "2026-11-02T22:31:19+01:00"
+  },
+  {
+   "path": "touchdesigner/sphere.obj",
+   "role": "3d",
+   "kind": "obj",
+   "what": "mesh",
+   "bytes": 944358,
+   "mtime": "2026-11-02T22:31:20+01:00",
+   "sha256": "0c7178997a99bb05d5d528db7a53daddb7f997e960b0de3c56ba0d6d1027fbc2"
+  },
+  {
+   "path": "touchdesigner/td_meta.json",
+   "role": "doc",
+   "kind": "json",
+   "bytes": 4114,
+   "mtime": "2026-12-11T12:05:08+01:00",
+   "sha256": "b8ea582eb6295085196da02e150cb63524dfb518b643d7f63f29a160ba4e46c6"
+  },
+  {
+   "path": "touchdesigner/video.png",
+   "role": "picture",
+   "kind": "image",
+   "bytes": 5975400,
+   "mtime": "2026-11-02T22:31:21+01:00",
+   "sha256": "6ef686f680825de3c7018b97180b4669a7642bde64840ca0050cdb817f3dae7a"
+  }
+ ],
+ "same_as": {
+  "touchdesigner/video_copy.png": "touchdesigner/video.png"
+ }
+}

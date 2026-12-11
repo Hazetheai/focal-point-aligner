@@ -1,0 +1,23 @@
+{
+ "_meta": {
+  "format": "montage.tags",
+  "version": 0,
+  "written_at": "2026-12-11T13:49:18+01:00",
+  "written_by": "Focal Point Aligner 0.6.2"
+ },
+ "assets": {
+  "tunnel_dawn.jpg": {
+   "tags": [
+    "dawn",
+    "poly_tunnels"
+   ]
+  },
+  "walk.mp4": {
+   "tags": [
+    "dawn",
+    "poly_tunnels"
+   ]
+  }
+ },
+ "skip": "distance.mp4"
+}

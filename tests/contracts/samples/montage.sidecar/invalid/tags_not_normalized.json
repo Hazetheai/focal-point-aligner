@@ -1,0 +1,79 @@
+{
+ "_depthseg": {
+  "assets": {
+   "depth.mp4": {
+    "relations": {
+     "pairs": [
+      "video.mp4"
+     ]
+    },
+    "tags": [
+     "picture",
+     "depth"
+    ]
+   },
+   "splat_check_000000.jpg": {
+    "tags": [
+     "picture",
+     "splat_check"
+    ]
+   },
+   "video.mp4": {
+    "tags": [
+     "picture",
+     "video"
+    ]
+   }
+  },
+  "skip": [
+   "distance.mp4",
+   "velocity_hi.mp4",
+   "velocity_lo.mp4"
+  ],
+  "tags": [
+   "depthseg",
+   "poly_tunnels"
+  ]
+ },
+ "_meta": {
+  "format": "montage.sidecar",
+  "version": 0,
+  "written_at": "2026-12-11T13:49:44+01:00",
+  "written_by": "Focal Point Aligner 0.6.2"
+ },
+ "_written_by": "DepthSeg Studio (manifest.py); regenerated with each library copy",
+ "assets": {
+  "depth.mp4": {
+   "relations": {
+    "pairs": [
+     "video.mp4"
+    ]
+   },
+   "tags": [
+    "depth",
+    "green",
+    "picture",
+    "walk"
+   ]
+  },
+  "splat_check_000000.jpg": {
+   "tags": [
+    "picture",
+    "splat_check"
+   ]
+  },
+  "video.mp4": {
+   "tags": "picture, video"
+  }
+ },
+ "skip": [
+  "distance.mp4",
+  "velocity_hi.mp4",
+  "velocity_lo.mp4"
+ ],
+ "tags": [
+  "Poly Tunnels"
+ ],
+ "written_at": "2026-12-11T11:42:03+01:00",
+ "written_by": "DepthSeg Studio 0.12.3"
+}

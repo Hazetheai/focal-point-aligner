@@ -1,0 +1,152 @@
+{
+ "depth.mp4": {
+  "timestamp": "2026-12-11T11:38:36",
+  "media_kind": "video",
+  "focal_x": 665.6,
+  "focal_y": 468.0,
+  "original_width": 1280,
+  "original_height": 720,
+  "auto_center": false,
+  "crop_scale": 1.0,
+  "flip_h": false,
+  "flip_v": false,
+  "fps": 30.0,
+  "frame_count": 1159,
+  "in_frame": 0,
+  "out_frame": 1158,
+  "work_frame": 150,
+  "keyframes": [
+   {
+    "frame": 8,
+    "focal_x": 917.54,
+    "focal_y": 434.21,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 96,
+    "focal_x": 781.92,
+    "focal_y": 445.4,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 184,
+    "focal_x": 599.38,
+    "focal_y": 482.25,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 304,
+    "focal_x": 623.3,
+    "focal_y": 704.63,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   }
+  ]
+ },
+ "video.mp4": {
+  "timestamp": "2026-12-11T11:38:37",
+  "media_kind": "video",
+  "focal_x": 998.4,
+  "focal_y": 702.0,
+  "original_width": 1920,
+  "original_height": 1080,
+  "auto_center": false,
+  "crop_scale": 1.0,
+  "flip_h": false,
+  "flip_v": false,
+  "fps": 30.0,
+  "frame_count": 1159,
+  "in_frame": 0,
+  "out_frame": 1158,
+  "work_frame": 150,
+  "keyframes": [
+   {
+    "frame": 8,
+    "focal_x": 1376.31,
+    "focal_y": 651.32,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 96,
+    "focal_x": 1172.88,
+    "focal_y": 668.1,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 184,
+    "focal_x": 899.07,
+    "focal_y": 723.37,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 304,
+    "focal_x": 934.94,
+    "focal_y": 1056.94,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   }
+  ]
+ },
+ "_meta": {
+  "version": "2.0",
+  "target_width": 1920,
+  "target_height": 1080,
+  "written_by": "DepthSeg Studio 0.12.3",
+  "written_at": "2026-12-11T11:38:36+01:00"
+ },
+ "order": [
+  "depth.mp4",
+  "video.mp4"
+ ],
+ "_depthseg_focus": {
+  "about": "Written by DepthSeg Studio (focal.py): a spot kept centred; the keyframes are where it is visible; hidden = something in front, outside = out of frame",
+  "point_td": [
+   7.518189238764812,
+   -1.170746552179145,
+   8.863324835141153
+  ],
+  "seed": {
+   "t": 5.0,
+   "frame": 150,
+   "x": 0.52,
+   "y": 0.65,
+   "distance": 7.090214801969003
+  },
+  "hidden_or_outside": [
+   [
+    0,
+    0
+   ],
+   [
+    48,
+    56
+   ],
+   [
+    72,
+    72
+   ],
+   [
+    104,
+    104
+   ],
+   [
+    312,
+    1152
+   ]
+  ],
+  "visible_share": 0.234,
+  "videos": [
+   "depth.mp4",
+   "video.mp4"
+  ],
+  "main": "video.mp4",
+  "written_by": "DepthSeg Studio 0.12.3",
+  "written_at": "2026-12-11T11:38:36+01:00"
+ }
+}

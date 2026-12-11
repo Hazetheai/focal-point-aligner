@@ -1,0 +1,101 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "fpa.focal",
+ "title": "fpa.focal v2: focal_points.json (the Focal Point Aligner's JSON_VERSION 2.x)",
+ "description": "One object: _meta, the Aligner's top-level keys, other tools' '_'-prefixed keys (DepthSeg's _depthseg_focus), and one entry per media file name. Written by the Aligner (aligner_core._save_focal_points_locked) and DepthSeg (focal.write); read by the Aligner (load_focal_points, focal_merge) and Montage (library.fpa_entries / focal_record). Pixels are the original's; frames count from 0 at the video's own rate.",
+ "type": "object",
+ "required": ["_meta"],
+ "properties": {
+  "_meta": {
+   "type": "object",
+   "required": ["version"],
+   "x-recommended": ["written_by", "written_at"],
+   "properties": {
+    "version": {"type": "string", "pattern": "^2(\\.\\d+)?$"},
+    "target_width": {"type": "integer", "minimum": 1},
+    "target_height": {"type": "integer", "minimum": 1},
+    "default_framing": {"enum": ["fill", "place"]},
+    "in_place_exported": {"type": "string"},
+    "source_folder": {"type": "string"},
+    "source_folder_rel": {"type": "string"},
+    "source_folder_dropbox": {"$ref": "#/$defs/dropbox"},
+    "written_by": {"type": "string"},
+    "written_at": {"$ref": "#/$defs/datetime"}
+   }
+  },
+  "current_idx": {"type": "integer", "minimum": 0},
+  "order": {"$ref": "#/$defs/names"},
+  "discarded": {"$ref": "#/$defs/names"},
+  "original_names": {"type": "object", "additionalProperties": {"type": "string"}},
+  "arrangements": {"type": "object", "additionalProperties": {"$ref": "#/$defs/names"}},
+  "arrangement_active": {"type": "string"},
+  "arrangement_reversed": {"type": "object", "additionalProperties": {"type": "boolean"}},
+  "arrangement_methods": {"type": "object", "additionalProperties": {"enum": ["color", "depth", "lead", "faces", "manual"]}},
+  "arrangement_modified": {"type": "object", "additionalProperties": {"type": "boolean"}},
+  "alignment_mode": {},
+  "preview_state": {},
+  "duplicates": {},
+  "_depthseg_focus": {
+   "description": "DepthSeg's (focal.py): the 3D spot its keyframes follow. Every other writer keeps it as it is.",
+   "type": "object",
+   "required": ["point_td", "videos"],
+   "properties": {
+    "about": {"type": "string"},
+    "point_td": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+    "seed": {"type": "object", "properties": {"t": {"type": "number"}, "frame": {"type": "integer"}, "x": {"type": "number"}, "y": {"type": "number"}, "distance": {"type": "number"}}},
+    "hidden_or_outside": {"type": "array", "items": {"type": "array", "prefixItems": [{"type": "integer"}, {"type": "integer"}], "minItems": 2, "maxItems": 2}},
+    "visible_share": {"type": "number", "minimum": 0, "maximum": 1},
+    "videos": {"$ref": "#/$defs/names"},
+    "main": {"type": "string"},
+    "written_by": {"type": "string"},
+    "written_at": {"$ref": "#/$defs/datetime"}
+   }
+  }
+ },
+ "patternProperties": {"^_": {}},
+ "additionalProperties": {"$ref": "#/$defs/entry"},
+ "$defs": {
+  "datetime": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+  "dropbox": {"type": "string", "pattern": "^dropbox://"},
+  "names": {"type": "array", "items": {"type": "string", "minLength": 1, "pattern": "^[^/\\\\]+$"}},
+  "entry": {
+   "description": "one media file (the key is its file name). Other tools may add keys; the Aligner keeps them.",
+   "type": "object",
+   "dependentRequired": {"focal_x": ["focal_y"], "focal_y": ["focal_x"]},
+   "properties": {
+    "timestamp": {"type": "string"},
+    "media_kind": {"enum": ["video", "image"]},
+    "focal_x": {"type": "number"},
+    "focal_y": {"type": "number"},
+    "original_width": {"type": "integer", "minimum": 0},
+    "original_height": {"type": "integer", "minimum": 0},
+    "auto_center": {"type": "boolean"},
+    "crop_scale": {"type": "number", "exclusiveMinimum": 0},
+    "flip_h": {"type": "boolean"},
+    "flip_v": {"type": "boolean"},
+    "framing": {"enum": ["fill", "place"]},
+    "place_x": {"type": "number", "minimum": 0, "maximum": 1},
+    "place_y": {"type": "number", "minimum": 0, "maximum": 1},
+    "trim": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+    "hold_frames": {"type": "integer", "minimum": 1},
+    "fps": {"type": "number", "exclusiveMinimum": 0},
+    "frame_count": {"type": "integer", "minimum": 1},
+    "in_frame": {"type": "integer", "minimum": 0},
+    "out_frame": {"type": "integer", "minimum": 0},
+    "work_frame": {"type": "integer", "minimum": 0},
+    "keyframes": {"type": "array", "items": {"$ref": "#/$defs/keyframe"}}
+   }
+  },
+  "keyframe": {
+   "type": "object",
+   "required": ["frame", "focal_x", "focal_y"],
+   "properties": {
+    "frame": {"type": "integer", "minimum": 0},
+    "focal_x": {"type": "number"},
+    "focal_y": {"type": "number"},
+    "crop_scale": {"type": "number", "exclusiveMinimum": 0},
+    "ease": {"enum": ["linear", "ease-in", "ease-out", "ease-in-out"]}
+   }
+  }
+ }
+}

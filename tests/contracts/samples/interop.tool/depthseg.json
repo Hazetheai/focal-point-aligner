@@ -1,0 +1,45 @@
+{
+ "id": "depthseg",
+ "name": "DepthSeg Studio",
+ "version": "0.12.3",
+ "machine": "pc",
+ "release": [
+  "dropbox://_software/depthseg-studio/releases/",
+  "dropbox://_software/touchdesigner/components/DepthSeg/DepthSeg_Loader.tox"
+ ],
+ "docs": "https://app.notion.com/p/2e470fd91edd809d8b49ef550cf1a7fe",
+ "produces": {
+  "depthseg.manifest": 1,
+  "depthseg.status": 1,
+  "montage.sidecar": 0,
+  "fpa.focal": 2,
+  "animator.clips": 1,
+  "td.camera_csv": 1
+ },
+ "consumes": {
+  "fpa.focal": [
+   2,
+   2
+  ],
+  "montage.sidecar": [
+   0,
+   0
+  ]
+ },
+ "checked_with": {
+  "aligner": "0.6.2",
+  "montage": "0.17.5",
+  "animator": "0.2.2",
+  "interop": "0.1.1"
+ },
+ "changes": [
+  {
+   "version": "0.12.1",
+   "for_others": "Manifests, sidecars, td_meta.json and animator_clips.json carry written_by / written_at; assets carry bytes, mtime and (up to 8 MB) sha256; montage.json is merged, never replaced; camera.csv angles are continuous; status.json lists deliveries; Refresh updates old packages."
+  }
+ ],
+ "format": "interop.tool",
+ "format_version": 1,
+ "released_at": "2026-12-11T12:54:58+01:00",
+ "loader_version": "0.1.0"
+}

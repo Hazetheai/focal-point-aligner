@@ -1,0 +1,134 @@
+{
+ "_meta": {
+  "version": "2.0",
+  "target_width": 1920,
+  "target_height": 1080,
+  "written_by": "Focal Point Aligner 0.6.2",
+  "written_at": "2026-12-11T13:49:44+01:00"
+ },
+ "current_idx": 1,
+ "_depthseg_focus": "kept by DepthSeg",
+ "order": "depth.mp4,video.mp4",
+ "depth.mp4": {
+  "timestamp": "2026-12-11T13:49:44.615006",
+  "focal_x": 665.6,
+  "focal_y": 468.0,
+  "original_width": 1280,
+  "original_height": 720,
+  "auto_center": false,
+  "crop_scale": 1.0,
+  "flip_h": false,
+  "flip_v": false,
+  "media_kind": "video",
+  "in_frame": 0,
+  "out_frame": 1158,
+  "work_frame": 150,
+  "fps": 30.0,
+  "frame_count": 1159,
+  "keyframes": [
+   {
+    "frame": 8,
+    "focal_x": 917.54,
+    "focal_y": 434.21,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 96,
+    "focal_x": 781.92,
+    "focal_y": 445.4,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 184,
+    "focal_x": 599.38,
+    "focal_y": 482.25,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 304,
+    "focal_x": 623.3,
+    "focal_y": 704.63,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   }
+  ]
+ },
+ "video.mp4": {
+  "timestamp": "2026-12-11T13:49:44.615054",
+  "focal_x": 930.0,
+  "focal_y": 470.0,
+  "original_width": 1920,
+  "original_height": 1080,
+  "auto_center": false,
+  "crop_scale": 1.0,
+  "flip_h": false,
+  "flip_v": false,
+  "media_kind": "video",
+  "in_frame": 0,
+  "out_frame": 1158,
+  "work_frame": 150,
+  "fps": 30.0,
+  "frame_count": 1159,
+  "keyframes": [
+   {
+    "frame": 0,
+    "focal_x": 1376.31,
+    "focal_y": 651.32,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 8,
+    "focal_x": 1376.31,
+    "focal_y": 651.32,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 96,
+    "focal_x": 1172.88,
+    "focal_y": 668.1,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 150,
+    "focal_x": 930.0,
+    "focal_y": 470.0,
+    "crop_scale": 1.0,
+    "ease": "ease-in-out"
+   },
+   {
+    "frame": 184,
+    "focal_x": 899.07,
+    "focal_y": 723.37,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 304,
+    "focal_x": 934.94,
+    "focal_y": 1056.94,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 1158,
+    "focal_x": 934.94,
+    "focal_y": 1056.94,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   }
+  ]
+ },
+ "arrangements": {
+  "original": [
+   "depth.mp4",
+   "video.mp4"
+  ]
+ },
+ "arrangement_active": "original"
+}

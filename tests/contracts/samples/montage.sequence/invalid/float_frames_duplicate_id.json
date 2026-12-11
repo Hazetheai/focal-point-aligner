@@ -1,0 +1,167 @@
+{
+ "format": "montage.sequence",
+ "version": 0,
+ "meta": {
+  "name": "aligner_beats",
+  "fps": 60.0,
+  "width": 1920,
+  "height": 1080,
+  "duration": 71,
+  "timecode_start_frame": 216000,
+  "source": {
+   "file": "aligner_beats.edit.tsv",
+   "format": "fpa edit list",
+   "made": "folders=frutiger_aero use=folder beats=machine_sections.mp3 cut_on=beats every=1 length=20s order=shuffle seed=3"
+  },
+  "bridge": "0.1",
+  "created": "2026-12-06T14:27:38",
+  "fit": "focal",
+  "route": "fpa",
+  "assumptions": [],
+  "warnings": [
+   "frutiger_aero: 2 file(s) are not in the Aligner's order and are left out"
+  ],
+  "library": {
+   "created": "2026-12-06T04:05:20",
+   "roots": [
+    "/Users/jakeriordan/Library/CloudStorage/Dropbox/_projects/read_rite_cannibalize/software/scripts/rrc_v3_images",
+    "/Users/jakeriordan/Library/CloudStorage/Dropbox/_projects/read_rite_cannibalize/software/touchdesigner/image/billionaires_aligned_landscape"
+   ]
+  }
+ },
+ "clock": {
+  "time_base": "anchor",
+  "bpm": 135.773
+ },
+ "audio": {
+  "anchor": {
+   "path": "/Users/jakeriordan/Library/CloudStorage/Dropbox/_projects/read_rite_cannibalize/software/touchdesigner/audio/machine_sections.mp3",
+   "at": 0,
+   "src_in": 3480,
+   "track": "A1",
+   "follow": "td_file",
+   "name": "machine_sections.mp3",
+   "path_dropbox": "dropbox://_projects/read_rite_cannibalize/software/touchdesigner/audio/machine_sections.mp3"
+  },
+  "sounds": [],
+  "transitions": []
+ },
+ "events": [
+  {
+   "id": "V1.000",
+   "track": "V1",
+   "in": 0,
+   "out": 18,
+   "kind": "media",
+   "name": "0ce8d9e7751a6b2c352b8ab16d16775b-735x413-32.jpg",
+   "use": "still",
+   "asset": {
+    "path": "/Users/jakeriordan/Library/CloudStorage/Dropbox/Visual/frutiger_aero/0ce8d9e7751a6b2c352b8ab16d16775b-735x413-32.jpg",
+    "kind": "image",
+    "id": "2847e91172ab",
+    "variant": "source",
+    "tags": [
+     "frutiger_aero"
+    ],
+    "width": 735,
+    "height": 413,
+    "focal": {
+     "u": 0.5,
+     "v": 0.5,
+     "crop_scale": 1.0,
+     "flip_h": false,
+     "flip_v": false
+    },
+    "aligned_id": "d586d4403842",
+    "path_dropbox": "dropbox://Visual/frutiger_aero/0ce8d9e7751a6b2c352b8ab16d16775b-735x413-32.jpg"
+   }
+  },
+  {
+   "id": "V1.001",
+   "track": "V1",
+   "in": 3.5,
+   "out": 45,
+   "kind": "media",
+   "name": "1000-f-2118231547-5emgssorblgkhaz6wcd99au1ezpozijo-753x1000-12.jpg",
+   "use": "still",
+   "asset": {
+    "path": "/Users/jakeriordan/Library/CloudStorage/Dropbox/Visual/frutiger_aero/1000-f-2118231547-5emgssorblgkhaz6wcd99au1ezpozijo-753x1000-12.jpg",
+    "kind": "image",
+    "id": "d131f3d3592e",
+    "variant": "source",
+    "tags": [
+     "frutiger_aero"
+    ],
+    "width": 753,
+    "height": 1000,
+    "focal": {
+     "u": 0.500374,
+     "v": 0.337705,
+     "crop_scale": 1.0,
+     "flip_h": false,
+     "flip_v": false
+    },
+    "aligned_id": "7f607c6c9424",
+    "path_dropbox": "dropbox://Visual/frutiger_aero/1000-f-2118231547-5emgssorblgkhaz6wcd99au1ezpozijo-753x1000-12.jpg"
+   }
+  },
+  {
+   "id": "V1.000",
+   "track": "V1",
+   "in": 45,
+   "out": 71,
+   "kind": "media",
+   "name": "frutiger-aero-seamless-repeating-background-by-lonelycoconut-dj5a3az-fullview-1280x1112-84.jpg",
+   "use": "still",
+   "asset": {
+    "path": "/Users/jakeriordan/Library/CloudStorage/Dropbox/Visual/frutiger_aero/frutiger-aero-seamless-repeating-background-by-lonelycoconut-dj5a3az-fullview-1280x1112-84.jpg",
+    "kind": "image",
+    "id": "1b511ffcb94c",
+    "variant": "source",
+    "tags": [
+     "frutiger_aero"
+    ],
+    "width": 1280,
+    "height": 1112,
+    "focal": {
+     "u": 0.360532,
+     "v": 0.560656,
+     "crop_scale": 1.0,
+     "flip_h": false,
+     "flip_v": false
+    },
+    "aligned_id": "5bb4c641180e",
+    "path_dropbox": "dropbox://Visual/frutiger_aero/frutiger-aero-seamless-repeating-background-by-lonelycoconut-dj5a3az-fullview-1280x1112-84.jpg"
+   }
+  }
+ ],
+ "markers": [
+  {
+   "frame": 0,
+   "duration": 1,
+   "color": "blue",
+   "name": "aligner_beats",
+   "note": "section: aligner_beats",
+   "role": "section",
+   "args": {
+    "section": "aligner_beats"
+   }
+  }
+ ],
+ "sections": [
+  {
+   "name": "aligner_beats",
+   "in": 0,
+   "out": 71,
+   "marker": "aligner_beats"
+  }
+ ],
+ "cues": [],
+ "slots": [],
+ "threads": [],
+ "seeds": {
+  "global": 0
+ },
+ "written_by": "Montage 0.17.5",
+ "written_at": "2026-12-11T12:21:11+01:00"
+}

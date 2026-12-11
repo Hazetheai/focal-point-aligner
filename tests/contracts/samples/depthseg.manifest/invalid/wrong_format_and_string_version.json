@@ -1,0 +1,170 @@
+{
+ "format": "depthseg.results",
+ "version": "1",
+ "written_by": "DepthSeg Studio 0.12.1",
+ "written_at": "2026-12-11T12:06:28+01:00",
+ "job": {
+  "id": "j20261020-001058-abd8ab",
+  "name": "Poly Tunnels 3",
+  "collection": "poly_tunnels",
+  "tags": [
+   "poly tunnels",
+   "overnight batch"
+  ],
+  "app_version": "0.8.1",
+  "collection_folder": "poly_tunnels"
+ },
+ "source": {
+  "file": "Poly Tunnels 3.mp4",
+  "path": "dropbox://Visual/02_processed/collections/poly_tunnels/Poly Tunnels 3.mp4",
+  "projection": "equirect",
+  "fps": 30.0,
+  "duration_s": 38.633333
+ },
+ "time": {
+  "fps": 30.0,
+  "frames": 1159,
+  "start_s": 0.0,
+  "note": "frame i of every paired video is at start_s + i / fps seconds of the source; exchange times in seconds (Montage and Animator count 1/60 s)"
+ },
+ "main": "touchdesigner/video.mp4",
+ "world": {
+  "cameras": "touchdesigner/camera.csv",
+  "convention": "touchdesigner_csv: per frame t (s), tx ty tz, rx ry rz in degrees with R = Rz\u00b7Ry\u00b7Rx, fov_h fov_v in degrees; TouchDesigner space (+Y up, the camera looks down -Z)",
+  "units": "metres (DA3 / DAP metric scale)",
+  "touchdesigner_space": "touchdesigner/td_meta.json#world_to_td"
+ },
+ "assets": [
+  {
+   "path": "3_flow/Poly Tunnels 3_flow.mp4",
+   "role": "picture",
+   "kind": "video",
+   "what": "flow",
+   "encoding": "optical flow, colour = direction",
+   "bytes": 10832271,
+   "mtime": "2026-10-20T11:46:09+02:00",
+   "fps": 30.0,
+   "frames": 1159,
+   "size": [
+    1920,
+    1080
+   ],
+   "pairs": "main"
+  },
+  {
+   "path": "touchdesigner/animator_clips.json",
+   "role": "doc",
+   "kind": "json",
+   "what": "animator_clips",
+   "bytes": 128175,
+   "mtime": "2026-12-11T11:59:15+01:00",
+   "sha256": "0094d078c8be1bca7c1acc2954e44267a2afce31fb4c03c80603bcbaadb24616"
+  },
+  {
+   "path": "touchdesigner/camera.csv",
+   "role": "camera",
+   "kind": "csv",
+   "bytes": 140522,
+   "mtime": "2026-12-11T11:37:29+01:00",
+   "sha256": "72ed7c8a52e4bf9d437f0215927b8ffa459741d937a03b592a6d84489afc5549"
+  },
+  {
+   "path": "touchdesigner/depth.mp4",
+   "role": "picture",
+   "kind": "video",
+   "what": "depth",
+   "encoding": "8-bit grey, near = white",
+   "bytes": 12312321,
+   "mtime": "2026-10-20T11:45:07+02:00",
+   "fps": 30.0,
+   "frames": 1159,
+   "size": [
+    1280,
+    720
+   ],
+   "pairs": "main"
+  },
+  {
+   "path": "touchdesigner/distance.mp4",
+   "role": "data",
+   "kind": "video",
+   "what": "distance",
+   "decode": "touchdesigner/td_meta.json#distance_movie",
+   "bytes": 890555789,
+   "mtime": "2026-10-20T11:45:17+02:00",
+   "fps": 30.0,
+   "frames": 1159,
+   "size": [
+    1280,
+    720
+   ],
+   "pairs": "main"
+  },
+  {
+   "path": "touchdesigner/focal_points.json",
+   "role": "doc",
+   "kind": "json",
+   "what": "focal_points",
+   "bytes": 9778,
+   "mtime": "2026-12-11T11:38:37+01:00",
+   "sha256": "65ee5d4d83778ba7fe4f8de0392c43fa2efbd1fd3ad0ad353c8fdf5cce3b3a40"
+  },
+  {
+   "path": "touchdesigner/points_dense.ply",
+   "role": "3d",
+   "kind": "ply",
+   "what": "points",
+   "bytes": 5662631,
+   "mtime": "2026-10-20T11:45:18+02:00",
+   "sha256": "1008d4eb1340d1f58ddfb35bf8ed99f68151d8a53a5a85290d2872449ae50b21"
+  },
+  {
+   "path": "touchdesigner/splat_check_######.jpg",
+   "role": "picture",
+   "kind": "sequence",
+   "what": "splat_check",
+   "encoding": "source | splat render | 50 % blend",
+   "count": 3,
+   "frame_of_file": "the digits in the name are the frame number",
+   "files": [
+    "splat_check_000000.jpg",
+    "splat_check_000579.jpg",
+    "splat_check_001158.jpg"
+   ],
+   "bytes": 734399,
+   "mtime": "2026-10-20T11:45:18+02:00"
+  },
+  {
+   "path": "touchdesigner/td_meta.json",
+   "role": "doc",
+   "kind": "json",
+   "bytes": 4900,
+   "mtime": "2026-12-11T12:06:18+01:00",
+   "sha256": "a41b1ee33b39a9c30025a22b12a8fb7dbad46b8acf5d403008bb096af54fcd8e"
+  },
+  {
+   "path": "touchdesigner/velocity/vel_######.exr",
+   "role": "data",
+   "kind": "sequence",
+   "count": 1159,
+   "frame_of_file": "the digits in the name are the frame number",
+   "bytes": 101975294,
+   "mtime": "2026-10-20T11:45:37+02:00"
+  },
+  {
+   "path": "touchdesigner/video.mp4",
+   "role": "picture",
+   "kind": "video",
+   "what": "video",
+   "bytes": 81626706,
+   "mtime": "2026-10-20T11:46:04+02:00",
+   "fps": 30.0,
+   "frames": 1159,
+   "size": [
+    1920,
+    1080
+   ],
+   "pairs": "main"
+  }
+ ]
+}

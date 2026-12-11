@@ -1,0 +1,69 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "montage.sequence",
+ "title": "montage.sequence v0 (draft): a Montage sequence (<name>.sequence.json)",
+ "description": "Written by Montage's bridge (bridge.py, fpa_sequence.py, generative.py, sets.py; sequence.stamp adds written_by/written_at and <key>_dropbox forms); read by Montage (sequence.validate, MontageEngine in TouchDesigner). Full description: montage/docs/sequence_format.md. Only the shape every reader relies on is checked here; sequence.validate adds the cross-event rules (unique ids, overlaps, out <= duration).",
+ "type": "object",
+ "required": ["format", "version", "meta", "events"],
+ "x-recommended": ["written_by", "written_at"],
+ "properties": {
+  "format": {"const": "montage.sequence"},
+  "version": {"const": 0},
+  "written_by": {"type": "string"},
+  "written_at": {"$ref": "#/$defs/datetime"},
+  "meta": {
+   "type": "object",
+   "required": ["fps"],
+   "properties": {
+    "name": {"type": "string"},
+    "fps": {"type": "number", "exclusiveMinimum": 0},
+    "width": {"type": "integer", "minimum": 1},
+    "height": {"type": "integer", "minimum": 1},
+    "duration": {"type": "integer", "minimum": 0},
+    "fit": {"enum": ["fit", "fill", "stretch", "focal"]},
+    "warnings": {"type": "array", "items": {"type": "string"}},
+    "assumptions": {"type": "array", "items": {"type": "string"}}
+   }
+  },
+  "clock": {"type": "object", "properties": {"time_base": {"enum": ["anchor", "tempo", "free"]}, "bpm": {"type": ["number", "null"]}}},
+  "audio": {
+   "type": "object",
+   "properties": {
+    "anchor": {"type": ["object", "null"]},
+    "sounds": {"type": "array", "items": {"type": "object", "required": ["in"], "properties": {"in": {"type": "integer"}, "out": {"type": "integer"}, "play_in": {"enum": ["td", "ableton"]}, "until": {"enum": ["fixed", "cut", "full"]}}}},
+    "transitions": {"type": "array"}
+   }
+  },
+  "events": {"type": "array", "items": {"$ref": "#/$defs/event"}},
+  "markers": {"type": "array", "items": {"type": "object", "required": ["frame"], "properties": {"frame": {"type": "integer"}}}},
+  "sections": {"type": "array", "items": {"type": "object"}},
+  "cues": {"type": "array"},
+  "slots": {"type": "array"},
+  "threads": {"type": "array"},
+  "seeds": {"type": "object"}
+ },
+ "$defs": {
+  "datetime": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+  "event": {
+   "type": "object",
+   "required": ["id", "track", "in", "out"],
+   "properties": {
+    "id": {"type": "string", "minLength": 1},
+    "track": {"type": "string", "minLength": 1},
+    "in": {"type": "integer", "minimum": 0},
+    "out": {"type": "integer", "minimum": 1},
+    "kind": {"enum": ["media", "slot", "generator", "compound", "unresolved", "td"]},
+    "asset": {
+     "type": "object",
+     "properties": {
+      "path": {"type": "string", "minLength": 1},
+      "path_dropbox": {"type": "string", "pattern": "^dropbox://"},
+      "kind": {"enum": ["image", "video", "audio"]},
+      "tags": {"type": "array", "items": {"type": "string"}}
+     }
+    },
+    "cell": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}
+   }
+  }
+ }
+}

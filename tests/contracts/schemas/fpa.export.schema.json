@@ -1,0 +1,59 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "fpa.export",
+ "title": "fpa.export v1: fpa_export.json beside an Aligner export (the numbered files)",
+ "description": "Written by the Aligner (aligner_core.write_export_record); read by Montage (library.export_record, pick_path, scan). For each numbered file its original. Paths: absolute <key>, <key>_rel (relative to this file's folder, '/') and <key>_dropbox (dropbox://); readers try _rel, then _dropbox, then the absolute one.",
+ "type": "object",
+ "required": ["_meta", "files"],
+ "properties": {
+  "_meta": {
+   "type": "object",
+   "required": ["format", "version"],
+   "x-recommended": ["written_by", "written_at"],
+   "properties": {
+    "format": {"const": "fpa.export"},
+    "version": {"const": 1},
+    "exported": {"type": "string"},
+    "written_by": {"type": "string"},
+    "written_at": {"$ref": "#/$defs/datetime"}
+   }
+  },
+  "source_folder": {"type": "string"},
+  "source_folder_rel": {"type": "string"},
+  "source_folder_dropbox": {"$ref": "#/$defs/dropbox"},
+  "focal_points": {"type": "string", "pattern": "focal_points\\.json$"},
+  "focal_points_rel": {"type": "string", "pattern": "focal_points\\.json$"},
+  "focal_points_dropbox": {"type": "string", "pattern": "^dropbox://.*focal_points\\.json$"},
+  "target_width": {"type": "integer", "minimum": 1},
+  "target_height": {"type": "integer", "minimum": 1},
+  "orientation": {"enum": ["landscape", "portrait"]},
+  "arrangement": {"type": "string"},
+  "order": {"type": "array", "items": {"type": "string"}},
+  "content_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+  "files": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": ["file", "source"],
+    "properties": {
+     "file": {"type": "string", "pattern": "^\\d{4,}\\.(jpg|png|mp4|mov)$"},
+     "index": {"type": "integer", "minimum": 0},
+     "source": {"type": "string", "minLength": 1, "pattern": "^[^/\\\\]+$"},
+     "source_path": {"type": "string"},
+     "source_path_rel": {"type": "string"},
+     "source_path_dropbox": {"$ref": "#/$defs/dropbox"},
+     "kind": {"enum": ["image", "video"]},
+     "framing": {"enum": ["fill", "place"]},
+     "hold_frames": {"type": "integer", "minimum": 1},
+     "in_frame": {"type": "integer", "minimum": 0},
+     "out_frame": {"type": "integer", "minimum": 0},
+     "fps": {"type": "number", "exclusiveMinimum": 0}
+    }
+   }
+  }
+ },
+ "$defs": {
+  "datetime": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"},
+  "dropbox": {"type": "string", "pattern": "^dropbox://"}
+ }
+}

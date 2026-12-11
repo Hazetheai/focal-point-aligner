@@ -1,0 +1,23 @@
+{
+ "_written_by": "DepthSeg Studio (manifest.py); regenerated with each library copy",
+ "written_by": "DepthSeg Studio 0.12.1",
+ "written_at": "2026-12-11T11:42:03+01:00",
+ "tags": [
+  "depthseg",
+  "poly_tunnels"
+ ],
+ "skip": [
+  "vel_*.exr"
+ ],
+ "assets": {},
+ "_depthseg": {
+  "tags": [
+   "depthseg",
+   "poly_tunnels"
+  ],
+  "skip": [
+   "vel_*.exr"
+  ],
+  "assets": {}
+ }
+}
