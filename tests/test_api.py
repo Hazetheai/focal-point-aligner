@@ -324,6 +324,18 @@ def test_engine_exits_when_its_parent_ends(tmp_path):
     child = int(pid_file.read_text())
 
     def alive(pid):
+        if os.name == "nt":
+            # os.kill(pid, 0) is not a probe on Windows (signal 0 is CTRL_C_EVENT): ask the process.
+            import ctypes
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return False
+            code = ctypes.c_ulong()
+            try:
+                return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259
+            finally:
+                kernel32.CloseHandle(handle)
         try:
             os.kill(pid, 0)
         except ProcessLookupError:

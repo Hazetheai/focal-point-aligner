@@ -8,6 +8,10 @@ import tempfile
 import os
 
 PROJECT_DIR = Path(__file__).parent.parent.resolve()
+CLI = str(PROJECT_DIR / "cli.py")
+# The CLI keeps its state in ./config.json. Run it in a folder of its own: in the checkout that
+# file is the desktop app's prefs (working directory, recents), which the tests must not touch.
+CLI_CWD = Path(tempfile.mkdtemp(prefix="fpa-cli-"))
 
 @pytest.fixture
 def temp_image_dir(tmp_path):
@@ -27,16 +31,16 @@ def initialized_cli(temp_image_dir, tmp_path):
     """Initialize CLI with test images."""
     output_dir = tmp_path / "output"
     # Remove any existing config.json in project dir
-    config_file = Path(PROJECT_DIR) / "config.json"
+    config_file = CLI_CWD / "config.json"
     if config_file.exists():
         config_file.unlink()
     result = subprocess.run(
-        [sys.executable, "cli.py", "init", 
+        [sys.executable, CLI, "init", 
          "--input", str(temp_image_dir),
          "--output", str(output_dir),
          "--json"],
         capture_output=True, text=True,
-        cwd=PROJECT_DIR
+        cwd=CLI_CWD
     )
     return temp_image_dir, output_dir, result
 
@@ -46,12 +50,12 @@ class TestCLIInit:
         """Test init with valid image folder."""
         output_dir = tmp_path / "output"
         result = subprocess.run(
-            [sys.executable, "cli.py", "init", 
+            [sys.executable, CLI, "init", 
              "--input", str(temp_image_dir),
              "--output", str(output_dir),
              "--json"],
             capture_output=True, text=True,
-            cwd=PROJECT_DIR
+            cwd=CLI_CWD
         )
         assert result.returncode == 0
         data = json.loads(result.stdout)
@@ -60,11 +64,11 @@ class TestCLIInit:
     def test_init_invalid_folder(self):
         """Test init with non-existent folder."""
         result = subprocess.run(
-            [sys.executable, "cli.py", "init", 
+            [sys.executable, CLI, "init", 
              "--input", "/nonexistent",
              "--json"],
             capture_output=True, text=True,
-            cwd=PROJECT_DIR
+            cwd=CLI_CWD
         )
         assert result.returncode != 0
 
@@ -74,11 +78,11 @@ class TestCLISetFocal:
         """Test setting a valid focal point."""
         temp_image_dir, output_dir, _ = initialized_cli
         result = subprocess.run(
-            [sys.executable, "cli.py", "set-focal", 
+            [sys.executable, CLI, "set-focal", 
              "--index", "0", "--x", "500", "--y", "300",
              "--json"],
             capture_output=True, text=True,
-            cwd=PROJECT_DIR
+            cwd=CLI_CWD
         )
         assert result.returncode == 0
         data = json.loads(result.stdout)
@@ -88,11 +92,11 @@ class TestCLISetFocal:
         """Test setting focal point with invalid index."""
         temp_image_dir, output_dir, _ = initialized_cli
         result = subprocess.run(
-            [sys.executable, "cli.py", "set-focal", 
+            [sys.executable, CLI, "set-focal", 
              "--index", "99", "--x", "500", "--y", "300",
              "--json"],
             capture_output=True, text=True,
-            cwd=PROJECT_DIR
+            cwd=CLI_CWD
         )
         assert result.returncode != 0
 
@@ -102,9 +106,9 @@ class TestCLINavigate:
         """Test navigating to next image."""
         temp_image_dir, output_dir, _ = initialized_cli
         result = subprocess.run(
-            [sys.executable, "cli.py", "navigate", "--next", "--json"],
+            [sys.executable, CLI, "navigate", "--next", "--json"],
             capture_output=True, text=True,
-            cwd=PROJECT_DIR
+            cwd=CLI_CWD
         )
         assert result.returncode == 0
         data = json.loads(result.stdout)
@@ -116,9 +120,9 @@ class TestCLIStatus:
         """Test status command returns correct info."""
         temp_image_dir, output_dir, _ = initialized_cli
         result = subprocess.run(
-            [sys.executable, "cli.py", "status", "--json"],
+            [sys.executable, CLI, "status", "--json"],
             capture_output=True, text=True,
-            cwd=PROJECT_DIR
+            cwd=CLI_CWD
         )
         assert result.returncode == 0
         data = json.loads(result.stdout)
@@ -132,15 +136,15 @@ class TestCLISave:
         """Test save command after setting focal point."""
         temp_image_dir, output_dir, _ = initialized_cli
         subprocess.run(
-            [sys.executable, "cli.py", "set-focal", 
+            [sys.executable, CLI, "set-focal", 
              "--index", "0", "--x", "500", "--y", "300"],
             capture_output=True, text=True,
-            cwd=PROJECT_DIR
+            cwd=CLI_CWD
         )
         result = subprocess.run(
-            [sys.executable, "cli.py", "save", "--json"],
+            [sys.executable, CLI, "save", "--json"],
             capture_output=True, text=True,
-            cwd=PROJECT_DIR
+            cwd=CLI_CWD
         )
         assert result.returncode == 0
 
@@ -150,9 +154,9 @@ class TestCLIListImages:
         """Test listing images."""
         temp_image_dir, output_dir, _ = initialized_cli
         result = subprocess.run(
-            [sys.executable, "cli.py", "list-images", "--json"],
+            [sys.executable, CLI, "list-images", "--json"],
             capture_output=True, text=True,
-            cwd=PROJECT_DIR
+            cwd=CLI_CWD
         )
         assert result.returncode == 0
         data = json.loads(result.stdout)
@@ -165,17 +169,17 @@ class TestCLIClearFocal:
         """Test clearing a set focal point."""
         temp_image_dir, output_dir, _ = initialized_cli
         subprocess.run(
-            [sys.executable, "cli.py", "set-focal", 
+            [sys.executable, CLI, "set-focal", 
              "--index", "0", "--x", "500", "--y", "300",
              "--json"],
             capture_output=True, text=True,
-            cwd=PROJECT_DIR
+            cwd=CLI_CWD
         )
         result = subprocess.run(
-            [sys.executable, "cli.py", "clear-focal", 
+            [sys.executable, CLI, "clear-focal", 
              "--index", "0", "--json"],
             capture_output=True, text=True,
-            cwd=PROJECT_DIR
+            cwd=CLI_CWD
         )
         assert result.returncode == 0
 
@@ -185,9 +189,9 @@ class TestCLISkip:
         """Test skipping current image moves to next."""
         temp_image_dir, output_dir, _ = initialized_cli
         result = subprocess.run(
-            [sys.executable, "cli.py", "skip", "--json"],
+            [sys.executable, CLI, "skip", "--json"],
             capture_output=True, text=True,
-            cwd=PROJECT_DIR
+            cwd=CLI_CWD
         )
         assert result.returncode == 0
         data = json.loads(result.stdout)
@@ -199,9 +203,9 @@ class TestCLIStats:
         """Test stats command returns correct counts."""
         temp_image_dir, output_dir, _ = initialized_cli
         result = subprocess.run(
-            [sys.executable, "cli.py", "stats", "--json"],
+            [sys.executable, CLI, "stats", "--json"],
             capture_output=True, text=True,
-            cwd=PROJECT_DIR
+            cwd=CLI_CWD
         )
         assert result.returncode == 0
         data = json.loads(result.stdout)
@@ -213,10 +217,10 @@ class TestCLIGetImage:
         """Test getting current image info."""
         temp_image_dir, output_dir, _ = initialized_cli
         result = subprocess.run(
-            [sys.executable, "cli.py", "get-image", 
+            [sys.executable, CLI, "get-image", 
              "--index", "0", "--json"],
             capture_output=True, text=True,
-            cwd=PROJECT_DIR
+            cwd=CLI_CWD
         )
         assert result.returncode == 0
         data = json.loads(result.stdout)
@@ -228,7 +232,7 @@ class TestCLIErrorHandling:
     def test_command_without_init(self, tmp_path):
         """Test running command without initializing first."""
         result = subprocess.run(
-            [sys.executable, "cli.py", "status", "--json"],
+            [sys.executable, CLI, "status", "--json"],
             capture_output=True, text=True,
             cwd=str(tmp_path)
         )
@@ -237,9 +241,9 @@ class TestCLIErrorHandling:
     def test_missing_init_args(self):
         """Test init without required --input."""
         result = subprocess.run(
-            [sys.executable, "cli.py", "init", "--json"],
+            [sys.executable, CLI, "init", "--json"],
             capture_output=True, text=True,
-            cwd=PROJECT_DIR
+            cwd=CLI_CWD
         )
         assert result.returncode != 0
 
@@ -249,12 +253,12 @@ class TestCLIExportAndOrder:
         temp_image_dir, output_dir, _ = initialized_cli
         for i in range(5):
             subprocess.run(
-                [sys.executable, "cli.py", "set-focal", "--index", str(i), "--x", "100", "--y", "50", "--json"],
-                cwd=PROJECT_DIR, check=True, capture_output=True,
+                [sys.executable, CLI, "set-focal", "--index", str(i), "--x", "100", "--y", "50", "--json"],
+                cwd=CLI_CWD, check=True, capture_output=True,
             )
         result = subprocess.run(
-            [sys.executable, "cli.py", "order", "--indices", "2,0,1,3,4", "--json"],
-            capture_output=True, text=True, cwd=PROJECT_DIR,
+            [sys.executable, CLI, "order", "--indices", "2,0,1,3,4", "--json"],
+            capture_output=True, text=True, cwd=CLI_CWD,
         )
         assert result.returncode == 0, result.stderr
         names = json.loads(result.stdout)["order"]
@@ -262,9 +266,9 @@ class TestCLIExportAndOrder:
 
         dest = output_dir / "export_out"
         result = subprocess.run(
-            [sys.executable, "cli.py", "export", "--orientation", "landscape",
+            [sys.executable, CLI, "export", "--orientation", "landscape",
              "--output", str(dest), "--json"],
-            capture_output=True, text=True, cwd=PROJECT_DIR,
+            capture_output=True, text=True, cwd=CLI_CWD,
         )
         assert result.returncode == 0, result.stderr + result.stdout
         data = json.loads(result.stdout)
