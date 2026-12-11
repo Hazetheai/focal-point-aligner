@@ -175,6 +175,7 @@ Windows: `venv\Scripts\python cli.py init --input C:\path\to\images --output C:\
 | `tags.py` | Montage tags (`montage.json`) |
 | `provenance.py` | `written_by` / `written_at`, relative + `dropbox://` paths, the tools' registry in Check setup |
 | `focal_merge.py` | Merge a `focal_points.json` another program changed (DepthSeg, a second window) |
+| `file_versions.py` | Format versions of shared files: a newer minor is kept, another major version is read but never written over (the set shows **Read-only**) |
 | `interop_registry.py` | Vendored copy of the shared tools' registry (`Dropbox/_software/interop`; keep unchanged) |
 | `cli.py` | CLI |
 | `src-tauri/` | Tauri 2 shell (macOS + Windows) |

@@ -39,6 +39,12 @@ The `focal_points.json` in the set's own folder was changed by another program (
 
 The set's tag file cannot be read. With Dropbox, it is probably *online-only*: right-click it in Finder (on Windows: File Explorer) → **Make available offline**, then reopen the set.
 
+If the message says the file is *version 1* (or another format), a newer program wrote it: the tags are shown, but this app does not change that file. Update the Focal Point Aligner, or tag in the program that wrote it.
+
+## The set says "Read-only"
+
+Its `focal_points.json` was written by a newer version of a program (another *major* version, such as 3.0). The app reads what it can, but does not save over that file, so your changes in this set are not kept. Update the Focal Point Aligner. (A file from a slightly newer version, such as 2.3, is fine: it is saved as 2.3 and nothing in it is lost.)
+
 ## A picture is the wrong way round
 
 Pictures are shown the way the camera recorded them. Use the **Flip** buttons on Preview to mirror one.
