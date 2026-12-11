@@ -208,7 +208,7 @@ def _depth_session():
 
 
 def mean_center_depth(path, session=None, frame_idx=None) -> float:
-    """Higher = farther (typical inverse-depth models vary; we use mean of center crop)."""
+    """Mean of the centre crop of Depth-Anything-V2's output. That model gives inverse depth: higher = nearer."""
     img = _load_bgr(path, 384, frame_idx=frame_idx)
     if img is None:
         return 0.0
@@ -249,7 +249,8 @@ def sort_indices_by_depth(paths: list[Path], near_to_far: bool = True, progress=
         scored.append((d, i))
         if progress:
             progress(i + 1, total, Path(p).name)
-    scored.sort(key=lambda t: t[0], reverse=not near_to_far)
+    # Higher score = nearer, so near → far is descending.
+    scored.sort(key=lambda t: t[0], reverse=near_to_far)
     return [i for _, i in scored]
 
 

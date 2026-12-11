@@ -346,3 +346,18 @@ def test_arrange_clear_slot(client, tmp_path):
     assert "2" not in body.get("arrangements", {})
     bad = client.post("/arrange/clear", json={"slot": "original"})
     assert bad.status_code == 400
+
+
+def test_depth_sort_near_to_far_puts_highest_score_first(monkeypatch):
+    """Depth-Anything-V2 gives inverse depth (higher = nearer): near → far is descending."""
+    from pathlib import Path
+
+    import arrange_auto
+
+    scores = {"far.jpg": 0.5, "near.jpg": 4.6, "mid.jpg": 2.0}
+    monkeypatch.setattr(arrange_auto, "_depth_session", lambda: None)
+    monkeypatch.setattr(arrange_auto, "mean_center_depth",
+                        lambda p, session=None, frame_idx=None: scores[Path(p).name])
+    paths = [Path("far.jpg"), Path("near.jpg"), Path("mid.jpg")]
+    assert arrange_auto.sort_indices_by_depth(paths, near_to_far=True) == [1, 2, 0]
+    assert arrange_auto.sort_indices_by_depth(paths, near_to_far=False) == [0, 2, 1]

@@ -31,6 +31,7 @@ from datetime import datetime
 from pathlib import Path
 
 import tags as montage_tags
+from data_files import data_file_filter
 from batch import (
     MEDIA_EXTENSIONS,
     _contains_media,
@@ -55,7 +56,9 @@ _UNSAFE_NAME = re.compile(r'[\x00-\x1f/\\:*?"<>|]')
 
 def _media_files(folder: Path):
     try:
-        return [f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in MEDIA_EXTENSIONS]
+        is_data = data_file_filter(folder)
+        return [f for f in folder.iterdir()
+                if f.is_file() and f.suffix.lower() in MEDIA_EXTENSIONS and not is_data(f.name)]
     except OSError:
         return []
 

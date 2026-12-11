@@ -291,6 +291,9 @@ Montage-facing pieces besides `focal_points.json` / `montage.json`. Both tools s
 - Focals keyed by **filename** (`focal_x`, `focal_y`, `original_width/height`, `auto_center`, `crop_scale`, `flip_h`, `flip_v`, `timestamp`; optional `framing`, `place_x` / `place_y` (Place only), `trim`; videos also `in_frame` / `out_frame` / `work_frame` / `media_kind` / `keyframes`). Legacy single-focal videos migrate to In/Out keyframes on load. Entries of discarded files stay (for Restore) but are not in `order`.
 - Top-level: `discarded`, `order` (filenames), `current_idx`, `alignment_mode`, `preview_state`, `_meta` (`version`, `target_width/height`, optional `source_folder`, `default_framing`), `arrangements`, `arrangement_active`, `arrangement_methods`, `arrangement_reversed`.
 - `load_focal_points()` re-applies `order` via `_reorder_files_by_names()`.
+- Keys other tools write are kept (v0.6.1): unknown `_`-prefixed top-level keys (DepthSeg's `_depthseg_focus`), unknown `_meta` keys and unknown per-file keys are remembered at load (`foreign_top`, `foreign_meta`, `foreign_entry`) and merged back under the rebuilt data on save. `OWN_META_KEYS` / `OWN_ENTRY_KEYS` in `aligner_core.py` list what this app writes; add a key there when the app starts writing it.
+- Data files are left out of a folder (v0.6.1, `data_files.py`): names matching the folder's `montage.json` `skip` globs, and assets of a `depthseg_manifest.json` (up to three folders up) whose `role` is not `picture` or `matte` (DepthSeg's `distance.mp4`, `velocity_*.mp4`).
+- AutoArrange Depth: Depth-Anything-V2 gives inverse depth (higher = nearer), so near → far sorts descending (fixed in v0.6.1; it ran backwards before).
 - Thumbs/previews: `<input>/.fpa_cache/` keyed by **filename**, not index (reorder must not reuse the wrong JPEG). Media URLs should cache-bust with `?n=<filename>`.
 ### Montage reads `focal_points.json`
 

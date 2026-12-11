@@ -29,8 +29,18 @@ except ImportError:
 import numpy as np
 
 import tags as montage_tags
+from data_files import data_file_filter
 
 JSON_VERSION = "2.0"
+# What this app writes into focal_points.json; anything else came from another tool and is kept on save.
+OWN_META_KEYS = {
+    "version", "target_width", "target_height", "source_folder", "default_framing", "in_place_exported",
+}
+OWN_ENTRY_KEYS = {
+    "timestamp", "focal_x", "focal_y", "original_width", "original_height", "auto_center", "crop_scale",
+    "flip_h", "flip_v", "framing", "place_x", "place_y", "trim", "hold_frames", "media_kind",
+    "in_frame", "out_frame", "work_frame", "fps", "frame_count", "keyframes",
+}
 
 # Sensible framing for any image size. Tweak these if output framing feels wrong;
 # they are documented in README.md and AGENTS.md.
@@ -1308,6 +1318,10 @@ class FocalPointAlignerCore:
         self.discarded = set()
         # Saved entries of discarded files, so Restore brings their focal / framing back.
         self.discarded_entries: dict = {}
+        # Keys other tools wrote (DepthSeg's _depthseg_focus, unknown _meta or per-file keys): kept on save.
+        self.foreign_top: dict = {}
+        self.foreign_meta: dict = {}
+        self.foreign_entry: dict = {}
         
         if self.json_path.exists():
             try:
@@ -1803,8 +1817,11 @@ class FocalPointAlignerCore:
         seen = set()
         files = []
         for folder in folders:
+            is_data = data_file_filter(folder)
             for f in folder.iterdir():
                 if not (f.is_file() and f.suffix.lower() in MEDIA_EXTENSIONS):
+                    continue
+                if is_data(f.name):
                     continue
                 if f.name in seen:
                     continue
@@ -2087,7 +2104,19 @@ class FocalPointAlignerCore:
                     "order", "_meta", "arrangements", "arrangement_active",
                     "arrangement_reversed", "arrangement_methods", "arrangement_modified",
                 }
-                focal_data = {k: v for k, v in data.items() if k not in skip_keys}
+                self.foreign_meta = {k: v for k, v in meta.items() if k not in OWN_META_KEYS}
+                self.foreign_top = {
+                    k: v for k, v in data.items() if k.startswith("_") and k not in skip_keys
+                }
+                focal_data = {
+                    k: v for k, v in data.items() if k not in skip_keys and k not in self.foreign_top
+                }
+                self.foreign_entry = {}
+                for name, entry in focal_data.items():
+                    if isinstance(entry, dict):
+                        extra = {k: v for k, v in entry.items() if k not in OWN_ENTRY_KEYS}
+                        if extra:
+                            self.foreign_entry[name] = extra
                 
                 existing_files = {f.name for f in self.image_files}
                 
@@ -2351,11 +2380,17 @@ class FocalPointAlignerCore:
             data["_meta"]["default_framing"] = self.default_framing
         if self.in_place_exported:
             data["_meta"]["in_place_exported"] = self.in_place_exported
+        data["_meta"] = {**self.foreign_meta, **data["_meta"]}
+        for key, value in self.foreign_top.items():
+            data.setdefault(key, value)
         
         data["order"] = [self.image_files[i].name for i in range(len(self.image_files))]
         
         for idx, img_file in enumerate(self.image_files):
             entry = self._entry_for(idx)
+            extra = self.foreign_entry.get(img_file.name)
+            if extra:
+                entry = {**extra, **(entry or {})}
             if entry is not None:
                 data[img_file.name] = entry
         live = {f.name for f in self.image_files}
