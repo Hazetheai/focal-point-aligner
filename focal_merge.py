@@ -1,0 +1,200 @@
+"""focal_points.json written by more than one program - UI-free (no OpenCV).
+
+DepthSeg Studio, the phone app and a second Aligner window can write the same
+``focal_points.json``. The core remembers the file's stamp when it reads or writes it; when the
+stamp has changed by the next save it merges with what is on disk (``merge_focal_data``) instead
+of overwriting it. ``project.py`` uses the same merge to refresh a working copy whose source
+changed.
+
+Three-way, against ``base`` (the file as this side last read or wrote it):
+
+- per-file entries: an entry this side did not change takes the other writer's version; one only
+  this side changed keeps ours; one both changed is a conflict: this side's Aligner keys
+  (``OWN_ENTRY_KEYS``) win, the other writer's other keys are kept. Compared without ``timestamp``,
+  the picture size and default values (``canon_entry``), so rewriting an entry is not an edit;
+- top-level keys of other tools (``_``-prefixed, e.g. ``_depthseg_focus``) and unknown ``_meta``
+  keys: three-way; when both changed the other tool's value is kept (it owns them);
+- the Aligner's own top-level and ``_meta`` keys: ``top="ours"`` keeps ours (the core: the open
+  session is what the user sees; a key the other writer changed is reported as ``kept``);
+  ``top="merge"`` merges them three-way too (conflicts reported), except ``current_idx`` and
+  ``written_by`` / ``written_at``, which stay ours.
+"""
+
+from __future__ import annotations
+
+import os
+
+# What this app writes into focal_points.json; anything else came from another tool and is kept on save.
+OWN_META_KEYS = {
+    "version", "target_width", "target_height", "source_folder", "default_framing", "in_place_exported",
+    "source_folder_rel", "source_folder_dropbox", "written_by", "written_at",
+}
+OWN_ENTRY_KEYS = {
+    "timestamp", "focal_x", "focal_y", "original_width", "original_height", "auto_center", "crop_scale",
+    "flip_h", "flip_v", "framing", "place_x", "place_y", "trim", "hold_frames", "media_kind",
+    "in_frame", "out_frame", "work_frame", "fps", "frame_count", "keyframes",
+}
+# Top-level keys that are not per-file entries.
+OWN_TOP_KEYS = {
+    "original_names",
+    "alignment_mode", "preview_state", "discarded", "current_idx", "duplicates",
+    "order", "_meta", "arrangements", "arrangement_active",
+    "arrangement_reversed", "arrangement_methods", "arrangement_modified",
+}
+ALWAYS_OURS_TOP = {"current_idx"}
+ALWAYS_OURS_META = {"written_by", "written_at"}
+
+ENTRY_NOISE = {"timestamp", "original_width", "original_height"}
+ENTRY_DEFAULTS = {"flip_h": False, "flip_v": False, "auto_center": False, "crop_scale": 1.0}
+
+_MISSING = object()
+
+
+def file_stamp(path):
+    """(inode, mtime_ns, size) of a file, None when it is missing. An atomic replace by any writer
+    gives the file a new inode, so even a same-size write within one mtime tick is seen."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def is_entry_key(key) -> bool:
+    return isinstance(key, str) and not key.startswith("_") and key not in OWN_TOP_KEYS
+
+
+def canon_entry(entry):
+    """An entry as compared for edits: no timestamp / picture size, default values left out."""
+    if not isinstance(entry, dict):
+        return entry
+    return {
+        k: v for k, v in entry.items()
+        if k not in ENTRY_NOISE and not (k in ENTRY_DEFAULTS and v == ENTRY_DEFAULTS[k])
+    }
+
+
+def _eq(a, b, canon=None):
+    if a is _MISSING or b is _MISSING:
+        return a is b
+    if canon:
+        return canon(a) == canon(b)
+    return a == b
+
+
+def _three_way(b, o, t, canon=None):
+    """(value, how): how is 'same', 'ours', 'theirs' or 'conflict' (value = ours)."""
+    if _eq(o, t, canon):
+        return o, "same"
+    if _eq(o, b, canon):
+        return t, "theirs"
+    if _eq(t, b, canon):
+        return o, "ours"
+    return o, "conflict"
+
+
+def _ordered_keys(*dicts):
+    seen = {}
+    for d in dicts:
+        for k in d:
+            seen.setdefault(k, None)
+    return list(seen)
+
+
+def _merge_meta(b, o, t, top, report):
+    b = b if isinstance(b, dict) else {}
+    o = o if isinstance(o, dict) else {}
+    t = t if isinstance(t, dict) else {}
+    out = {}
+    for k in _ordered_keys(o, t, b):
+        bv, ov, tv = b.get(k, _MISSING), o.get(k, _MISSING), t.get(k, _MISSING)
+        if k in OWN_META_KEYS:
+            if top == "merge" and k not in ALWAYS_OURS_META:
+                v, how = _three_way(bv, ov, tv)
+                if how == "theirs":
+                    report["taken"].append(f"_meta.{k}")
+                elif how == "conflict":
+                    report["conflicts"].append(f"_meta.{k}")
+            else:
+                v = ov
+                if k not in ALWAYS_OURS_META and not _eq(tv, bv) and not _eq(tv, ov):
+                    report["kept"].append(f"_meta.{k}")
+        else:  # another tool's
+            v, how = _three_way(bv, ov, tv)
+            if how == "conflict":
+                v = tv
+            if how in ("theirs", "conflict"):
+                report["foreign"].append(f"_meta.{k}")
+        if v is not _MISSING:
+            out[k] = v
+    return out
+
+
+def merge_focal_data(base, ours, theirs, top="ours"):
+    """Merge ``ours`` (what this side would write) with ``theirs`` (on disk now), both changed from
+    ``base``. Returns ``(merged, report)``; report lists ``taken`` (entries / keys from theirs),
+    ``conflicts`` (both changed; see the module doc for who wins), ``kept`` (own keys theirs changed,
+    ours kept: ``top="ours"``) and ``foreign`` (other tools' top-level / ``_meta`` keys taken)."""
+    base = base if isinstance(base, dict) else {}
+    ours = ours if isinstance(ours, dict) else {}
+    theirs = theirs if isinstance(theirs, dict) else {}
+    report = {"taken": [], "conflicts": [], "kept": [], "foreign": []}
+    merged = {}
+    for k in _ordered_keys(ours, theirs, base):
+        b, o, t = base.get(k, _MISSING), ours.get(k, _MISSING), theirs.get(k, _MISSING)
+        if k == "_meta":
+            v = _merge_meta(b, o, t, top, report)
+        elif k in OWN_TOP_KEYS:
+            if top == "merge" and k not in ALWAYS_OURS_TOP:
+                v, how = _three_way(b, o, t)
+                if how == "theirs":
+                    report["taken"].append(k)
+                elif how == "conflict":
+                    report["conflicts"].append(k)
+            else:
+                v = o
+                if k not in ALWAYS_OURS_TOP and not _eq(t, b) and not _eq(t, o):
+                    report["kept"].append(k)
+        elif isinstance(k, str) and k.startswith("_"):  # another tool's top-level key
+            v, how = _three_way(b, o, t)
+            if how == "conflict":
+                v = t
+            if how in ("theirs", "conflict"):
+                report["foreign"].append(k)
+        else:  # one file's entry
+            v, how = _three_way(b, o, t, canon_entry)
+            if how == "theirs":
+                report["taken"].append(k)
+            elif how == "conflict":
+                report["conflicts"].append(k)
+                if isinstance(o, dict) and isinstance(t, dict):
+                    v = {**{fk: fv for fk, fv in t.items() if fk not in OWN_ENTRY_KEYS},
+                         **{ok: ov for ok, ov in o.items() if ok in OWN_ENTRY_KEYS}}
+        if v is not _MISSING:
+            merged[k] = v
+    return merged, report
+
+
+def describe(report, writer=None) -> str:
+    """One plain sentence about a merge ('' when nothing of the other writer's was involved)."""
+    who = writer or "another program"
+    taken = [k for k in report.get("taken", []) if is_entry_key(k)]
+    conflicts = [k for k in report.get("conflicts", []) if is_entry_key(k)]
+    parts = []
+    if taken:
+        parts.append(f"took its changes for {_names(taken)}")
+    if conflicts:
+        parts.append(f"kept your edits for {_names(conflicts)} (its other keys kept)")
+    if report.get("foreign"):
+        parts.append("kept its own data (" + ", ".join(report["foreign"][:3]) + ")")
+    if report.get("kept"):
+        parts.append("kept this window's " + ", ".join(report["kept"][:3]))
+    if not parts:
+        return ""
+    return f"focal_points.json was changed by {who} while this set was open: " + "; ".join(parts) + "."
+
+
+def _names(names, limit=3):
+    shown = ", ".join(names[:limit])
+    more = len(names) - limit
+    return shown + (f" and {more} more" if more > 0 else "")

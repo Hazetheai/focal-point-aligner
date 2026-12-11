@@ -3479,6 +3479,15 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     return () => clearTimeout(t)
   }, [montageNote])
 
+  // focal_points.json changed on disk (DepthSeg, another window) and was merged on save, or the
+  // working copy took changes from its source when the set opened: say what happened.
+  const externalMerge = session?.external_merge
+  const externalKey = externalMerge ? `${externalMerge.at}|${externalMerge.n}` : ''
+  useEffect(() => {
+    if (externalKey && externalMerge?.text) setMontageNote(externalMerge.text)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalKey])
+
   async function openInMontage() {
     if (montageBusy) return
     setMontageBusy(true)

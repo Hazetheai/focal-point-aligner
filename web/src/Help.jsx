@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { marked } from 'marked'
 import { invoke } from '@tauri-apps/api/core'
-import { api, isTauriApp } from './api.js'
+import { api, isTauriApp, pickFolder } from './api.js'
 import { HELP_LEVELS, useHelpLevel } from './helpLevel.js'
 
 const GUIDE_PAGES = [
@@ -30,6 +30,91 @@ React + FastAPI, with an optional Tauri desktop shell. The desktop app needs its
 `
 
 const STATUS_MARK = { ok: '✓', warn: '!', error: '✕' }
+const FLAG_LABEL = { update: 'Update', incompatible: 'Incompatible' }
+
+/** Check setup → Montage: where Montage is (pref montage_home). Saves through POST /prefs. */
+function MontageHomeControl({ info, onChanged }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const save = async (value) => {
+    setBusy(true)
+    setError('')
+    try {
+      await api.savePrefs({ montage_home: value })
+      onChanged()
+    } catch (e) {
+      setError(e.message || String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const choose = async () => {
+    try {
+      const path = await pickFolder("Choose Montage's folder (the one with bridge/webui.py)")
+      if (path) await save(path)
+    } catch (e) {
+      setError(e.message || String(e))
+    }
+  }
+  const current = info?.home || ''
+  const source = info?.env != null ? 'Set by FPA_MONTAGE_ROOT'
+    : !current ? 'Turned off'
+      : info?.pref ? 'Chosen here' : 'Default folder'
+  return (
+    <div className="setup-action">
+      <span className="setup-action-path muted" title={current || 'Turned off'}>{source}</span>
+      <button
+        type="button"
+        className="secondary"
+        disabled={busy}
+        title="Choose the folder Montage is in (the one with bridge/webui.py)"
+        aria-label="Choose Montage folder"
+        onClick={choose}
+      >
+        Choose…
+      </button>
+      <button
+        type="button"
+        className="secondary"
+        disabled={busy || !info?.default || current === info.default}
+        title={`Look for Montage in ${info?.default || '~/Dev/montage'}`}
+        aria-label="Use the default Montage folder"
+        onClick={() => save(info.default)}
+      >
+        Default
+      </button>
+      <button
+        type="button"
+        className="secondary"
+        disabled={busy || !current}
+        title="Do not look for Montage (hides Open in Montage and its tag suggestions)"
+        aria-label="Turn off Montage"
+        onClick={() => save('')}
+      >
+        Turn off
+      </button>
+      {info?.env != null && (
+        <span className="setup-fix muted">FPA_MONTAGE_ROOT wins for this run; the folder chosen here is used when it is not set.</span>
+      )}
+      {error && <span className="setup-fix error">{error}</span>}
+    </div>
+  )
+}
+
+/** Check setup → Tools' registry: what other tools changed since this one was checked with them. */
+function RegistryFlags({ flags }) {
+  if (!flags?.length) return null
+  return (
+    <ul className="setup-flags">
+      {flags.map((f, i) => (
+        <li key={`${f.tool}-${i}`} className={f.level}>
+          <span className={`chip ${f.level}`}>{FLAG_LABEL[f.level] || f.level}</span>
+          <span>{f.text}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 /** Help → Something not working?: runs GET /diagnostics and lists what the app needs. */
 function SetupCheck() {
@@ -92,6 +177,8 @@ function SetupCheck() {
                 <span className="setup-label">{c.label}</span>
                 <span className="setup-detail muted" title={c.detail}>{c.detail}</span>
                 {c.fix && <span className="setup-fix">{c.fix}</span>}
+                {c.id === 'montage_home' && <MontageHomeControl info={data.montage} onChanged={run} />}
+                {c.id === 'registry' && <RegistryFlags flags={data.registry?.flags} />}
               </li>
             ))}
           </ul>

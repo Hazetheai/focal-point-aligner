@@ -44,7 +44,8 @@ def test_new_sidecar_format(tmp_path):
     out = montage_tags.edit_tags(tmp_path, ["a.jpg", "b.jpg"], add=["Night", "  Neon Sign ", "night"])
     assert out == {"a.jpg": ["neon_sign", "night"], "b.jpg": ["neon_sign", "night"]}
     data = _sidecar(tmp_path)
-    assert data["_meta"] == {"format": "montage.sidecar", "version": 0}
+    assert {k: data["_meta"][k] for k in ("format", "version")} == {"format": "montage.sidecar", "version": 0}
+    assert data["_meta"]["written_by"].startswith("Focal Point Aligner ") and data["_meta"]["written_at"]
     assert data["assets"]["a.jpg"] == {"tags": ["neon_sign", "night"]}
     # library.write_json_atomic(..., sort_keys=True): indent 1, sorted keys
     text = (tmp_path / "montage.json").read_text(encoding="utf-8")

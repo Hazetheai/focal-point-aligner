@@ -15,7 +15,8 @@ Rules kept here:
 - tags are lowercase, stored sorted and unique; an asset entry left empty is removed;
 - every other key (asset ``sound`` / ``relations`` / ``thread`` / ``note`` / ``resolve``,
   top-level keys) is preserved untouched;
-- writes are atomic (temp file in the same folder, then ``os.replace``), ``sort_keys``;
+- writes are atomic (temp file in the same folder, then ``os.replace``), ``sort_keys``, and stamp
+  ``_meta.written_by`` / ``_meta.written_at``;
 - a sidecar that exists but cannot be read or parsed is never replaced (that would wipe
   its tags), and a Dropbox online-only file (``SF_DATALESS``) is never read (reading
   downloads it): both raise ``SidecarError``.
@@ -34,6 +35,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 import montage_home
+import provenance
 
 logger = logging.getLogger(__name__)
 
@@ -104,8 +106,11 @@ def read_sidecar(folder) -> dict:
 
 def write_sidecar(folder, data: dict) -> None:
     """Write the whole sidecar or nothing (temp file beside it, then a rename), like
-    ``library.write_json_atomic(path, data, sort_keys=True)``."""
+    ``library.write_json_atomic(path, data, sort_keys=True)``. ``_meta`` gets ``written_by`` /
+    ``written_at`` (this app and now); every other key, also another tool's ``_written_by``, stays."""
     path = sidecar_path(folder)
+    meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else dict(SIDECAR_META)
+    data = {**data, "_meta": {**meta, **provenance.written_meta()}}
     tmp = path.parent / f".{SIDECAR}.tmp{os.getpid()}"
     try:
         with open(tmp, "w", encoding="utf-8", newline="") as f:

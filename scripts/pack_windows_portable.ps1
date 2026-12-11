@@ -72,10 +72,14 @@ $PyFiles = @(
   "project.py",
   "montage_home.py",
   "montage_link.py",
+  "provenance.py",
+  "focal_merge.py",
+  "interop_registry.py",
   "import_download.py",
   "cli.py",
   "__init__.py",
-  "requirements.txt"
+  "requirements.txt",
+  "package.json"   # the version (Check setup, written_by in the files the app writes)
 )
 foreach ($f in $PyFiles) {
   $src = Join-Path $Root $f

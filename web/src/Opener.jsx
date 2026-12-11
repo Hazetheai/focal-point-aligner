@@ -644,9 +644,18 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                           </span>
                           <span className="set-count mono">{s.media_count}</span>
                           <span className="set-count mono">{s.focal_count}/{s.media_count}</span>
-                          <span className={`chip ${s.available ? s.status : 'missing'}`}>
-                            {s.available ? statusLabel[s.status] : 'Missing'}
-                          </span>
+                          {s.available && s.source_changed ? (
+                            <span
+                              className="chip source-changed"
+                              title={`The source folder's focal_points.json changed since it was copied, and this set has its own edits to ${s.source_changed.conflicts.slice(0, 3).join(', ')}${s.source_changed.conflicts.length > 3 ? ` and ${s.source_changed.conflicts.length - 3} more` : ''}. Opening the set takes the source's other changes and keeps your edits.`}
+                            >
+                              Source changed
+                            </span>
+                          ) : (
+                            <span className={`chip ${s.available ? s.status : 'missing'}`}>
+                              {s.available ? statusLabel[s.status] : 'Missing'}
+                            </span>
+                          )}
                           <IconOpenSet />
                         </button>
                         {s.external ? (

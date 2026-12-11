@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 import montage_home
 import montage_link
+import provenance
 import tags as montage_tags
 from aligner_core import DEFAULT_MAX_ZOOM, FocalPointAlignerCore
 from batch import (
@@ -413,10 +414,7 @@ def health():
 
 
 def _app_version() -> str:
-    try:
-        return json.loads((ROOT / "package.json").read_text()).get("version", "")
-    except (OSError, ValueError):
-        return ""
+    return provenance.app_version()
 
 
 @app.get("/diagnostics")
@@ -515,9 +513,20 @@ def diagnostics():
         else:
             add("montage_home", "Montage", "ok",
                 "Not found (optional)" + (f": nothing at {home}" if home else ": turned off"),
-                "Open in Montage appears once Montage is in ~/Dev/montage, or set montage_home in the prefs.")
+                "Open in Montage appears once Montage is in ~/Dev/montage, or choose its folder here (Choose…).")
     except Exception as e:  # noqa: BLE001
         add("montage_home", "Montage", "warn", str(e))
+    montage_info = {
+        "home": None,
+        "pref": prefs.get(montage_home.HOME_PREF),
+        "env": os.environ.get(montage_home.HOME_ENV),
+        "default": str(montage_home.DEFAULT_HOME),
+    }
+    try:
+        h = montage_home.home(prefs)
+        montage_info["home"] = str(h) if h is not None else None
+    except Exception:  # noqa: BLE001
+        pass
 
     try:
         index = montage_tags.library_index_path(prefs)
@@ -531,15 +540,25 @@ def diagnostics():
     except Exception as e:  # noqa: BLE001
         add("montage", "Montage tag suggestions", "warn", str(e))
 
+    registry = provenance.registry_status()
+    if not registry["found"]:
+        add("registry", "Tools' registry", "ok", registry["summary"],
+            "Optional: shared through Dropbox (_software/interop/registry).")
+    else:
+        add("registry", "Tools' registry", "warn" if registry["flags"] else "ok", registry["summary"])
+
     worst = "error" if any(c["status"] == "error" for c in checks) else (
         "warn" if any(c["status"] == "warn" for c in checks) else "ok")
     return {
         "version": _app_version(),
         "status": worst,
         "checks": checks,
+        "registry": registry,
+        "montage": montage_info,
         "report": "\n".join(
             [f"Focal Point Aligner {_app_version()} · {platform.platform()}"]
             + [f"[{c['status']}] {c['label']}: {c['detail']}" for c in checks]
+            + [f"  [{f['level']}] {f['text']}" for f in registry["flags"]]
         ),
     }
 
@@ -991,13 +1010,16 @@ def montage_open(body: MontageOpenBody = MontageOpenBody()):
         started = True
         if port is None:
             raise HTTPException(502, "Montage's web UI did not start (see montage_webui_from_fpa.log in the temp folder)")
-    exported = core.export_mode != "in_place" and core.export_matches_order()
+    status = core.export_status() if core.export_mode != "in_place" else {"current": False, "reason": None}
+    exported = status["current"]
     use = "aligned" if exported else "source"
     note = None
     if not exported and any(core.framing_for(i)["framing"] == "place" for i in range(core.total_images)):
         note = "Montage crops the originals as Fill: export first to see your Place pictures as framed"
-    elif not exported and core.export_mode != "in_place" and (core.output_folder / "fpa_export.json").exists():
+    elif status["reason"] == "order":
         note = "The export is older than this order, so Montage uses the originals"
+    elif status["reason"] == "content":
+        note = "Focal points or settings changed since the export (older than these edits), so Montage uses the originals"
     name = core.input_folder.name
     if _project is not None:
         for s in _project.sets():
@@ -1464,6 +1486,9 @@ def _open_project_set(name: str) -> dict:
         _session = FocalPointAlignerCore(cfg)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+    note = proj.refresh_notes.pop(name, None)
+    if note:  # the working copy took changes from the source's focal_points.json: say so
+        _session._note_external_merge(note, {})
     try:
         _session.ensure_thumbnails()
     except Exception:

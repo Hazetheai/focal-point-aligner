@@ -20,6 +20,7 @@ order, with replaced originals and discards moved to the Trash.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -30,8 +31,10 @@ import zlib
 from datetime import datetime
 from pathlib import Path
 
+import provenance
 import tags as montage_tags
 from data_files import data_file_filter
+from focal_merge import is_entry_key, merge_focal_data
 from batch import (
     MEDIA_EXTENSIONS,
     _contains_media,
@@ -40,11 +43,17 @@ from batch import (
     merge_folders,
 )
 
+logger = logging.getLogger(__name__)
+
 PROJECT_FILE = "fpa_project.json"
 STATE_DIR = ".fpa"
 # Copied from a newly added folder. montage.json is not: tags stay in the media folder,
 # where Montage reads them (the core edits that file).
 STATE_FILES = ("focal_points.json",)
+# Beside the working copy: the source's focal_points.json as last copied (to see later changes),
+# and the flag left when the source changed entries this set also edited.
+SEED_BASE = ".focal_points.source.json"
+SEED_NOTE = ".focal_points.source-changed.json"
 MODES = ("copy", "in_place")
 # A set sent from the phone app ("Send to Mac"): <Set name>.zip holding <Set name>/ with the
 # photos, focal_points.json and optional montage.json. Only these are taken from an archive.
@@ -94,6 +103,24 @@ def _read_json(path: Path) -> dict:
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def _parse_json(raw: bytes):
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _write_atomic(path: Path, raw: bytes) -> None:
+    tmp = path.with_name(f".{path.name}.tmp{os.getpid()}")
+    try:
+        tmp.write_bytes(raw)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
 
 
 def _archive_set_name(raw: str) -> str:
@@ -172,6 +199,8 @@ class Project:
             if isinstance(s, dict) and s.get("name") and s.get("path")
         ]
         self.mode = data.get("mode") if data.get("mode") in MODES else "copy"
+        # set name -> sentence about a working copy refreshed from its source when it was opened
+        self.refresh_notes: dict = {}
 
     # ---------- persistence ----------
 
@@ -372,7 +401,8 @@ class Project:
                     raise ValueError(f"{name} appeared in the working directory; try again")
                 if data:
                     meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else {}
-                    meta["source_folder"] = str(dest)
+                    meta.update(provenance.written_meta())
+                    provenance.add_portable(meta, "source_folder", dest, state)
                     data["_meta"] = meta
                     state.parent.mkdir(parents=True, exist_ok=True)
                     state.mkdir()  # free: the name is not taken by a state dir
@@ -401,15 +431,92 @@ class Project:
             })
         return name
 
-    def _seed_state(self, name: str, source: Path):
-        """Copy existing focal data from the source once, so earlier work carries over."""
+    def _seed_state(self, name: str, source: Path, resolve: bool = False):
+        """Copy existing focal data from the source, so earlier work carries over, and keep the copy
+        in step when the source's file changes later (DepthSeg re-ran, the phone sent a new set).
+
+        Beside the working copy, ``SEED_BASE`` holds the source file as last copied. When the
+        source differs from it, the change is merged into the working copy (``merge_focal_data``,
+        top-level keys three-way): what this set did not edit takes the source's version. When the
+        set edited an entry the source also changed, refreshing would lose an edit: the set is
+        flagged (``SEED_NOTE``, ``source_changed`` in the set list) and nothing is written, until
+        ``resolve`` (opening the set): then the set's edits win for those entries and the note for
+        the status line is kept in ``refresh_notes[name]``."""
         state = self.state_dir(name)
         for fname in STATE_FILES:
             src = source / fname
             dst = state / fname
-            if src.is_file() and not dst.exists():
+            if not src.is_file():
+                continue
+            if not dst.exists():
                 state.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src, dst)
+                try:
+                    shutil.copy2(src, state / SEED_BASE)
+                except OSError:
+                    pass
+            elif fname == "focal_points.json":
+                try:
+                    self._refresh_from_source(name, state, src, dst, resolve)
+                except OSError as e:  # never block listing / opening a set
+                    logger.warning(f"Could not refresh {dst} from {src}: {e}")
+
+    def _refresh_from_source(self, name: str, state: Path, src: Path, dst: Path, resolve: bool):
+        base_path = state / SEED_BASE
+        note_path = state / SEED_NOTE
+        if montage_tags.is_online_only(src):
+            return  # reading would download it; check again once it is on disk
+        src_bytes = src.read_bytes()
+        if base_path.is_file():
+            base_bytes = base_path.read_bytes()
+            if base_bytes == src_bytes:
+                return  # the source has not changed since it was copied
+            base = _parse_json(base_bytes)
+        else:
+            # Copied before 0.6.2, without a record of what was copied.
+            dst_bytes = dst.read_bytes()
+            if dst_bytes == src_bytes or src.stat().st_mtime <= dst.stat().st_mtime:
+                _write_atomic(base_path, src_bytes)  # the copy is the newer work: start from here
+                return
+            base = None
+        theirs = _parse_json(src_bytes)
+        if theirs is None:
+            return  # unreadable (half written?): try again later
+        ours = _read_json(dst)
+        if base is None:
+            # Unknown starting point: the set's own keys stay, entries that differ are conflicts.
+            base = {k: v for k, v in theirs.items() if not is_entry_key(k)}
+        merged, report = merge_focal_data(base, ours, theirs, top="merge")
+        conflicts = report["conflicts"]
+        if conflicts and not resolve:
+            note = {"source": str(src), "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                    "conflicts": conflicts}
+            if _read_json(note_path).get("conflicts") != conflicts:
+                _write_atomic(note_path, json.dumps(note, indent=1).encode("utf-8"))
+            return
+        _write_atomic(dst, json.dumps(merged, indent=2).encode("utf-8"))
+        _write_atomic(base_path, src_bytes)
+        try:
+            note_path.unlink()
+        except FileNotFoundError:
+            pass
+        taken = [k for k in report["taken"] if is_entry_key(k)]
+        parts = []
+        if taken:
+            parts.append(f"took its changes for {len(taken)} picture{'s' if len(taken) != 1 else ''}")
+        edited = [k for k in conflicts if is_entry_key(k)]
+        if edited:
+            shown = ", ".join(edited[:3]) + (f" and {len(edited) - 3} more" if len(edited) > 3 else "")
+            parts.append(f"kept your edits for {shown}")
+        if parts:
+            self.refresh_notes[name] = (
+                f"The source folder's focal_points.json changed since it was copied: {'; '.join(parts)}.")
+        logger.info(f"Refreshed {dst} from {src}: {report}")
+
+    def source_changed(self, name: str):
+        """The flag ``_seed_state`` left for a set (``{source, at, conflicts}``), or None."""
+        note = _read_json(self.state_dir(name) / SEED_NOTE)
+        return note if note.get("conflicts") else None
 
     # ---------- status ----------
 
@@ -447,6 +554,7 @@ class Project:
             "status": status,
             "output": str(source if self.in_place else output),
             "in_place_exported": meta.get("in_place_exported"),
+            "source_changed": self.source_changed(name),
         }
 
     def list_sets(self):
@@ -459,7 +567,7 @@ class Project:
         source = Path(s["source"])
         if not source.is_dir():
             raise ValueError(f"Source folder is missing: {source}")
-        self._seed_state(name, source)
+        self._seed_state(name, source, resolve=True)
         state = self.state_dir(name)
         meta = _read_json(state / "focal_points.json").get("_meta") or {}
         tw = int(meta.get("target_width") or target_width)

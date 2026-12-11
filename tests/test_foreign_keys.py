@@ -25,7 +25,8 @@ def test_save_keeps_other_tools_keys(tmp_path):
 
     data = json.loads((img_dir / "focal_points.json").read_text())
     assert data["_depthseg_focus"] == focus
-    assert data["_meta"]["written_by"] == "DepthSeg Studio 0.12.0"
+    # written_by names the last writer (0.6.2): now this app.
+    assert data["_meta"]["written_by"].startswith("Focal Point Aligner ")
     assert data["_meta"]["version"] == "2.0"
     assert data["image0000.jpg"]["depthseg_track"] == "spot1"
     assert data["image0000.jpg"]["focal_x"] == 100

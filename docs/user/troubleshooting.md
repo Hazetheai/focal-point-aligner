@@ -27,6 +27,14 @@ Restart the app afterwards. **Check setup** shows whether it is found.
 
 The folder was moved, renamed, or is on a drive that is not connected. Reconnect the drive, or remove the set (×) and add the folder again from its new place — your work is kept.
 
+## Open in Montage is missing
+
+The app looks for Montage in `~/Dev/montage`. If it is somewhere else, open **Check setup** above and use **Choose…** on the Montage line to pick its folder (**Default** goes back to `~/Dev/montage`, **Turn off** stops looking).
+
+## A set says "Source changed"
+
+The `focal_points.json` in the set's own folder was changed by another program (for example DepthSeg) after the set was added, and you had also changed some of the same pictures here. Open the set: the other program's changes are taken, and your own changes to those pictures are kept. A note says which ones.
+
 ## Tags are greyed out
 
 The set's tag file cannot be read. With Dropbox, it is probably *online-only*: right-click it in Finder → **Make available offline**, then reopen the set.

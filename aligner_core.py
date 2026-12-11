@@ -4,6 +4,7 @@ Core logic for Focal Point Aligner — image processing, focal points, crop, exp
 UI-free; used by the FastAPI backend and CLI.
 """
 
+import hashlib
 import json
 import logging
 import math
@@ -28,19 +29,21 @@ except ImportError:
     PIL_AVAILABLE = False
 import numpy as np
 
+import provenance
 import tags as montage_tags
 from data_files import data_file_filter
+# What this app writes into focal_points.json (anything else came from another tool and is kept on
+# save), and the merge with a file another program changed while a set is open.
+from focal_merge import (  # noqa: F401 - OWN_* are part of this module's interface
+    OWN_ENTRY_KEYS,
+    OWN_META_KEYS,
+    OWN_TOP_KEYS,
+    describe as describe_merge,
+    file_stamp,
+    merge_focal_data,
+)
 
 JSON_VERSION = "2.0"
-# What this app writes into focal_points.json; anything else came from another tool and is kept on save.
-OWN_META_KEYS = {
-    "version", "target_width", "target_height", "source_folder", "default_framing", "in_place_exported",
-}
-OWN_ENTRY_KEYS = {
-    "timestamp", "focal_x", "focal_y", "original_width", "original_height", "auto_center", "crop_scale",
-    "flip_h", "flip_v", "framing", "place_x", "place_y", "trim", "hold_frames", "media_kind",
-    "in_frame", "out_frame", "work_frame", "fps", "frame_count", "keyframes",
-}
 
 # Sensible framing for any image size. Tweak these if output framing feels wrong;
 # they are documented in README.md and AGENTS.md.
@@ -55,6 +58,8 @@ EXPORT_RECORD = "fpa_export.json"
 EXPORT_FORMAT = "fpa.export"
 EXPORT_SUFFIXES = (".jpg", ".png", ".mp4", ".mov")
 _EXPORT_NAME = re.compile(r"^\d{4,}\.(jpg|png|mp4|mov)$", re.I)
+# Entry fields that do not change an exported picture (left out of the export's content_hash).
+_EXPORT_HASH_SKIP = {"timestamp", "original_width", "original_height", "auto_center", "work_frame"}
 EXPORT_MODES = ("copy", "in_place")
 _IN_PLACE_PREFIX = re.compile(r"^\d{4,}_")
 
@@ -1322,7 +1327,15 @@ class FocalPointAlignerCore:
         self.foreign_top: dict = {}
         self.foreign_meta: dict = {}
         self.foreign_entry: dict = {}
-        
+        # Entries of files not in this folder that carry another tool's keys: kept as they are.
+        self.foreign_orphans: dict = {}
+        # focal_points.json as last read / written (stamp + content): a different stamp at save time
+        # means another program wrote it, so the save merges instead of overwriting.
+        self._disk_stamp = None
+        self._disk_data: dict = {}
+        # Last merge with such a change, for the UI ({n, at, text, writer, taken, conflicts, kept}).
+        self.external_merge = None
+
         if self.json_path.exists():
             try:
                 with open(self.json_path, 'r') as f:
@@ -2050,11 +2063,16 @@ class FocalPointAlignerCore:
         return has_focal
 
     def load_focal_points(self):
+        # Stamp first: a write between the stat and the read is then seen (and merged) at the next save.
+        self._disk_stamp = file_stamp(self.json_path)
+        self._disk_data = {}
         if self.json_path.exists():
             try:
                 with open(self.json_path, 'r') as f:
                     data = json.load(f)
-                
+                if isinstance(data, dict):
+                    self._disk_data = data
+
                 if "alignment_mode" in data:
                     self.alignment_mode = data["alignment_mode"]
                 
@@ -2098,12 +2116,7 @@ class FocalPointAlignerCore:
                     self.original_names = {
                         str(k): str(v) for k, v in data["original_names"].items() if v
                     }
-                skip_keys = {
-                    "original_names",
-                    "alignment_mode", "preview_state", "discarded", "current_idx", "duplicates",
-                    "order", "_meta", "arrangements", "arrangement_active",
-                    "arrangement_reversed", "arrangement_methods", "arrangement_modified",
-                }
+                skip_keys = OWN_TOP_KEYS
                 self.foreign_meta = {k: v for k, v in meta.items() if k not in OWN_META_KEYS}
                 self.foreign_top = {
                     k: v for k, v in data.items() if k.startswith("_") and k not in skip_keys
@@ -2123,6 +2136,11 @@ class FocalPointAlignerCore:
                 self.discarded_entries = {
                     k: v for k, v in focal_data.items()
                     if k in self.discarded and k not in existing_files and isinstance(v, dict)
+                }
+                self.foreign_orphans = {
+                    k: v for k, v in focal_data.items()
+                    if k not in existing_files and k not in self.discarded and isinstance(v, dict)
+                    and any(key not in OWN_ENTRY_KEYS for key in v)
                 }
                 for filename, coords in focal_data.items():
                     if filename not in existing_files:
@@ -2373,9 +2391,12 @@ class FocalPointAlignerCore:
         },
             "current_idx": self.current_idx,
         }
+        data["_meta"].update(provenance.written_meta())
         if self.virtual_media:
-            # Focal data lives apart from the media: say where the media are.
-            data["_meta"]["source_folder"] = str(self.input_folder.resolve())
+            # Focal data lives apart from the media: say where the media are (absolute, relative
+            # to this file's folder, and dropbox:// when inside Dropbox).
+            provenance.add_portable(
+                data["_meta"], "source_folder", self.input_folder.resolve(), self.state_folder.resolve())
         if self.default_framing != DEFAULT_FRAMING:
             data["_meta"]["default_framing"] = self.default_framing
         if self.in_place_exported:
@@ -2397,7 +2418,10 @@ class FocalPointAlignerCore:
         for name, entry in self.discarded_entries.items():
             if name in self.discarded and name not in live:
                 data[name] = entry
-        
+        for name, entry in self.foreign_orphans.items():
+            if name not in live and name not in data:
+                data[name] = entry
+
         if self.alignment_mode:
             data["alignment_mode"] = self.alignment_mode
         
@@ -2429,6 +2453,7 @@ class FocalPointAlignerCore:
                 k: bool(v) for k, v in self.arrangement_modified.items() if v
             }
         
+        data = self._merge_external_change(data)
         try:
             # Own temp name per writer, so a save from another process never loses its file.
             tmp_path = self.json_path.with_name(
@@ -2436,9 +2461,106 @@ class FocalPointAlignerCore:
             )
             with open(tmp_path, 'w') as f:
                 json.dump(data, f, indent=2)
+            # The rename keeps the temp file's inode and mtime: this is the stamp of our write.
+            stamp = file_stamp(tmp_path)
             tmp_path.replace(self.json_path)
+            self._disk_stamp = stamp
+            self._disk_data = data
         except Exception as e:
             logger.warning(f"Warning: Could not save focal points: {e}")
+
+    # ---------------------------------------------------------------- another writer
+
+    def _merge_external_change(self, data: dict) -> dict:
+        """``data`` merged with focal_points.json when another program (DepthSeg, a second Aligner
+        window) wrote it since this session read or last wrote it; ``data`` itself otherwise.
+        Entries this session did not edit take the other writer's version (and are applied to the
+        session), this session's edits win for entries it edited, other tools' keys are kept.
+        A file that cannot be read is copied aside before it is replaced. Logged and reported in
+        ``external_merge`` (the snapshot carries it to the UI)."""
+        stamp = file_stamp(self.json_path)
+        if stamp is None or stamp == self._disk_stamp:
+            return data
+        try:
+            theirs = json.loads(self.json_path.read_text())
+            if not isinstance(theirs, dict):
+                raise ValueError("not a JSON object")
+        except (OSError, ValueError) as e:
+            backup = self.json_path.with_name(
+                f"{self.json_path.name}.external-{datetime.now().strftime('%Y%m%d-%H%M%S')}")
+            try:
+                shutil.copy2(self.json_path, backup)
+                kept = f"a copy was kept as {backup.name}"
+            except OSError:
+                kept = "it could not be copied aside"
+            logger.warning(f"focal_points.json changed on disk and could not be read ({e}); {kept}")
+            self._note_external_merge(
+                f"focal_points.json was changed by another program and could not be read; {kept}.", {})
+            return data
+        meta = theirs.get("_meta") if isinstance(theirs.get("_meta"), dict) else {}
+        writer = meta.get("written_by") if isinstance(meta.get("written_by"), str) else None
+        merged, report = merge_focal_data(self._disk_data, data, theirs)
+        self._apply_external(merged, report)
+        text = describe_merge(report, writer)
+        if text:
+            logger.warning(f"[external change] {self.json_path}: {text}")
+            self._note_external_merge(text, report, writer)
+        else:
+            logger.info(f"[external change] {self.json_path}: merged, nothing of the other writer's changed")
+        return merged
+
+    def _note_external_merge(self, text, report, writer=None):
+        n = (self.external_merge or {}).get("n", 0) + 1
+        self.external_merge = {
+            "n": n,
+            "at": provenance.now_local_iso(),
+            "text": text,
+            "writer": writer,
+            "taken": list(report.get("taken", [])),
+            "conflicts": list(report.get("conflicts", [])),
+            "kept": list(report.get("kept", [])),
+        }
+
+    def _clear_item_state(self, idx):
+        for d in (self.focal_points, self.auto_center_flags, self.crop_scales, self.flip_h, self.flip_v,
+                  self.framing, self.in_frames, self.out_frames, self.work_frames, self.keyframes):
+            d.pop(idx, None)
+        self.completed.discard(idx)
+
+    def _apply_external(self, merged: dict, report: dict):
+        """Bring entries / keys taken from another writer into this session."""
+        meta = merged.get("_meta") if isinstance(merged.get("_meta"), dict) else {}
+        self.foreign_meta = {k: v for k, v in meta.items() if k not in OWN_META_KEYS}
+        self.foreign_top = {
+            k: v for k, v in merged.items() if k.startswith("_") and k not in OWN_TOP_KEYS
+        }
+        index = {f.name: i for i, f in enumerate(self.image_files)}
+        for name in list(report.get("taken", [])) + list(report.get("conflicts", [])):
+            if name.startswith("_") or name in OWN_TOP_KEYS:
+                continue
+            entry = merged.get(name)
+            extra = {k: v for k, v in entry.items() if k not in OWN_ENTRY_KEYS} if isinstance(entry, dict) else {}
+            if extra:
+                self.foreign_entry[name] = extra
+            else:
+                self.foreign_entry.pop(name, None)
+            if name not in report.get("taken", []):
+                continue  # a conflict: this session's own keys stay
+            idx = index.get(name)
+            if idx is not None:
+                self._clear_item_state(idx)
+                if isinstance(entry, dict) and self._apply_saved_entry(idx, entry, self.image_files[idx]):
+                    self.completed.add(idx)
+                self.preview_dirty.add(idx)
+            elif name in self.discarded:
+                if isinstance(entry, dict):
+                    self.discarded_entries[name] = entry
+                else:
+                    self.discarded_entries.pop(name, None)
+            elif isinstance(entry, dict):
+                self.foreign_orphans[name] = entry
+            else:
+                self.foreign_orphans.pop(name, None)
     
     def set_target_size(self, width, height):
         """Update export/crop target size and mark all previews dirty."""
@@ -2966,6 +3088,7 @@ class FocalPointAlignerCore:
             },
             "arrangement_slots": ["original"] + [str(i) for i in range(1, ARRANGEMENT_SLOT_MAX + 1)],
             "ffmpeg_available": ffmpeg_available(),
+            "external_merge": self.external_merge,
         }
 
     def crop_for(self, idx, orientation=None):
@@ -3049,10 +3172,8 @@ class FocalPointAlignerCore:
         """``fpa_export.json`` beside the exports: for each numbered file its original, so a
         reader (Montage) never has to guess from the current order, which may have changed
         since. ``written``: index -> file name."""
-        if orientation == "portrait":
-            tw, th = self.target_height, self.target_width
-        else:
-            tw, th = self.target_width, self.target_height
+        tw, th = self._export_target(orientation)
+        base = Path(output_folder).resolve()
         files = []
         for i in sorted(written):
             src = self.image_files[i]
@@ -3060,10 +3181,12 @@ class FocalPointAlignerCore:
                 "file": written[i],
                 "index": i,
                 "source": src.name,
-                "source_path": str(src.resolve()),
+            }
+            provenance.add_portable(item, "source_path", src.resolve(), base)
+            item.update({
                 "kind": "video" if self.is_video(i) else "image",
                 "framing": self.framing_for(i)["framing"],
-            }
+            })
             if self.hold_of(i) and not self.is_video(i):
                 item["hold_frames"] = self.hold_of(i)
             if self.is_video(i):
@@ -3078,16 +3201,22 @@ class FocalPointAlignerCore:
                 "format": EXPORT_FORMAT,
                 "version": 1,
                 "exported": datetime.now().isoformat(timespec="seconds"),
+                **provenance.written_meta(),
             },
-            "source_folder": str(self.input_folder.resolve()),
-            "focal_points": str(self.json_path.resolve()),
+        }
+        provenance.add_portable(record, "source_folder", self.input_folder.resolve(), base)
+        provenance.add_portable(record, "focal_points", self.json_path.resolve(), base)
+        record.update({
             "target_width": tw,
             "target_height": th,
             "orientation": orientation,
             "arrangement": self.arrangement_active or "original",
             "order": [f.name for f in self.image_files],
+            # What the exports were made from (focal points, framing, trims, size): an export whose
+            # hash no longer matches the session is stale even when the order still matches.
+            "content_hash": self.export_content_hash(orientation),
             "files": files,
-        }
+        })
         path = Path(output_folder) / EXPORT_RECORD
         tmp = path.with_name(f".{EXPORT_RECORD}.tmp{os.getpid()}")
         tmp.write_text(json.dumps(record, indent=1))
@@ -3101,13 +3230,49 @@ class FocalPointAlignerCore:
         except OSError:
             return False
 
-    def export_matches_order(self) -> bool:
-        """Whether the last export's record still lists the current files in the current order."""
+    def _export_target(self, orientation):
+        if orientation == "portrait":
+            return self.target_height, self.target_width
+        return self.target_width, self.target_height
+
+    def export_content_hash(self, orientation="landscape") -> str:
+        """sha256 over what an export is made from: the target size (as exported) and, for every
+        item with a focal (the ones exported), its position, name and saved entry without the
+        fields that do not change the pixels (timestamp, picture size, auto_center, work_frame)."""
+        tw, th = self._export_target(orientation)
+        items = []
+        for i, f in enumerate(self.image_files):
+            if self.focal_points.get(i) is None:
+                continue
+            entry = {k: v for k, v in (self._entry_for(i) or {}).items() if k not in _EXPORT_HASH_SKIP}
+            items.append([i, f.name, entry])
+        blob = json.dumps(
+            {"target": [int(tw), int(th)], "default_framing": self.default_framing, "items": items},
+            sort_keys=True, separators=(",", ":"), default=str,
+        )
+        return "sha256:" + hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+    def export_status(self) -> dict:
+        """``{current, reason}`` for the last export: reason ``missing`` (no readable record),
+        ``order`` (other files or order), ``content`` (focal points / settings changed since; only
+        records from 0.6.2 on carry ``content_hash``, older ones are judged by order alone) or None."""
         try:
             rec = json.loads((self.output_folder / EXPORT_RECORD).read_text())
+            if not isinstance(rec, dict):
+                raise ValueError("not a JSON object")
         except (OSError, ValueError):
-            return False
-        return rec.get("order") == [f.name for f in self.image_files]
+            return {"current": False, "reason": "missing"}
+        if rec.get("order") != [f.name for f in self.image_files]:
+            return {"current": False, "reason": "order"}
+        saved = rec.get("content_hash")
+        if saved and saved != self.export_content_hash(rec.get("orientation") or "landscape"):
+            return {"current": False, "reason": "content"}
+        return {"current": True, "reason": None}
+
+    def export_matches_order(self) -> bool:
+        """Whether the last export still matches the session: same files in the same order and
+        (records with ``content_hash``) the same focal points and settings."""
+        return self.export_status()["current"]
 
     # ---------------------------------------------------------------- in place
 
@@ -3326,10 +3491,14 @@ class FocalPointAlignerCore:
             data = {}
         meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else {}
         meta["in_place_exported"] = datetime.now().isoformat(timespec="seconds")
-        meta.pop("source_folder", None)
+        meta.update(provenance.written_meta())
+        provenance.drop_portable(meta, "source_folder")
         out = {"_meta": meta}
         if self.virtual_media:
-            meta["source_folder"] = str(self.input_folder.resolve())
+            provenance.add_portable(meta, "source_folder", self.input_folder.resolve(), self.state_folder.resolve())
+        for key, value in data.items():  # other tools' top-level keys (DepthSeg's _depthseg_focus)
+            if key.startswith("_") and key not in OWN_TOP_KEYS:
+                out[key] = value
         for key in ("alignment_mode", "current_idx"):
             if key in data:
                 out[key] = data[key]
