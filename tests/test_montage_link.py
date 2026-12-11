@@ -262,12 +262,30 @@ def _montage(root: Path, index=None) -> Path:
     return root
 
 
+def test_default_home_on_windows_includes_the_drive_root(tmp_path, monkeypatch):
+    import montage_home
+
+    monkeypatch.setattr(montage_home, "WINDOWS", True)
+    monkeypatch.setattr(montage_home, "DEFAULT_HOME", tmp_path / "home" / "Dev" / "montage")
+    monkeypatch.setattr(montage_home, "DRIVE_HOME", tmp_path / "C" / "Dev" / "montage")
+    assert montage_home.default_home() == tmp_path / "C" / "Dev" / "montage", "neither exists: C:\Dev"
+    _montage(tmp_path / "C" / "Dev" / "montage")
+    monkeypatch.delenv("FPA_MONTAGE_ROOT", raising=False)
+    assert montage_link.montage_root({}) == tmp_path / "C" / "Dev" / "montage"
+    _montage(tmp_path / "home" / "Dev" / "montage")
+    assert montage_home.default_home() == tmp_path / "home" / "Dev" / "montage", "~/Dev first, as on the Mac"
+    monkeypatch.setattr(montage_home, "WINDOWS", False)
+    monkeypatch.setattr(montage_home, "DEFAULT_HOME", tmp_path / "none")
+    assert montage_home.default_home() == tmp_path / "none", "Mac: only ~/Dev/montage"
+
+
 def test_montage_root_lookup(tmp_path, monkeypatch):
     import montage_home
 
     root = _montage(tmp_path / "montage")
     monkeypatch.delenv("FPA_MONTAGE_ROOT", raising=False)
     monkeypatch.setattr(montage_home, "DEFAULT_HOME", tmp_path / "Dev" / "montage")
+    monkeypatch.setattr(montage_home, "DRIVE_HOME", tmp_path / "drive" / "Dev" / "montage")
     assert montage_link.montage_root({}) is None, "default ~/Dev/montage absent"
     _montage(tmp_path / "Dev" / "montage")
     assert montage_link.montage_root({}) == tmp_path / "Dev" / "montage"

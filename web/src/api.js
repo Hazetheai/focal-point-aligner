@@ -129,10 +129,10 @@ export async function pickFolder(title = 'Select folder') {
   if (isTauri()) {
     try {
       const { open } = await import('@tauri-apps/plugin-dialog')
-      const path = await open({ directory: true, multiple: false, title })
-      if (path) return path
+      // Cancelled = null: do not open the engine's picker after it (a second window).
+      return (await open({ directory: true, multiple: false, title })) || null
     } catch {
-      /* fall through to the local API picker */
+      /* no dialog plugin: fall through to the local API picker */
     }
   }
   const data = await req('/dialog/folder', {
@@ -142,7 +142,7 @@ export async function pickFolder(title = 'Select folder') {
   return data.path || null
 }
 
-/** Several folders at once (macOS / zenity); one folder elsewhere. Returns [] when cancelled. */
+/** Several folders at once (macOS, Windows, zenity); one folder elsewhere. Returns [] when cancelled. */
 export async function pickFolders(title = 'Select folders') {
   if (isTauri()) {
     try {
@@ -172,9 +172,9 @@ export async function pickFile(title = 'Select file', types = ['txt'], label = '
         title,
         filters: types?.length ? [{ name: label, extensions: types }] : undefined,
       })
-      if (path) return path
+      return path || null
     } catch {
-      /* fall through */
+      /* no dialog plugin: fall through to the local API picker */
     }
   }
   const data = await req('/dialog/file', {

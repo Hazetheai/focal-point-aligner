@@ -99,7 +99,7 @@ def media_subfolders(folder: Path):
 
 def _read_json(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -207,7 +207,7 @@ class Project:
     def save(self):
         data = {"version": 1, "mode": self.mode, "sources": self.sources}
         tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data, indent=2))
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
         os.replace(tmp, self.path)
 
     def set_mode(self, mode: str):
@@ -408,7 +408,7 @@ class Project:
                     state.mkdir()  # free: the name is not taken by a state dir
                     state_made = True
                     tmp_json = state / ".focal_points.json.import"
-                    tmp_json.write_text(json.dumps(data, indent=2))
+                    tmp_json.write_text(json.dumps(data, indent=2), encoding="utf-8")
                     os.replace(tmp_json, state / "focal_points.json")
                 os.rename(tmp, dest)
             except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, OSError, EOFError) as e:

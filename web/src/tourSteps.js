@@ -1,5 +1,6 @@
 // On-screen tour steps. `target` is a CSS selector; steps whose target is not on screen are
 // skipped, unless they have no target (then the card shows in the middle).
+import { TRASH } from './platform.js'
 
 export const OPENER_TOUR = [
   {
@@ -14,7 +15,7 @@ export const OPENER_TOUR = [
   {
     target: '[data-tour="export-mode"]',
     title: 'Copies or in place',
-    body: 'Separate copies keeps your folders as they are and saves exports in the working directory. Work in place (red) is for tidying a folder for good: export replaces its pictures, numbered in your order, and the originals go to the Trash.',
+    body: `Separate copies keeps your folders as they are and saves exports in the working directory. Work in place (red) is for tidying a folder for good: export replaces its pictures, numbered in your order, and the originals go to the ${TRASH}.`,
   },
   {
     target: '[data-tour="add-folders"]',

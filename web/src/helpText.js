@@ -1,5 +1,6 @@
 // Longer explanations for Help level "High", keyed by a control's aria-label (or title).
 // Short and plain: what it is and when to use it. The control's own title is shown above.
+import { TRASH } from './platform.js'
 
 export const HELP_TEXT = {
   // Start screen
@@ -9,7 +10,7 @@ export const HELP_TEXT = {
   'Add folders from anywhere as sets. They are only read, never changed.': 'Each folder becomes one row in the list below. Tick Subfolders as sets to give every subfolder its own row. You can pick several folders at once.',
   'Add folders from anywhere as sets. Export will replace their files (work in place).': 'Each folder becomes one row in the list below. You are working in place, so exporting a set replaces the files in its folder.',
   'Separate copies': 'Exports are new files in <set>_aligned inside the working directory. Your folders stay exactly as they are. The safe choice.',
-  'Work in place': 'For tidying a folder for good (an archive). Export replaces each picture with its aligned version in the same folder, renamed 0000_name, 0001_name… in your order. Originals and discarded files go to the Trash.',
+  'Work in place': `For tidying a folder for good (an archive). Export replaces each picture with its aligned version in the same folder, renamed 0000_name, 0001_name… in your order. Originals and discarded files go to the ${TRASH}.`,
   'Download images from URL lists into the working directory as new sets': 'Paste web links to pictures, or pick a text file of links. Each list is downloaded into a new set.',
   'Add from phone': 'Import a set sent from the phone app: its photos, focal points, order and tags. Pick the .zip it made (Send to Mac puts it in Downloads); in the desktop app you can also drop the .zip on this window. It becomes a new set in the working directory.',
   'Folder tools': 'Merge several sets into one, or fix files whose type does not match their name.',

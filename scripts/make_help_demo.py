@@ -218,7 +218,7 @@ def main() -> int:
         "target_height": TARGET[1],
         "montage_index": "",
     }
-    (out / "prefs.json").write_text(json.dumps(prefs, indent=2))
+    (out / "prefs.json").write_text(json.dumps(prefs, indent=2), encoding="utf-8")
     print(out / "prefs.json")
     return 0
 

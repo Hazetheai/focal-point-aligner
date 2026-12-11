@@ -34,7 +34,7 @@ def load_core_from_config():
     config_path = Path("config.json")
     if not config_path.exists():
         return None
-    with open(config_path, 'r') as f:
+    with open(config_path, 'r', encoding='utf-8') as f:
         config = json.load(f)
     input_folder = config.get("input_folder")
     if not input_folder or not Path(input_folder).exists():
@@ -63,7 +63,7 @@ def cmd_init(args):
         config["output_folder"] = str(Path(args.output).resolve())
 
     config_path = Path("config.json")
-    with open(config_path, 'w') as f:
+    with open(config_path, 'w', encoding='utf-8') as f:
         json.dump(config, f, indent=2)
 
     try:
@@ -533,7 +533,7 @@ def cmd_batch_set(args):
 
     import json
     try:
-        with open(args.file, 'r') as f:
+        with open(args.file, 'r', encoding='utf-8') as f:
             focal_points = json.load(f)
     except Exception as e:
         output_error(f"Could not load file: {e}", args.json)
@@ -569,7 +569,7 @@ def cmd_test_run(args):
     """Run a sequence of operations from JSON file."""
     import json
     try:
-        with open(args.operations, 'r') as f:
+        with open(args.operations, 'r', encoding='utf-8') as f:
             operations = json.load(f)
     except Exception as e:
         output_error(f"Could not load operations file: {e}", args.json)

@@ -8,7 +8,8 @@ putting ``bridge/`` on ``sys.path`` (its module names would shadow ours).
 Montage is optional: every function here answers None or a default when it is missing.
 
 Home: $FPA_MONTAGE_ROOT (empty = no Montage), else the ``montage_home`` pref, else the
-older ``montage_root`` pref, else ``~/Dev/montage``.
+older ``montage_root`` pref, else ``default_home()``: ``~/Dev/montage``; on Windows also
+``<system drive>/Dev/montage`` (``C:/Dev/montage``, where the PC keeps its clones).
 """
 
 from __future__ import annotations
@@ -25,6 +26,9 @@ HOME_ENV = "FPA_MONTAGE_ROOT"
 HOME_PREF = "montage_home"
 LEGACY_HOME_PREF = "montage_root"
 DEFAULT_HOME = Path.home() / "Dev" / "montage"
+# A Windows PC keeps its clones at the drive root (C:\Dev\montage) rather than in the user folder.
+DRIVE_HOME = Path(Path.home().anchor or "C:\\") / "Dev" / "montage"
+WINDOWS = os.name == "nt"
 PATHS_FILE = Path("bridge") / "paths.py"
 CACHE_INDEX = Path.home() / "Library" / "Caches" / "Montage" / "library" / "index.json"
 
@@ -41,8 +45,19 @@ def home(prefs: Optional[dict] = None) -> Optional[Path]:
     elif prefs.get(LEGACY_HOME_PREF):
         value = str(prefs[LEGACY_HOME_PREF]).strip()
     else:
-        return DEFAULT_HOME
+        return default_home()
     return Path(value).expanduser() if value else None
+
+
+def default_home() -> Path:
+    """Montage's folder when nothing is set: ``~/Dev/montage``. On Windows the first of
+    ``~/Dev/montage`` and ``C:/Dev/montage`` that exists, else ``C:/Dev/montage``."""
+    if not WINDOWS:
+        return DEFAULT_HOME
+    for candidate in (DEFAULT_HOME, DRIVE_HOME):
+        if candidate.is_dir():
+            return candidate
+    return DRIVE_HOME
 
 
 def _stamp(path: Path):

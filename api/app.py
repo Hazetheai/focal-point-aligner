@@ -30,6 +30,7 @@ from batch import (
 )
 
 from project import Project  # noqa: E402
+from api import win_dialogs
 
 ROOT = Path(__file__).resolve().parent.parent
 # FPA_PREFS points a second copy (tests, previews) at its own prefs file.
@@ -52,7 +53,7 @@ def _core() -> FocalPointAlignerCore:
 def load_prefs() -> dict:
     if PREFS_PATH.exists():
         try:
-            return json.loads(PREFS_PATH.read_text())
+            return json.loads(PREFS_PATH.read_text(encoding="utf-8"))
         except Exception:
             return {}
     return {}
@@ -61,7 +62,7 @@ def load_prefs() -> dict:
 def save_prefs(data: dict) -> dict:
     merged = load_prefs()
     merged.update({k: v for k, v in data.items() if v is not None})
-    PREFS_PATH.write_text(json.dumps(merged, indent=2))
+    PREFS_PATH.write_text(json.dumps(merged, indent=2), encoding="utf-8")
     return merged
 
 
@@ -272,21 +273,8 @@ def pick_folder_dialog(title: str = "Select folder") -> Optional[str]:
             path = proc.stdout.strip().rstrip("/")
             return path or None
         if system == "Windows":
-            ps = (
-                "Add-Type -AssemblyName System.Windows.Forms; "
-                "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
-                f"$d.Description = '{title.replace(chr(39), '')}'; "
-                "$d.ShowNewFolderButton = $true; "
-                "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.SelectedPath }"
-            )
-            proc = subprocess.run(
-                ["powershell", "-STA", "-NoProfile", "-Command", ps],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            path = (proc.stdout or "").strip()
-            return path or None
+            picked = win_dialogs.pick_folders(title, multiple=False)
+            return picked[0] if picked else None
         zenity = shutil.which("zenity")
         kdialog = shutil.which("kdialog")
         if zenity:
@@ -313,7 +301,7 @@ def pick_folder_dialog(title: str = "Select folder") -> Optional[str]:
 
 
 def pick_folders_dialog(title: str = "Select folders") -> list[str]:
-    """Native multi-folder picker where the OS offers one (macOS, zenity); else a single pick."""
+    """Native multi-folder picker (macOS, Windows Explorer picker, zenity); else a single pick."""
     system = platform.system()
     try:
         if system == "Darwin":
@@ -330,8 +318,10 @@ def pick_folders_dialog(title: str = "Select folders") -> list[str]:
             if proc.returncode != 0:
                 return []
             return [line.rstrip("/") for line in proc.stdout.splitlines() if line.strip()]
+        if system == "Windows":
+            return win_dialogs.pick_folders(title, multiple=True)
         zenity = shutil.which("zenity")
-        if system != "Windows" and zenity:
+        if zenity:
             proc = subprocess.run(
                 [zenity, "--file-selection", "--directory", "--multiple", "--separator=\n", f"--title={title}"],
                 capture_output=True, text=True, check=False,
@@ -367,26 +357,7 @@ def pick_file_dialog(
                 return None
             return proc.stdout.strip() or None
         if system == "Windows":
-            filt = "All files (*.*)|*.*"
-            if types:
-                pats = ";".join(f"*.{t}" for t in types)
-                name = (label or "Text").replace("|", "").replace("'", "")
-                filt = f"{name} ({pats})|{pats}|All files (*.*)|*.*"
-            ps = (
-                "Add-Type -AssemblyName System.Windows.Forms; "
-                "$d = New-Object System.Windows.Forms.OpenFileDialog; "
-                f"$d.Title = '{title.replace(chr(39), '')}'; "
-                f"$d.Filter = '{filt}'; "
-                "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }"
-            )
-            proc = subprocess.run(
-                ["powershell", "-STA", "-NoProfile", "-Command", ps],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            path = (proc.stdout or "").strip()
-            return path or None
+            return win_dialogs.pick_file(title, types, label)
         zenity = shutil.which("zenity")
         if zenity:
             cmd = [zenity, "--file-selection", f"--title={title}"]
@@ -460,9 +431,9 @@ def diagnostics():
         version = ""
         encoders = ""
         try:
-            out = subprocess.run([ffmpeg, "-hide_banner", "-version"], capture_output=True, text=True, timeout=10)
+            out = subprocess.run([ffmpeg, "-hide_banner", "-version"], capture_output=True, encoding="utf-8", errors="replace", timeout=10)
             version = (out.stdout.splitlines() or [""])[0].split(" Copyright")[0]
-            enc = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=10)
+            enc = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, encoding="utf-8", errors="replace", timeout=10)
             encoders = enc.stdout
         except (OSError, subprocess.SubprocessError) as e:
             version = f"Found at {ffmpeg} but it did not run ({e.__class__.__name__})"
@@ -513,14 +484,15 @@ def diagnostics():
         else:
             add("montage_home", "Montage", "ok",
                 "Not found (optional)" + (f": nothing at {home}" if home else ": turned off"),
-                "Open in Montage appears once Montage is in ~/Dev/montage, or choose its folder here (Choose…).")
+                f"Open in Montage appears once Montage is in {montage_home.default_home()}, "
+                "or choose its folder here (Choose…).")
     except Exception as e:  # noqa: BLE001
         add("montage_home", "Montage", "warn", str(e))
     montage_info = {
         "home": None,
         "pref": prefs.get(montage_home.HOME_PREF),
         "env": os.environ.get(montage_home.HOME_ENV),
-        "default": str(montage_home.DEFAULT_HOME),
+        "default": str(montage_home.default_home()),
     }
     try:
         h = montage_home.home(prefs)
@@ -1002,7 +974,8 @@ def montage_open(body: MontageOpenBody = MontageOpenBody()):
     core = _core()
     root = montage_link.montage_root(load_prefs())
     if root is None:
-        raise HTTPException(404, "Montage is not on this computer (set montage_home in the prefs; default ~/Dev/montage)")
+        raise HTTPException(404, "Montage is not on this computer (set montage_home in the prefs; "
+                                 f"default {montage_home.default_home()})")
     port = montage_link.find_webui(root)
     started = False
     if port is None:

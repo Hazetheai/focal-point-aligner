@@ -74,11 +74,15 @@ def _python(root: Path) -> str:
 def start_webui(root: Path, wait: float = 10.0) -> Optional[int]:
     """Start Montage's web UI (detached, it outlives the Aligner) and wait for it to answer."""
     log = open(Path(tempfile.gettempdir()) / "montage_webui_from_fpa.log", "w", encoding="utf-8")
+    # Detached: its own session on macOS / Linux; on Windows its own process group and no
+    # console window (the engine runs hidden, a console child would otherwise pop one up).
+    detach = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+              if os.name == "nt" else {"start_new_session": True})
     try:
         subprocess.Popen(
             [_python(root), str(root / WEBUI), "--port", str(PORTS.start)],
             cwd=str(root / WEBUI.parent), stdout=log, stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL, start_new_session=True,
+            stdin=subprocess.DEVNULL, **detach,
         )
     finally:
         log.close()

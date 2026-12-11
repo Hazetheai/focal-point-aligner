@@ -748,7 +748,7 @@ def probe_video_meta_ffmpeg(video_path):
         str(path),
     ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        proc = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", check=False)
     except OSError:
         return None
     if proc.returncode != 0 or not proc.stdout:
@@ -917,7 +917,7 @@ def _frame_times_ffprobe(path: Path) -> Optional[list]:
         str(path),
     ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        proc = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", check=False)
     except OSError:
         return None
     if proc.returncode != 0 or not proc.stdout:
@@ -1338,7 +1338,7 @@ class FocalPointAlignerCore:
 
         if self.json_path.exists():
             try:
-                with open(self.json_path, 'r') as f:
+                with open(self.json_path, 'r', encoding='utf-8') as f:
                     data = json.load(f)
                 if "alignment_mode" in data and data["alignment_mode"]:
                     self.alignment_mode = data["alignment_mode"]
@@ -2068,7 +2068,7 @@ class FocalPointAlignerCore:
         self._disk_data = {}
         if self.json_path.exists():
             try:
-                with open(self.json_path, 'r') as f:
+                with open(self.json_path, 'r', encoding='utf-8') as f:
                     data = json.load(f)
                 if isinstance(data, dict):
                     self._disk_data = data
@@ -2459,7 +2459,7 @@ class FocalPointAlignerCore:
             tmp_path = self.json_path.with_name(
                 f".{self.json_path.name}.tmp{os.getpid()}-{threading.get_ident()}"
             )
-            with open(tmp_path, 'w') as f:
+            with open(tmp_path, 'w', encoding='utf-8') as f:
                 json.dump(data, f, indent=2)
             # The rename keeps the temp file's inode and mtime: this is the stamp of our write.
             stamp = file_stamp(tmp_path)
@@ -2482,7 +2482,7 @@ class FocalPointAlignerCore:
         if stamp is None or stamp == self._disk_stamp:
             return data
         try:
-            theirs = json.loads(self.json_path.read_text())
+            theirs = json.loads(self.json_path.read_text(encoding="utf-8"))
             if not isinstance(theirs, dict):
                 raise ValueError("not a JSON object")
         except (OSError, ValueError) as e:
@@ -3219,7 +3219,7 @@ class FocalPointAlignerCore:
         })
         path = Path(output_folder) / EXPORT_RECORD
         tmp = path.with_name(f".{EXPORT_RECORD}.tmp{os.getpid()}")
-        tmp.write_text(json.dumps(record, indent=1))
+        tmp.write_text(json.dumps(record, indent=1), encoding="utf-8")
         tmp.replace(path)
         return path
 
@@ -3257,7 +3257,7 @@ class FocalPointAlignerCore:
         ``order`` (other files or order), ``content`` (focal points / settings changed since; only
         records from 0.6.2 on carry ``content_hash``, older ones are judged by order alone) or None."""
         try:
-            rec = json.loads((self.output_folder / EXPORT_RECORD).read_text())
+            rec = json.loads((self.output_folder / EXPORT_RECORD).read_text(encoding="utf-8"))
             if not isinstance(rec, dict):
                 raise ValueError("not a JSON object")
         except (OSError, ValueError):
@@ -3486,7 +3486,7 @@ class FocalPointAlignerCore:
         """Write focal_points.json for the renamed folder and move tags to the new names."""
         self.save_focal_points()
         try:
-            data = json.loads(self.json_path.read_text())
+            data = json.loads(self.json_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             data = {}
         meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else {}
@@ -3520,7 +3520,7 @@ class FocalPointAlignerCore:
         out["arrangements"] = {"original": list(final_names)}
         out["arrangement_active"] = "original"
         tmp = self.json_path.with_name(f".{self.json_path.name}.tmp{os.getpid()}-inplace")
-        tmp.write_text(json.dumps(out, indent=2))
+        tmp.write_text(json.dumps(out, indent=2), encoding="utf-8")
         tmp.replace(self.json_path)
         try:  # duplicates kept from the state folder now live in the media folder
             own = [old.name for old in old_files if self._is_own_media(old)]

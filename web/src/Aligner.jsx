@@ -87,6 +87,7 @@ import {
   IconTrash,
   IconRestore,
 } from './icons.jsx'
+import { TRASH } from './platform.js'
 
 const PAGE_SIZE = 10
 const COLS_KEY = 'fpa-original-cols'
@@ -4164,7 +4165,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
               {session.export_mode === 'in_place' && (
                 <span
                   className="in-place-badge"
-                  title={`Work in place: export replaces the files in ${session.input_folder}, numbered 0000_name… in this order. Originals go to the Trash.`}
+                  title={`Work in place: export replaces the files in ${session.input_folder}, numbered 0000_name… in this order. Originals go to the ${TRASH}.`}
                 >
                   <IconInPlace /> In place
                 </span>
@@ -4882,7 +4883,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
                   <li>
                     {inPlacePlan.aligned} original{inPlacePlan.aligned === 1 ? '' : 's'}
                     {inPlacePlan.discarded ? ` and ${inPlacePlan.discarded} discarded file${inPlacePlan.discarded === 1 ? '' : 's'}` : ''}
-                    {' '}go to the Trash
+                    {' '}go to the {TRASH}
                   </li>
                 </ul>
               </div>
@@ -4918,7 +4919,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
                 <p className="muted" style={{ marginTop: 8 }}>
                   {exportDone
                     ? (progress?.mode === 'in_place'
-                      ? `${progress.exported} replaced · ${progress.kept} renamed only · ${progress.trashed} moved to the Trash`
+                      ? `${progress.exported} replaced · ${progress.kept} renamed only · ${progress.trashed} moved to the ${TRASH}`
                       : `${progress?.exported ?? progress?.done ?? 0} of ${progress?.total ?? session.total} written`)
                     : exporting
                       ? `${progress?.done || 0}/${progress?.total || session.total}${progress?.filename ? ` · ${progress.filename}` : ''}`

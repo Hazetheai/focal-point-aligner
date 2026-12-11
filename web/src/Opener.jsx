@@ -22,6 +22,7 @@ import {
   IconTools,
 } from './icons.jsx'
 import ExportModeSwitch from './ExportMode.jsx'
+import { TRASH } from './platform.js'
 
 const STATUS_LABEL = { new: 'New', in_progress: 'In progress', exported: 'Exported' }
 const STATUS_LABEL_IN_PLACE = { ...STATUS_LABEL, exported: 'Archived' }
@@ -33,22 +34,29 @@ const FOLDER_TOKENS = [
   { token: '{stem}', tip: 'Full list filename without .txt' },
 ]
 
+/** The separator a path uses: a backslash for a Windows path (C:\… or \\server\…), else "/". */
+function pathSep(path) {
+  return /^(?:[A-Za-z]:\\|\\\\)/.test(String(path || '')) ? '\\' : '/'
+}
+
 function shortPath(path, max = 56) {
   const raw = String(path || '')
-  const home = raw.match(/^\/Users\/[^/]+/)
+  const sep = pathSep(raw)
+  // ~ for the home folder: /Users/<name> on the Mac, C:\Users\<name> on Windows.
+  const home = raw.match(/^(?:\/Users\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/)
   const p = home ? `~${raw.slice(home[0].length)}` : raw
   if (p.length <= max) return p
   // Keep the end (the part that tells folders apart): …/parent/name
-  const parts = p.split('/').filter(Boolean)
+  const parts = p.split(/[\\/]/).filter(Boolean)
   let tail = parts.pop() || ''
   while (parts.length && tail.length + parts[parts.length - 1].length + 3 < max) {
-    tail = `${parts.pop()}/${tail}`
+    tail = `${parts.pop()}${sep}${tail}`
   }
-  return `…/${tail}`
+  return `…${sep}${tail}`
 }
 
 function folderName(path) {
-  return String(path || '').replace(/\/$/, '').split('/').pop()
+  return String(path || '').replace(/[\\/]$/, '').split(/[\\/]/).pop()
 }
 
 const isZip = (path) => /\.zip$/i.test(String(path || ''))
@@ -573,7 +581,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                       <>
                         <strong>Export replaces your files.</strong> Each set's folder gets the aligned pictures,
                         renamed <span className="mono">0000_name</span>, <span className="mono">0001_name</span>… in
-                        your order. Originals and discarded files go to the Trash.
+                        your order. Originals and discarded files go to the {TRASH}.
                       </>
                     ) : (
                       <>
@@ -681,7 +689,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                       <IconInPlace /> Exports replace the files in each set's folder
                     </span>
                   ) : (
-                    <span className="muted mono" title="Exports go to <working dir>/<set>_aligned">Exports → {shortPath(workdir)}/&lt;set&gt;_aligned</span>
+                    <span className="muted mono" title="Exports go to <working dir>/<set>_aligned">Exports → {shortPath(workdir)}{pathSep(workdir)}&lt;set&gt;_aligned</span>
                   )}
                   <span className="grow" />
                   <button type="button" disabled={busy || !pending.length} data-tour="work-through" onClick={workThrough} title="Open each set that is not exported yet, one after another">

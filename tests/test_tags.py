@@ -127,14 +127,16 @@ def test_refuses_unreadable_sidecar(tmp_path, content):
     assert info["files"] == {"a.jpg": []}
 
 
-def test_refuses_online_only_without_reading(tmp_path, monkeypatch):
+@pytest.mark.parametrize("flag", [("st_flags", montage_tags.SF_DATALESS),  # macOS
+                                  ("st_file_attributes", 0x500000)])       # Windows: recall on access + unpinned
+def test_refuses_online_only_without_reading(tmp_path, monkeypatch, flag):
     _write_sidecar(tmp_path, {"assets": {"a.jpg": {"tags": ["x"]}}})
     real_stat = os.stat
 
     class FakeStat:
         def __init__(self, st):
             self._st = st
-            self.st_flags = montage_tags.SF_DATALESS
+            setattr(self, flag[0], flag[1])
 
         def __getattr__(self, name):
             return getattr(self._st, name)

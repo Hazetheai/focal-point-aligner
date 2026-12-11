@@ -18,8 +18,9 @@ Rules kept here:
 - writes are atomic (temp file in the same folder, then ``os.replace``), ``sort_keys``, and stamp
   ``_meta.written_by`` / ``_meta.written_at``;
 - a sidecar that exists but cannot be read or parsed is never replaced (that would wipe
-  its tags), and a Dropbox online-only file (``SF_DATALESS``) is never read (reading
-  downloads it): both raise ``SidecarError``.
+  its tags), and a Dropbox online-only file (macOS ``SF_DATALESS``, Windows
+  ``FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS``) is never read (reading downloads it): both raise
+  ``SidecarError``.
 """
 
 from __future__ import annotations
@@ -42,6 +43,8 @@ logger = logging.getLogger(__name__)
 SIDECAR = "montage.json"
 SIDECAR_META = {"format": "montage.sidecar", "version": 0}
 SF_DATALESS = 0x40000000  # macOS st_flags: content not on disk (cloud placeholder)
+# Windows st_file_attributes: a cloud placeholder (Dropbox online-only); reading downloads it.
+FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS = 0x400000
 
 # Montage's library index, used only to suggest tags. Env beats the pref, the pref beats
 # the default; an empty value turns the library vocabulary off.
@@ -75,7 +78,8 @@ def is_online_only(path, st: Optional[os.stat_result] = None) -> bool:
         st = st or os.stat(path)
     except OSError:
         return False
-    return bool(getattr(st, "st_flags", 0) & SF_DATALESS)
+    return bool(getattr(st, "st_flags", 0) & SF_DATALESS
+                or getattr(st, "st_file_attributes", 0) & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
 
 
 def read_sidecar(folder) -> dict:

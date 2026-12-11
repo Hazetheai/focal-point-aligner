@@ -1,4 +1,5 @@
 import { IconCopies, IconInPlace } from './icons.jsx'
+import { TRASH } from './platform.js'
 
 /** Where exports go. "copy": <workdir>/<set>_aligned, folders never change.
  *  "in_place": export replaces the files in each set's own folder (an archive). */
@@ -13,7 +14,7 @@ export const EXPORT_MODES = {
     label: 'Work in place',
     short: 'In place',
     icon: IconInPlace,
-    title: 'Work in place: export replaces the files in each set\'s own folder, numbered 0000_name… in your order. Originals and discards go to the Trash.',
+    title: `Work in place: export replaces the files in each set's own folder, numbered 0000_name… in your order. Originals and discards go to the ${TRASH}.`,
   },
 }
 
