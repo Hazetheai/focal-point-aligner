@@ -1,6 +1,7 @@
 // Port of arrange_auto.classify_dominant_color / sort_indices_by_color (the Color AutoArrange).
 // Works on RGBA pixels (canvas ImageData), so it runs in the phone app and in node tests.
-// HSV follows OpenCV's 8-bit COLOR_BGR2HSV exactly (H 0–179, S and V 0–255, same integer tables).
+// HSV follows OpenCV's 8-bit COLOR_BGR2HSV (H 0–179, S and V 0–255, same integer tables), exactly as
+// the desktop's arrange_auto.bgr_to_hsv8 does, so a set sorts the same on the phone, the Mac and the PC.
 
 export const COLOR_BUCKETS = [
   ['red', 0],
@@ -19,7 +20,8 @@ for (let i = 1; i < 256; i += 1) {
   SDIV[i] = Math.round((255 << SHIFT) / i)
   HDIV[i] = Math.round((180 << SHIFT) / (6 * i))
 }
-// OpenCV's saturation table is one lower at these values (checked against every diff/value pair).
+// The Mac's OpenCV saturation table is one lower at these values (checked against every diff/value
+// pair); x86 builds (the PC) round them up, which is why the desktop keeps its own copy of the tables.
 for (const i of [2, 4, 14, 18, 118, 209]) SDIV[i] -= 1
 
 /** OpenCV RGB → HSV for one 8-bit pixel: [h, s, v]. */

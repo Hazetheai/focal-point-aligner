@@ -68,13 +68,44 @@ def _frame_for(frame_indices, i):
     return frame_indices[i]
 
 
+# OpenCV's 8-bit BGR -> HSV integer tables (hsv_shift 12). Its saturation table differs by build:
+# the Mac's is one lower at six values (SDIV_ADJUSTED), the Windows PC's (x86) is plainly rounded,
+# so cv2.cvtColor gives a saturation one apart there. The Color sort uses these fixed tables (the
+# Mac's, also used by the phone engine, web/src/engine/color.js) so it orders a set the same way
+# on every machine.
+_HSV_SHIFT = 12
+SDIV_ADJUSTED = (2, 4, 14, 18, 118, 209)
+_SDIV = np.zeros(256, np.int64)
+_HDIV = np.zeros(256, np.int64)
+for _i in range(1, 256):
+    _SDIV[_i] = int((255 << _HSV_SHIFT) / _i + 0.5)
+    _HDIV[_i] = int((180 << _HSV_SHIFT) / (6 * _i) + 0.5)
+for _i in SDIV_ADJUSTED:
+    _SDIV[_i] -= 1
+
+
+def bgr_to_hsv8(img: np.ndarray) -> np.ndarray:
+    """8-bit BGR -> HSV like ``cv2.COLOR_BGR2HSV`` (H 0-179, S and V 0-255), the same on every
+    machine (see ``_SDIV``)."""
+    bgr = img.astype(np.int64)
+    b, g, r = bgr[..., 0], bgr[..., 1], bgr[..., 2]
+    v = np.maximum(np.maximum(r, g), b)
+    diff = v - np.minimum(np.minimum(r, g), b)
+    half = 1 << (_HSV_SHIFT - 1)
+    s = (diff * _SDIV[v] + half) >> _HSV_SHIFT
+    h = np.where(v == r, g - b, np.where(v == g, b - r + 2 * diff, r - g + 4 * diff))
+    h = (h * _HDIV[diff] + half) >> _HSV_SHIFT
+    h = np.where(h < 0, h + 180, h)
+    return np.stack([h, s, v], axis=-1).astype(np.uint8)
+
+
 def classify_dominant_color(path, frame_idx=None) -> tuple[str, float]:
     """Return (label, sort_key) — whites/grays/blacks first by lightness, else hue bucket."""
     img = _load_bgr(path, 192, frame_idx=frame_idx)
     if img is None:
         return ("unknown", 999.0)
-    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    h, s, v = cv2.split(hsv)
+    hsv = bgr_to_hsv8(img)
+    h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
     # Sample pixels
     s_f = s.astype(np.float32).ravel()
     v_f = v.astype(np.float32).ravel()

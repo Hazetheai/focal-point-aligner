@@ -25,22 +25,44 @@ pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="node not insta
 def run_node(script: str, *imports: str):
     head = "".join(f"import * as {alias} from {json.dumps((ENGINE / f).as_uri())};\n" for alias, f in
                    (i.split("=") for i in imports))
+    # node reads and writes UTF-8; Python's default here is the locale's (cp1252 on Windows).
     proc = subprocess.run(["node", "--input-type=module"], input=head + script,
-                          capture_output=True, text=True)
+                          capture_output=True, encoding="utf-8")
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout) if proc.stdout.strip() else None
 
 
-def test_hsv_matches_opencv_exactly():
+def _hsv_samples():
     rng = np.random.default_rng(1)
     rgb = rng.integers(0, 256, size=(1, 4000, 3), dtype=np.uint8)
-    # Every grey, every pure channel and some edge cases too.
+    # Every grey, every pure channel and some edge cases too, and every (value, diff) pair for
+    # the values where OpenCV builds differ.
     extra = [[v, v, v] for v in range(256)] + [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 0, 1], [1, 0, 255]]
-    rgb = np.concatenate([rgb, np.array([extra], dtype=np.uint8)], axis=1)
-    expected = cv2.cvtColor(rgb[:, :, ::-1].copy(), cv2.COLOR_BGR2HSV)[0].tolist()
+    extra += [[v, v - d, v - d] for v in arrange_auto.SDIV_ADJUSTED for d in range(v + 1)]
+    return np.concatenate([rgb, np.array([extra], dtype=np.uint8)], axis=1)
+
+
+def test_hsv_matches_python_exactly():
+    """The phone's HSV is the desktop Color sort's (arrange_auto.bgr_to_hsv8) on every machine."""
+    rgb = _hsv_samples()
+    expected = arrange_auto.bgr_to_hsv8(rgb[:, :, ::-1])[0].tolist()
     got = run_node(f"console.log(JSON.stringify({json.dumps(rgb[0].tolist())}.map(([r, g, b]) => c.hsv8(r, g, b))))",
                    "c=color.js")
     assert got == expected
+
+
+def test_hsv_matches_opencv():
+    """bgr_to_hsv8 is OpenCV's 8-bit COLOR_BGR2HSV: exact on the Mac; builds whose saturation
+    table is rounded the other way (the Windows PC) are one apart, only at SDIV_ADJUSTED values."""
+    allc = np.arange(1 << 24, dtype=np.uint32)
+    bgr = np.stack([(allc >> 16) & 255, (allc >> 8) & 255, allc & 255], -1).astype(np.uint8).reshape(4096, 4096, 3)
+    ours = arrange_auto.bgr_to_hsv8(bgr)
+    cv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    assert np.array_equal(ours[..., 0], cv[..., 0])
+    assert np.array_equal(ours[..., 2], cv[..., 2])
+    ds = ours[..., 1].astype(int) - cv[..., 1]
+    assert np.abs(ds).max() <= 1
+    assert set(np.unique(cv[..., 2][ds != 0]).tolist()) <= set(arrange_auto.SDIV_ADJUSTED)
 
 
 def _images():
