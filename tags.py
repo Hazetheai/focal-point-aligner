@@ -17,6 +17,11 @@ Rules kept here:
   top-level keys) is preserved untouched;
 - writes are atomic (temp file in the same folder, then ``os.replace``), ``sort_keys``, and stamp
   ``_meta.written_by`` / ``_meta.written_at``;
+- ``tags`` (folder or asset) may be one text instead of a list: read as one tag, as Montage's
+  ``library._tag_list`` does, and written back as a list;
+- the format version is checked before every write (``file_versions``): a newer minor version
+  is written keeping what this app does not know, another major version or format is never
+  written over (``SidecarError``, so the UI shows the tags read-only);
 - a sidecar that exists but cannot be read or parsed is never replaced (that would wipe
   its tags), and a Dropbox online-only file (macOS ``SF_DATALESS``, Windows
   ``FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS``) is never read (reading downloads it): both raise
@@ -35,6 +40,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Iterable, Optional
 
+import file_versions
 import montage_home
 import provenance
 
@@ -103,9 +109,42 @@ def read_sidecar(folder) -> dict:
         raise SidecarError(f"{path}: not a JSON object")
     if not isinstance(data.get("assets", {}), dict):
         raise SidecarError(f"{path}: 'assets' is not an object")
-    if not isinstance(data.get("tags", []), list):
+    if not isinstance(data.get("tags", []), (list, str)):
         raise SidecarError(f"{path}: 'tags' is not a list")
     return data
+
+
+def write_refusal(data) -> Optional[str]:
+    """Why this app must not write over a sidecar with this content (another major version or
+    format), or None."""
+    status, text = file_versions.check("montage.sidecar", data)
+    return text if status == file_versions.UNKNOWN else None
+
+
+def _clean_tag(raw: str) -> str:
+    """Montage's ``library.clean_tag``: lowercase, runs of whitespace as '_'."""
+    return re.sub(r"\s+", "_", str(raw).strip().lower())
+
+
+def _tag_list(value) -> list:
+    """A sidecar's ``tags``: a list, or one text (one tag, not its letters; Montage's ``_tag_list``)."""
+    if isinstance(value, str):
+        return [_clean_tag(value)] if value.strip() else []
+    return list(value) if isinstance(value, list) else []
+
+
+def _tags_as_lists(data: dict) -> dict:
+    """``data`` with every one-text ``tags`` (folder and assets) as a list (the contract's form)."""
+    out = dict(data)
+    if isinstance(out.get("tags"), str):
+        out["tags"] = _tag_list(out["tags"])
+    assets = out.get("assets")
+    if isinstance(assets, dict) and any(isinstance(e, dict) and isinstance(e.get("tags"), str)
+                                        for e in assets.values()):
+        out["assets"] = {n: ({**e, "tags": _tag_list(e["tags"])}
+                             if isinstance(e, dict) and isinstance(e.get("tags"), str) else e)
+                         for n, e in assets.items()}
+    return out
 
 
 def write_sidecar(folder, data: dict) -> None:
@@ -113,8 +152,14 @@ def write_sidecar(folder, data: dict) -> None:
     ``library.write_json_atomic(path, data, sort_keys=True)``. ``_meta`` gets ``written_by`` /
     ``written_at`` (this app and now); every other key, also another tool's ``_written_by``, stays."""
     path = sidecar_path(folder)
+    refusal = write_refusal(data)
+    if refusal:
+        raise SidecarError(f"{path}: {refusal}")
+    status, text = file_versions.check("montage.sidecar", data)
+    if status == file_versions.NEWER:
+        logger.warning("%s: %s", path, text)
     meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else dict(SIDECAR_META)
-    data = {**data, "_meta": {**meta, **provenance.written_meta()}}
+    data = {**_tags_as_lists(data), "_meta": {**meta, **provenance.written_meta()}}
     tmp = path.parent / f".{SIDECAR}.tmp{os.getpid()}"
     try:
         with open(tmp, "w", encoding="utf-8", newline="") as f:
@@ -152,6 +197,8 @@ def _entry_tags(entry) -> list:
     if not isinstance(entry, dict):
         return []
     tags = entry.get("tags")
+    if isinstance(tags, str):
+        return _tag_list(tags)
     if not isinstance(tags, list):
         return []
     return sorted({str(t).lower() for t in tags if isinstance(t, str) and t.strip()})
@@ -169,10 +216,12 @@ def folder_tags(folder, filenames: Iterable[str]) -> dict:
     except SidecarError as err:
         return {"available": False, "error": str(err), "folder_tags": [], "files": {n: [] for n in names}}
     assets = sc.get("assets") or {}
+    refusal = write_refusal(sc) if sc else None
     return {
-        "available": True,
-        "error": None,
-        "folder_tags": sorted({str(t).lower() for t in sc.get("tags") or [] if isinstance(t, str)}),
+        # Another major version: its tags are shown, but not editable here.
+        "available": refusal is None,
+        "error": f"{refusal} (tags are read-only here)" if refusal else None,
+        "folder_tags": sorted({str(t).lower() for t in _tag_list(sc.get("tags")) if isinstance(t, str)}),
         "files": {n: _entry_tags(assets.get(n)) for n in names},
     }
 
@@ -248,7 +297,7 @@ def edit_tags_in(groups: dict, add: Iterable = (), remove: Iterable = ()) -> dic
     parse_tags(add)
     with _lock:
         for folder in groups:
-            read_sidecar(folder)
+            check_sidecar(folder)
         out = {}
         for folder, names in groups.items():
             out.update(edit_tags(folder, names, add, remove))
@@ -256,9 +305,12 @@ def edit_tags_in(groups: dict, add: Iterable = (), remove: Iterable = ()) -> dic
 
 
 def check_sidecar(folder) -> None:
-    """Raise SidecarError when the folder has a sidecar that cannot be read (callers about to
-    rename files check this first, so tags are never left on the old names)."""
-    read_sidecar(folder)
+    """Raise SidecarError when the folder has a sidecar that cannot be read, or one this app must
+    not write over (another major version). Callers about to rename files check this first, so
+    tags are never left on the old names."""
+    refusal = write_refusal(read_sidecar(folder) or {})
+    if refusal:
+        raise SidecarError(f"{sidecar_path(folder)}: {refusal}")
 
 
 def rename_keys(folder, renames: dict) -> bool:

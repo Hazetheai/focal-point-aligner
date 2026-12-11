@@ -3489,6 +3489,15 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalKey])
 
+  // focal_points.json of a version this app does not write (another major version: read-only) or a
+  // newer minor one (kept as it is): say so once per set and message.
+  const versionText = session?.write_refused
+    ? `${session.write_refused}. Your changes here are not saved.`
+    : session?.version_note || ''
+  useEffect(() => {
+    if (versionText) setMontageNote(versionText)
+  }, [versionText])
+
   async function openInMontage() {
     if (montageBusy) return
     setMontageBusy(true)
@@ -4168,6 +4177,11 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
                   title={`Work in place: export replaces the files in ${session.input_folder}, numbered 0000_name… in this order. Originals go to the ${TRASH}.`}
                 >
                   <IconInPlace /> In place
+                </span>
+              )}
+              {session.write_refused && (
+                <span className="in-place-badge" title={`${session.write_refused}. Your changes here are not saved.`}>
+                  Read-only
                 </span>
               )}
             </div>

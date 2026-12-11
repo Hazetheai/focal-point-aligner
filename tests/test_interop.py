@@ -61,7 +61,7 @@ def test_vendored_registry_module_is_the_shared_one():
 
 def test_portable_pack_lists_the_new_modules():
     text = (ROOT / "scripts" / "pack_windows_portable.ps1").read_text()
-    for name in ("interop_registry.py", "provenance.py", "focal_merge.py", "package.json"):
+    for name in ("interop_registry.py", "provenance.py", "focal_merge.py", "file_versions.py", "package.json"):
         assert f'"{name}"' in text, name
 
 

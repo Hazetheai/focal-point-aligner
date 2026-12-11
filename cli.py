@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from aligner_core import FocalPointAlignerCore
+from batch import focal_json_refusal
 
 
 def output_success(data, json_mode=False):
@@ -43,6 +44,24 @@ def load_core_from_config():
         return FocalPointAlignerCore(config)
     except Exception:
         return None
+
+
+# Commands that change focal_points.json (and so must not run over another major version of it).
+WRITING_COMMANDS = {"navigate", "set-focal", "save", "skip", "clear-focal", "discard", "reset", "order",
+                    "move-image", "batch-set", "test-run"}
+
+
+def focal_points_refusal():
+    """Why the configured set's focal_points.json must not be written (another major version), or None."""
+    config_path = Path("config.json")
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    folder = config.get("state_folder") or config.get("input_folder")
+    if not folder:
+        return None
+    return focal_json_refusal(Path(folder) / "focal_points.json")
 
 
 def cmd_init(args):
@@ -101,6 +120,7 @@ def cmd_status(args):
         "current_focal": list(current_focal) if current_focal else None,
         "current_filename": core.image_files[core.current_idx].name if core.image_files and core.current_idx < len(core.image_files) else None,
         "alignment_mode": core.alignment_mode,
+        "write_refused": core.write_refused,
     }
 
     if args.json:
@@ -111,6 +131,8 @@ def cmd_status(args):
         print(f"Focal: {status['current_focal']}")
         print(f"File: {status['current_filename']}")
         print(f"Mode: {status['alignment_mode']}")
+        if core.write_refused:
+            print(f"Read-only: {core.write_refused}")
     return 0
 
 
@@ -779,6 +801,12 @@ def main():
     if args.command not in commands:
         parser.print_help()
         return 0
+
+    if args.command in WRITING_COMMANDS:
+        refusal = focal_points_refusal()
+        if refusal:
+            output_error(f"{refusal}. Nothing was changed.", args.json)
+            return 2
 
     return commands[args.command](args)
 

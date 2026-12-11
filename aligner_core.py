@@ -29,6 +29,7 @@ except ImportError:
     PIL_AVAILABLE = False
 import numpy as np
 
+import file_versions
 import provenance
 import tags as montage_tags
 from data_files import data_file_filter
@@ -1335,6 +1336,11 @@ class FocalPointAlignerCore:
         self._disk_data: dict = {}
         # Last merge with such a change, for the UI ({n, at, text, writer, taken, conflicts, kept}).
         self.external_merge = None
+        # The file's format version (file_versions): another major version is read but never
+        # written over (write_refused says why); a newer minor one is kept on save (version_note).
+        self.write_refused: Optional[str] = None
+        self.version_note: Optional[str] = None
+        self._file_version = None
 
         if self.json_path.exists():
             try:
@@ -2066,12 +2072,14 @@ class FocalPointAlignerCore:
         # Stamp first: a write between the stat and the read is then seen (and merged) at the next save.
         self._disk_stamp = file_stamp(self.json_path)
         self._disk_data = {}
+        self.write_refused = self.version_note = self._file_version = None
         if self.json_path.exists():
             try:
                 with open(self.json_path, 'r', encoding='utf-8') as f:
                     data = json.load(f)
                 if isinstance(data, dict):
                     self._disk_data = data
+                self._note_file_version(data)
 
                 if "alignment_mode" in data:
                     self.alignment_mode = data["alignment_mode"]
@@ -2371,7 +2379,26 @@ class FocalPointAlignerCore:
         with self._save_lock:
             self._save_focal_points_locked()
 
+    def _note_file_version(self, data) -> bool:
+        """Look at focal_points.json's format version (read from disk); False when this app must
+        not write over that file (another major version: ``write_refused`` says why)."""
+        status, text = file_versions.check("fpa.focal", data)
+        if status == file_versions.UNKNOWN:
+            if self.write_refused != text:
+                logger.warning(f"{self.json_path}: {text}")
+            self.write_refused = text
+            return False
+        if status == file_versions.NEWER:
+            if self.version_note != text:
+                logger.warning(f"{self.json_path}: {text}")
+            self.version_note = text
+            self._file_version = data["_meta"]["version"]
+        return True
+
     def _save_focal_points_locked(self):
+        if self.write_refused:
+            logger.info(f"Not saving {self.json_path}: {self.write_refused}")
+            return
         stale_indices = [idx for idx in self.focal_points.keys() if idx >= len(self.image_files)]
         for idx in stale_indices:
             del self.focal_points[idx]
@@ -2401,6 +2428,8 @@ class FocalPointAlignerCore:
             data["_meta"]["default_framing"] = self.default_framing
         if self.in_place_exported:
             data["_meta"]["in_place_exported"] = self.in_place_exported
+        if self._file_version is not None:
+            data["_meta"]["version"] = self._file_version   # a newer minor version: keep it
         data["_meta"] = {**self.foreign_meta, **data["_meta"]}
         for key, value in self.foreign_top.items():
             data.setdefault(key, value)
@@ -2454,6 +2483,8 @@ class FocalPointAlignerCore:
             }
         
         data = self._merge_external_change(data)
+        if data is None:   # another program wrote a version this app must not write over
+            return
         try:
             # Own temp name per writer, so a save from another process never loses its file.
             tmp_path = self.json_path.with_name(
@@ -2499,6 +2530,11 @@ class FocalPointAlignerCore:
             return data
         meta = theirs.get("_meta") if isinstance(theirs.get("_meta"), dict) else {}
         writer = meta.get("written_by") if isinstance(meta.get("written_by"), str) else None
+        if not self._note_file_version(theirs):
+            self._note_external_merge(f"{self.write_refused}. Your changes here are not saved.", {}, writer)
+            return None
+        if self._file_version is not None:
+            data["_meta"]["version"] = self._file_version
         merged, report = merge_focal_data(self._disk_data, data, theirs)
         self._apply_external(merged, report)
         text = describe_merge(report, writer)
@@ -3089,6 +3125,8 @@ class FocalPointAlignerCore:
             "arrangement_slots": ["original"] + [str(i) for i in range(1, ARRANGEMENT_SLOT_MAX + 1)],
             "ffmpeg_available": ffmpeg_available(),
             "external_merge": self.external_merge,
+            "write_refused": self.write_refused,
+            "version_note": self.version_note,
         }
 
     def crop_for(self, idx, orientation=None):
@@ -3364,6 +3402,8 @@ class FocalPointAlignerCore:
         reloads. Returns a report dict.
         """
         trash = trash or move_to_trash
+        if self.write_refused:   # renaming the files needs a focal_points.json this app may write
+            raise RuntimeError(f"Work in place is not possible here: {self.write_refused}.")
         self.set_alignment_mode(orientation)
         folder = self.input_folder
         staging = folder / IN_PLACE_STAGING

@@ -116,7 +116,7 @@ def test_atomic_write_leaves_no_temp_and_keeps_old_file_on_failure(tmp_path, mon
 # ---------------------------------------------------------------- refusals
 
 
-@pytest.mark.parametrize("content", ["{not json", "[1, 2]", '{"assets": []}', '{"tags": "x"}'])
+@pytest.mark.parametrize("content", ["{not json", "[1, 2]", '{"assets": []}', '{"tags": 5}'])
 def test_refuses_unreadable_sidecar(tmp_path, content):
     (tmp_path / "montage.json").write_text(content, encoding="utf-8")
     with pytest.raises(montage_tags.SidecarError):

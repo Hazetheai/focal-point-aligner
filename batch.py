@@ -10,7 +10,9 @@ import logging
 import os
 import shutil
 from pathlib import Path
+from typing import Optional
 
+import file_versions
 import tags as montage_tags
 from import_download import FORMAT_EXTENSIONS, extension_matches, sniff_image_format
 
@@ -268,6 +270,17 @@ def _unique_rename_target(folder: Path, stem: str, ext: str, taken: set) -> Path
     return candidate
 
 
+def focal_json_refusal(json_path: Path) -> Optional[str]:
+    """Why this app must not write over ``json_path`` (a focal_points.json of another major
+    version or format: ``file_versions``), or None (also when it is missing or unreadable)."""
+    try:
+        data = json.loads(Path(json_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    status, text = file_versions.check("fpa.focal", data)
+    return text if status == file_versions.UNKNOWN else None
+
+
 def _rename_in_focal_json(json_path: Path, renames: dict) -> bool:
     """Rename filename keys in focal_points.json so focal points follow the files.
 
@@ -282,6 +295,10 @@ def _rename_in_focal_json(json_path: Path, renames: dict) -> bool:
         logger.warning("Could not read %s; focal points not renamed", json_path)
         return False
     if not isinstance(data, dict):
+        return False
+    status, text = file_versions.check("fpa.focal", data)
+    if status == file_versions.UNKNOWN:
+        logger.warning("%s: %s; focal points not renamed", json_path, text)
         return False
     changed = False
     out = {}
@@ -334,6 +351,10 @@ def fix_media_extensions(folder, dry_run=False) -> dict:
         montage_tags.check_sidecar(folder)
     except montage_tags.SidecarError as e:
         report["error"] = f"{e}; nothing renamed (its tags would stay on the old names)"
+        return report
+    refusal = focal_json_refusal(folder / "focal_points.json")
+    if refusal:
+        report["error"] = f"{refusal}; nothing renamed (its focal points would stay on the old names)"
         return report
     plan = []
     taken = set()

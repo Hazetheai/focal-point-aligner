@@ -31,6 +31,7 @@ import zlib
 from datetime import datetime
 from pathlib import Path
 
+import file_versions
 import provenance
 import tags as montage_tags
 from data_files import data_file_filter
@@ -40,6 +41,7 @@ from batch import (
     _contains_media,
     _rename_in_focal_json,
     fix_media_extensions,
+    focal_json_refusal,
     merge_folders,
 )
 
@@ -483,6 +485,13 @@ class Project:
         if theirs is None:
             return  # unreadable (half written?): try again later
         ours = _read_json(dst)
+        for which, data in (("source", theirs), ("working copy", ours)):
+            status, text = file_versions.check("fpa.focal", data)
+            if status == file_versions.UNKNOWN:
+                # Another major version: merging would write over (or into) a file this app
+                # does not know. The set keeps its working copy as it is.
+                logger.warning(f"{name}: {which} {text}; not refreshed")
+                return
         if base is None:
             # Unknown starting point: the set's own keys stay, entries that differ are conflicts.
             base = {k: v for k, v in theirs.items() if not is_entry_key(k)}
@@ -624,6 +633,11 @@ class Project:
                     montage_tags.move_sidecar(state, s["source"])
                 except (montage_tags.SidecarError, OSError):
                     pass
+            refusal = focal_json_refusal(state / "focal_points.json")
+            if refusal:
+                folders.append({"folder": s["source"], "set": s["name"], "renamed": [],
+                                "error": f"{refusal}; nothing renamed", "dry_run": bool(dry_run)})
+                continue
             report = fix_media_extensions(s["source"], dry_run=dry_run)
             report["set"] = s["name"]
             renames = {r["from"]: r["to"] for r in report.get("renamed") or []}
