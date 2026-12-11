@@ -29,7 +29,7 @@ The folder was moved, renamed, or is on a drive that is not connected. Reconnect
 
 ## Open in Montage is missing
 
-The app looks for Montage in `~/Dev/montage`. If it is somewhere else, open **Check setup** above and use **Choose…** on the Montage line to pick its folder (**Default** goes back to `~/Dev/montage`, **Turn off** stops looking).
+The app looks for Montage in `~/Dev/montage` (on Windows also `C:\Dev\montage`). If it is somewhere else, open **Check setup** above and use **Choose…** on the Montage line to pick its folder (**Default** goes back to that folder, **Turn off** stops looking).
 
 ## A set says "Source changed"
 
@@ -37,7 +37,7 @@ The `focal_points.json` in the set's own folder was changed by another program (
 
 ## Tags are greyed out
 
-The set's tag file cannot be read. With Dropbox, it is probably *online-only*: right-click it in Finder → **Make available offline**, then reopen the set.
+The set's tag file cannot be read. With Dropbox, it is probably *online-only*: right-click it in Finder (on Windows: File Explorer) → **Make available offline**, then reopen the set.
 
 ## A picture is the wrong way round
 

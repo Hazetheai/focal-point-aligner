@@ -32,7 +32,7 @@ React (Vite) front end, FastAPI back end (`api/app.py`, port **8765**), optional
 | `FPA_PREFS` | Prefs JSON instead of `config.json` |
 | `FPA_API_PORT` / `FPA_WEB_PORT` | Run a second dev copy beside `npm run dev` |
 | `FPA_MONTAGE_INDEX` | Montage library index for tag suggestions, instead of the one Montage names (empty disables) |
-| `FPA_MONTAGE_ROOT` | Montage's folder, instead of the `montage_home` pref / `~/Dev/montage` (empty disables) |
+| `FPA_MONTAGE_ROOT` | Montage's folder, instead of the `montage_home` pref / `~/Dev/montage` (Windows: that or `C:\Dev\montage`) (empty disables) |
 | `FPA_PARENT_PID` | Set by the desktop shell: the API exits when that process ends |
 
 ## Desktop engine

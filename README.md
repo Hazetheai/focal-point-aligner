@@ -69,6 +69,8 @@ Output: NSIS installer under `src-tauri\target\release\bundle\nsis\`.
 - **Unsigned:** SmartScreen may warn on first run.
 - Requires [MSVC Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/), WebView2 (usually preinstalled on Windows 10/11), and Rust.
 - Stage NSIS into `releases\`: `.\scripts\release.ps1`
+- Desktop / Start-menu shortcuts that launch this checkout: `.\scripts\create-shortcuts.ps1` (re-run after moving the repo).
+- Same features as on the Mac: **Add folders** uses Explorer's folder picker (several folders at once), *Work in place* sends originals to the **Recycle Bin**, Dropbox *online-only* files are detected, and Montage is found in `~/Dev/montage` or `C:\Dev\montage`. JSON files are read and written as UTF-8, so names like `Café.jpg` match between the Mac, the PC and the phone.
 
 #### Share a standalone zip (no git / npm for the recipient)
 
