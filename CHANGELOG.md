@@ -1,0 +1,67 @@
+# Changelog
+
+What changed for the person who uses the Focal Point Aligner, newest first.
+
+## 0.6.4 (2026-12-11)
+
+- The Aligner never writes over a file another tool made in a newer format. Such a set opens as "Read-only", and Help says
+  what to do.
+- Montage tags written as one line of text are read too.
+
+## 0.6.3 (2026-12-11)
+
+- Windows has the same features as the Mac: Explorer pickers that take several folders at once, the Recycle Bin, and
+  Dropbox files that are still online-only are recognised.
+- File names with accents and other special characters work on Windows.
+- AutoArrange Color gives the same order on the Mac, on Windows and in the phone app.
+
+## 0.6.2 (2026-12-11)
+
+- When another tool changes a set's focal points while the set is open, both changes are kept.
+- A set that changed at its source says "Source changed", and an old export says whether its order or its content differs.
+- Paths are saved so that a set opens on the Mac and on Windows.
+- Check setup shows the other tools, and lets you choose the Montage folder.
+
+## 0.6.1 (2026-12-11)
+
+- Fixed: AutoArrange Depth sorted far to near instead of near to far.
+- Fixed: saving a set removed information another tool had added to it.
+- Data videos from DepthSeg no longer show up as clips.
+
+## 0.6.0 (2026-12-08)
+
+- **Work in place:** export can replace a set's own files, numbered in order. The originals go to the Trash.
+
+After 0.6.0, and part of 0.6.1:
+
+- Tags beside the media and an Open in Montage button.
+- A phone app for preparing photos and clips without a connection, and Add from phone.
+- Neighbouring pictures beside, or above and below, the one you are working on.
+
+## 0.5.1 (2026-12-06)
+
+- Help in plain language with pictures, a tour, Check setup, and three help levels.
+
+## 0.5.0 (2026-12-06)
+
+- A working directory: your originals are never written to.
+- **Place:** put a picture anywhere on a transparent canvas, as well as filling the frame.
+
+## 0.4.0 (2026-12-06)
+
+- Fixed: the wrong frame in videos with a changing frame rate.
+- A new look, and a tool that corrects wrong file extensions.
+
+## 0.3.0 and 0.3.1 (September and October 2026)
+
+- Arrange slots for several orders of the same set.
+- A Windows app, and Help inside the app.
+
+## 0.2.0 (2026-09-22)
+
+- Videos, with keyframes.
+- Light and dark theme, and naming patterns for imports.
+
+## 0.1.0 (September 2026)
+
+- The first version: click a focal point on each photo and export them all aligned at one size.
