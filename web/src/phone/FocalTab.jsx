@@ -70,7 +70,7 @@ export default function FocalTab({ set, items, order, index, current, go, update
     const ctx = c.getContext('2d')
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, size.w, size.h)
-    if (bmp) {
+    if (bmp?.width) { // a closed bitmap has no size, and drawing it throws
       ctx.imageSmoothingQuality = 'high'
       ctx.drawImage(bmp, ox, oy, W * scale, H * scale)
     }

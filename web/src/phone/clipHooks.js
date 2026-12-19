@@ -2,7 +2,7 @@
 // you look for a new In / Out), the frame it shows, and playback of the trim.
 import { useEffect, useRef, useState } from 'react'
 import { isVideo, rangeOf, withRange } from '../engine/clip.js'
-import { frameBitmap, readerFor, refreshClipThumb, workBitmap } from './store.js'
+import { frameBitmap, holdBitmap, readerFor, refreshClipThumb, workBitmap } from './store.js'
 
 /** [head, setHead(n, {final})]: inside the trim the head is saved as the work frame. */
 export function useClipHead(item, updateItem) {
@@ -34,18 +34,27 @@ export function useClipHead(item, updateItem) {
 /** The bitmap to show: a photo's working copy, or frame `n` of a clip (last one held while decoding). */
 export function useFrame(item, n) {
   const [got, setGot] = useState(null)
+  const release = useRef(null) // lets go of the bitmap shown now (see holdBitmap)
   const video = isVideo(item)
   const key = item ? (video ? `${item.id}@${n}` : item.id) : ''
   useEffect(() => {
     let alive = true
     if (!key) return undefined
     const p = video ? frameBitmap(item, n) : workBitmap(item.id)
-    p.then((b) => { if (alive && b) setGot({ id: item.id, b }) }).catch(() => {})
+    p.then((b) => {
+      if (!alive || !b || !b.width) return // a closed bitmap has no size
+      // Hold the new one before letting go of the old, in the same step as showing it.
+      const prev = release.current
+      release.current = holdBitmap(b)
+      prev?.()
+      setGot({ id: item.id, b })
+    }).catch(() => {})
     return () => { alive = false }
     // key covers what the picture depends on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
-  return got && got.id === item?.id ? got.b : null
+  useEffect(() => () => { release.current?.(); release.current = null }, [])
+  return got && got.id === item?.id && got.b.width ? got.b : null
 }
 
 /**

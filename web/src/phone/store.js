@@ -418,6 +418,36 @@ export function thumbBitmap(id) {
   return thumbBitmaps.get(id)
 }
 
+// A cache drops its oldest bitmaps, but one still on screen must not be closed: drawing a
+// closed bitmap throws, and that blanked the app while scrubbing a clip. useFrame holds the
+// bitmap it shows; a dropped bitmap is closed now, or when its last holder lets go.
+const holds = new Map() // ImageBitmap -> hold count
+const dropped = new Set() // held bitmaps a cache has let go of
+
+/** Keep `bmp` open until the returned release() is called. */
+export function holdBitmap(bmp) {
+  if (!bmp) return () => {}
+  holds.set(bmp, (holds.get(bmp) || 0) + 1)
+  let done = false
+  return () => {
+    if (done) return
+    done = true
+    const n = (holds.get(bmp) || 1) - 1
+    if (n > 0) { holds.set(bmp, n); return }
+    holds.delete(bmp)
+    if (dropped.delete(bmp)) bmp.close?.()
+  }
+}
+
+/** A cache let go of this bitmap: close it unless something still shows it. */
+function retire(p) {
+  p.then((b) => {
+    if (!b) return
+    if (holds.has(b)) dropped.add(b)
+    else b.close?.()
+  }).catch(() => {})
+}
+
 const work = new Map() // id -> Promise<ImageBitmap>, most recent last
 export function workBitmap(id) {
   if (work.has(id)) {
@@ -431,7 +461,7 @@ export function workBitmap(id) {
   while (work.size > 5) {
     const [oldest, old] = work.entries().next().value
     work.delete(oldest)
-    old.then((b) => b?.close?.()).catch(() => {})
+    retire(old)
   }
   return p
 }
@@ -490,7 +520,7 @@ export function frameBitmap(item, frame, side = WORK_SIDE) {
   while (frames.size > 12) {
     const [k, old] = frames.entries().next().value
     frames.delete(k)
-    old.then((b) => b?.close?.()).catch(() => {})
+    retire(old)
   }
   return p
 }

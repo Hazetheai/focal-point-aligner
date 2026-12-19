@@ -31,6 +31,8 @@ function mirror(ctx, w, h, flipH, flipV) {
  * with the same aspect). `tw, th` = target size the framing is computed for.
  */
 export function drawFramed(ctx, source, item, set, tw, th, w = tw, h = th) {
+  // A closed bitmap (or an image not loaded yet) has no size, and drawing it throws.
+  if (!(source?.width || source?.naturalWidth)) return
   const W = item.width
   const H = item.height
   const k = (source.width || source.naturalWidth) / W
