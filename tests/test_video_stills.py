@@ -206,7 +206,8 @@ def test_stills_in_a_working_directory(tmp_path, clip_file, truth):
         {"from": 50, "to": 110, "count": 3, "place": "end"},     # overlaps (50, 60) and leaves the trim
     ]
     got = []
-    report = core.extract_stills(v, sections, keep_clip=True, progress=lambda d, t, n: got.append((d, t, n)))
+    report = core.extract_stills(v, sections, keep_clip=True, progress=lambda d, t, n: got.append((d, t, n)),
+                                 clip_timing=True)
 
     stem = "c Walk Home"
     frames = [20, 30, 40, 50, 60, 50, 80, 110]
@@ -297,6 +298,9 @@ def test_replace_with_stills_and_undo(tmp_path, clip_file):
     assert core.state_folder.joinpath("media", names[0]).is_file()
     assert not core.focal_points.get(_idx(core, names[0])), "a clip without a focal gives stills without one"
     assert core._entry_for(_idx(core, names[0]))["from_clip"] == clip
+    # No Keep the clip's timing: no hold of their own, so the player's pace decides.
+    assert all(core.hold_of(_idx(core, n)) is None for n in names)
+    assert "hold_frames" not in core._entry_for(_idx(core, names[0]))
 
     core.undo_stills(report["token"])
     assert _names(core) == order

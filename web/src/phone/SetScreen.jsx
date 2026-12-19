@@ -69,11 +69,11 @@ export default function SetScreen({ setId, onClose }) {
   }
 
   /** Stills from a clip: stored first (progress, Cancel), then put in the set; the toast offers Undo. */
-  const runStills = async (clip, sections, keep) => {
+  const runStills = async (clip, sections, keep, clipTiming = false) => {
     setStillsFor(null)
     let plan
     try {
-      plan = stillPlan(clip, sections)
+      plan = stillPlan(clip, sections, { clipTiming })
     } catch (e) {
       showToast(e.message)
       return
@@ -167,7 +167,7 @@ export default function SetScreen({ setId, onClose }) {
         onChange={(e) => { const f = [...e.target.files]; e.target.value = ''; addPhotos(f) }} />
       {stillsFor && (
         <StillsSheet clip={stillsFor.clip} order={order} head={stillsFor.head} onClose={() => setStillsFor(null)}
-          onMake={(sections, keep) => runStills(stillsFor.clip, sections, keep)} />
+          onMake={(sections, keep, clipTiming) => runStills(stillsFor.clip, sections, keep, clipTiming)} />
       )}
       {sheet === 'size' && <SizeSheet set={set} updateSet={updateSet} onClose={() => setSheet(null)} />}
       {sheet === 'export' && <ExportSheet set={set} items={items} onClose={() => setSheet(null)} showToast={showToast} />}

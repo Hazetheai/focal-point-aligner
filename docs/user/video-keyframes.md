@@ -48,7 +48,7 @@ A clip can become separate pictures: one every few frames of its trim. Handy for
 - The line under it says what will happen, for example `2 sections · 41 stills · positions 1–21 and 30–49`.
 - **Make stills**: a bar shows the progress, **Cancel** stops it (nothing is added). Afterwards the stills are in the set and the first one is selected; the message offers **Undo**.
 
-Each still is a full-size JPEG and starts with what the clip has at that frame: focal point, zoom and Place position (following the keyframes), flips, Fill or Place, trim and tags. Its **length** is the step, so playing the stills keeps the clip's pace (6 frames of a 30 fps clip = 0.2 s). All stills of one clip share a **thread** named after the clip, so Montage plays them as one image thread.
+Each still is a full-size JPEG and starts with what the clip has at that frame: focal point, zoom and Place position (following the keyframes), flips, Fill or Place, trim and tags. They play at the player's pace (6f, 12f, ½ s…) like any picture. Tick **Keep the clip's timing** to give each still the length of the gap to the next one in the clip instead, so they play at the clip's own speed (every 6 frames of a 30 fps clip = 0.2 s each; every 120 frames = 4 s each). All stills of one clip share a **thread** named after the clip, so Montage plays them as one image thread.
 
 Stills are named after the clip and the frame (`walk__f00123.jpg`). In a working directory they are kept in the set's own folder (`.fpa/sets/<set>/media/`), so your folder is not changed; in a plain folder they go beside the clip. At most 300 stills at a time.
 

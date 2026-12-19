@@ -60,11 +60,12 @@ function Section({ sec, n, maxFrame, playhead, canRemove, onChange, onRemove }) 
   )
 }
 
-/** Stills… button and popover. `onMake(sections, keepClip)` runs it (progress is shown by the caller). */
+/** Stills… button and popover. `onMake(sections, keepClip, clipTiming)` runs it (progress is shown by the caller). */
 export default function StillsPanel({ img, order, busy, useDismissableOpen, onMake }) {
   const [open, setOpen, rootRef] = useDismissableOpen(false)
   const [sections, setSections] = useState(() => [blank(img)])
   const [keep, setKeep] = useState(true)
+  const [timing, setTiming] = useState(false)
   const lastId = useRef(img?.id)
   useEffect(() => {
     if (lastId.current === img?.id) return
@@ -84,7 +85,7 @@ export default function StillsPanel({ img, order, busy, useDismissableOpen, onMa
     const secs = sections.map(clean)
     saveLastChoice(secs[0])
     setOpen(false)
-    onMake(secs, keep)
+    onMake(secs, keep, timing)
   }
   return (
     <div className="image-facts stills-panel" ref={rootRef}>
@@ -113,6 +114,9 @@ export default function StillsPanel({ img, order, busy, useDismissableOpen, onMa
             </button>
             <label className="stills-choice" title="Off: the clip is set aside (Discarded, where it can be brought back)">
               <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> Keep the clip
+            </label>
+            <label className="stills-choice" title="On: each still lasts as long as the gap to the next in the clip, so they play at the clip’s own speed. Off: the player’s pace decides (6f, 12f, ½ s…)">
+              <input type="checkbox" checked={timing} onChange={(e) => setTiming(e.target.checked)} /> Keep the clip’s timing
             </label>
           </div>
           <p className={`stills-preview mono${preview.error ? ' error' : ''}`} role="status">{preview.text}</p>

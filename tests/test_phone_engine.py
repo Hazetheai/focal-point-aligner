@@ -375,7 +375,8 @@ clip = { ...clip, ...c.upsertKeyframe(clip, 60, { focal_x: 50, focal_y: 30, crop
 clip = { ...clip, ...c.withKeyframePlace(clip, 60, 0.8, 0.7) };
 const set = { target_width: 64, target_height: 48, order: ['a', 'v'], arrangements: { original: ['a', 'v'] }, arrangement_active: 'original' };
 const a = { id: 'a', name: 'a.jpg', width: 64, height: 48 };
-const { sections, plan } = s.stillPlan(clip, [{ from: 10, to: 50, every: 12, place: 'start' }, { from: 22, to: 70, count: 3, place: 'after' }]);
+const { sections, plan } = s.stillPlan(clip, [{ from: 10, to: 50, every: 12, place: 'start' }, { from: 22, to: 70, count: 3, place: 'after' }], { clipTiming: true });
+const plain = s.stillPlan(clip, [{ from: 10, to: 50, every: 12 }]).plan;
 const taken = new Set(['a.jpg', clip.name]);
 const stills = plan.map((p, k) => ({ id: `s${k}`, name: s.stillName('Walk Home', p.frame, taken), ...s.stillFields(clip, set, p.frame, p.hold) }));
 const groups = sections.map((sec, i) => ({ names: stills.filter((_, k) => plan[k].section === i).map((x) => x.id), place: sec.place, position: sec.position }));
@@ -383,7 +384,8 @@ const order = s.placeStills(set.order, 'v', groups, true);
 const s2 = { ...set, order, arrangements: { original: order } };
 const items = [a, clip, ...stills];
 console.log(JSON.stringify({ focal: f.buildFocalPoints(s2, items), sidecar: f.buildMontageSidecar(items),
-  frames: plan.map((p) => p.frame), names: stills.map((x) => x.name), order: order.map((id) => items.find((x) => x.id === id).name) }));
+  frames: plan.map((p) => p.frame), names: stills.map((x) => x.name), order: order.map((id) => items.find((x) => x.id === id).name),
+  plainHolds: plain.map((p) => p.hold), plainFields: Object.keys(s.stillFields(clip, set, plain[0].frame, plain[0].hold)) }));
 """, "f=focalJson.js", "c=clip.js", "s=stills.js")
     assert out["names"][2] == "Walk Home__f00034.jpg" and out["names"][4] == "Walk Home__f00022_2.jpg"
     assert out["order"][:4] == out["names"][:4] and out["order"][4:6] == ["a.jpg", "Walk Home.mp4"]
@@ -411,4 +413,6 @@ console.log(JSON.stringify({ focal: f.buildFocalPoints(s2, items), sidecar: f.bu
         assert out["sidecar"]["assets"][name] == {"tags": ["walk"], "thread": "walk_home"}
     # Holds as the desktop computes them (the phone's fps is its own measure of the same clip).
     assert core.hold_of(names.index(out["names"][0])) == still_holds({"from": 10, "to": 50, "every": 12}, [10], 8.333)[0]
+    # Without Keep the clip's timing: no hold, so the player's pace decides.
+    assert set(out["plainHolds"]) == {None} and "hold_frames" not in out["plainFields"]
     assert fps > 0

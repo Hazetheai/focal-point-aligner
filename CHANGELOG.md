@@ -2,6 +2,14 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
+## Not released yet
+
+- Stills play at the player's pace (6f, 12f, ½ s…) like any picture. Before, each still kept the length of its step in
+  the clip, so stills taken every 120 frames stayed about 4 seconds whatever pace you chose. Tick **Keep the clip's
+  timing** in Stills from this clip when you want the clip's own speed.
+- Phone: dragging the playhead of a clip quickly could leave a blank screen. Fixed. If something else ever goes wrong,
+  the phone app now shows the error and a Reload button instead of a blank page.
+
 ## 0.7.0 (2026-12-19)
 
 - Stills from a clip, on the Mac and on the phone: turn a clip's trim into separate pictures, one every few frames

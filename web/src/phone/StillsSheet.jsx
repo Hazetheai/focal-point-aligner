@@ -69,6 +69,7 @@ function Section({ sec, n, head, max, canRemove, onChange, onRemove }) {
 export default function StillsSheet({ clip, order, head, onMake, onClose }) {
   const [sections, setSections] = useState(() => [wholeTrim(clip, 'after')])
   const [keep, setKeep] = useState(true)
+  const [timing, setTiming] = useState(false)
   const max = rangeOf(clip).n - 1
   const clean = (s) => ({ ...s, from: s.from === '' ? 0 : s.from, to: s.to === '' ? max : s.to,
     ...(s.count != null ? { count: s.count || 1 } : { every: s.every || 12 }) })
@@ -80,7 +81,7 @@ export default function StillsSheet({ clip, order, head, onMake, onClose }) {
   const make = () => {
     const secs = sections.map(clean)
     saveLastChoice(secs[0])
-    onMake(secs, keep)
+    onMake(secs, keep, timing)
   }
   return (
     <Sheet title="Stills from this clip" onClose={onClose} full>
@@ -97,9 +98,14 @@ export default function StillsSheet({ clip, order, head, onMake, onClose }) {
         <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)}
           aria-label="Keep the clip (off: it leaves the set; Undo in the message brings it back)" />
       </label>
+      <label className="stills-keep">
+        Keep the clip’s timing
+        <input type="checkbox" checked={timing} onChange={(e) => setTiming(e.target.checked)}
+          aria-label="Keep the clip’s timing: each still lasts as long as the gap to the next in the clip (off: the player’s pace decides)" />
+      </label>
       <p className={`stills-preview${preview.error ? ' error' : ''}`} role="status">{preview.text}</p>
       <button type="button" className="primary wide" disabled={!!preview.error} onClick={make}>Make stills</button>
-      <p className="hint">Each still keeps the clip’s focal point, frame size, flips and tags at its frame, and lasts as long as the step. Sent to the Mac, Montage plays them as one thread.</p>
+      <p className="hint">Each still keeps the clip’s focal point, frame size, flips and tags at its frame. They play at the player’s pace (6f, 12f, ½ s…) unless you keep the clip’s timing. Sent to the Mac, Montage plays them as one thread.</p>
     </Sheet>
   )
 }

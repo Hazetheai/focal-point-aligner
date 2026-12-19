@@ -139,14 +139,17 @@ export function stillName(stem, frame, taken) {
   return name
 }
 
-/** Sections of a clip item → {sections, plan: [{section, frame, hold}], total}. */
-export function stillPlan(item, sections) {
+/**
+ * Sections of a clip item → {sections, plan: [{section, frame, hold}], total}. `hold` is null
+ * (the player's pace decides) unless `clipTiming`: then the clip's own timing (stillHolds).
+ */
+export function stillPlan(item, sections, { clipTiming = false } = {}) {
   const { n, inF, outF } = rangeOf(item)
   const secs = sections.map((s) => normalizeSection(s, n, inF, outF))
   const plan = []
   secs.forEach((sec, i) => {
     const frames = sectionFrames(sec)
-    const holds = stillHolds(sec, frames, item.fps)
+    const holds = clipTiming ? stillHolds(sec, frames, item.fps) : frames.map(() => null)
     frames.forEach((frame, k) => plan.push({ section: i, frame, hold: holds[k] }))
   })
   return { sections: secs, plan, total: plan.length }
@@ -166,8 +169,8 @@ export function stillFields(clip, set, frame, hold, width = clip.width, height =
     thread: clip.thread || threadName(stemOf(clip.name)),
     from_clip: clip.name,
     from_frame: Math.trunc(frame),
-    hold_frames: hold,
   }
+  if (hold) out.hold_frames = hold
   if (hasFocal) Object.assign(out, { focal_x: at.focal_x, focal_y: at.focal_y })
   if (clip.framing) out.framing = clip.framing
   if (clip.trim) out.trim = [...clip.trim]

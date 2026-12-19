@@ -2169,17 +2169,19 @@ class FocalPointAlignerCore:
             out.append(self.extra_media_folder / name)
         return out
 
-    def extract_stills(self, idx, sections, keep_clip=True, progress=None) -> dict:
+    def extract_stills(self, idx, sections, keep_clip=True, progress=None, clip_timing=False) -> dict:
         """Turn frames of clip ``idx`` into stills (JPEG, full size, quality 95).
 
         ``sections``: ``[{from, to, every | count, place, position?}]`` (``normalize_section``).
         The clip is read once, from the first frame wanted to the last (frame n = the n-th decoded
         frame). Each still starts with the clip's focal, zoom and Place position at its frame, its
-        flips, framing and trim, a hold of the step, ``from_clip`` / ``from_frame``, the clip's tags
+        flips, framing and trim, ``from_clip`` / ``from_frame``, the clip's tags
         and a ``thread`` named after the clip (montage.json). Files go to a temporary folder and
         are moved in only when all are written. Arrangement slots get the stills right after the
         clip; the current order gets each section's placement (``place_stills``). Without
-        ``keep_clip`` the clip is set aside (discarded, restorable).
+        ``keep_clip`` the clip is set aside (discarded, restorable). Stills have no hold of their
+        own (the player's pace decides) unless ``clip_timing``: then each holds the gap to its
+        section's next still, so they play at the clip's own speed (``still_holds``).
 
         ``progress(done, total, name)`` may return False to cancel (name is None between stills).
         Returns ``{stills, token, clip, kept, positions}``; raises StillsError."""
@@ -2198,7 +2200,8 @@ class FocalPointAlignerCore:
         plan = []  # (section index, frame, hold)
         for si, sec in enumerate(secs):
             frames = section_frames(sec)
-            plan.extend((si, f, h) for f, h in zip(frames, still_holds(sec, frames, fps)))
+            holds = still_holds(sec, frames, fps) if clip_timing else [None] * len(frames)
+            plan.extend((si, f, h) for f, h in zip(frames, holds))
         total = len(plan)
         if total > STILLS_MAX:
             raise StillsError(f"At most {STILLS_MAX} stills at a time; this would make {total}. "
@@ -2270,7 +2273,9 @@ class FocalPointAlignerCore:
             fr = copy.deepcopy(clip_fr)
             if is_place:
                 fr["place_x"], fr["place_y"] = self.place_at(idx, frame)
-            fr.update({"hold_frames": hold, "from_clip": clip.name, "from_frame": int(frame)})
+            fr.update({"from_clip": clip.name, "from_frame": int(frame)})
+            if hold:
+                fr["hold_frames"] = hold
             e = {
                 "framing": fr,
                 "image_dimensions": dims[k],

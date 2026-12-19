@@ -3882,14 +3882,14 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   }
 
   /** Stills from the current clip (POST /video/stills, progress over SSE); the toast offers Undo. */
-  const runStills = async (sections, keepClip) => {
+  const runStills = async (sections, keepClip, clipTiming = false) => {
     if (stillsRun) return
     const clip = session.images[session.current_idx]
     setStillsUndo(null)
     setStillsRun({ done: 0, total: 0 })
     try {
       await flushPending()
-      const res = await api.videoStills({ index: session.current_idx, sections, keep_clip: keepClip })
+      const res = await api.videoStills({ index: session.current_idx, sections, keep_clip: keepClip, clip_timing: clipTiming })
       const last = await readSse(res, (ev) => {
         if (ev.phase === 'stills') setStillsRun({ done: ev.done, total: ev.total })
       })
@@ -4367,7 +4367,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             order={session.images.map((im) => im.filename)}
             busy={!!stillsRun}
             useDismissableOpen={useDismissableOpen}
-            onMake={(sections, keep) => runStills(sections, keep)}
+            onMake={(sections, keep, clipTiming) => runStills(sections, keep, clipTiming)}
           />
         )}
         {tab === 'arrange' && (

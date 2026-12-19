@@ -230,6 +230,7 @@ class StillsBody(BaseModel):
     index: Optional[int] = None
     sections: list[dict]
     keep_clip: bool = True
+    clip_timing: bool = False   # stills hold the clip's own timing instead of the player's pace
 
 
 class StillsUndoBody(BaseModel):
@@ -1278,7 +1279,8 @@ def video_stills(body: StillsBody):
 
         def worker():
             try:
-                report = core.extract_stills(idx, body.sections, body.keep_clip, progress=progress)
+                report = core.extract_stills(idx, body.sections, body.keep_clip, progress=progress,
+                                             clip_timing=body.clip_timing)
                 q.put(("done", {**report, "session": core.session_snapshot()}))
             except StillsError as e:
                 q.put(("error", str(e)))
