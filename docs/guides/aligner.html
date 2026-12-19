@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="td-guide" content="1">
+<title>Focal Point Aligner</title>
+<style>
+/* guide-defaults */
+:root{
+  --g-bg:#0e1014; --g-surface:#161920; --g-raised:#1d212a; --g-line:#2a2f3a; --g-line-strong:#3b4252;
+  --g-fg:#e6e9ef; --g-fg-2:#c3c8d4; --g-muted:#8b93a5; --g-accent:#7c9cff; --g-accent-2:#56d4c4; --g-on-accent:#0e1014;
+  --g-good:#4ade80; --g-warn:#fbbf24; --g-bad:#f87171;
+  --g-font-body:"Segoe UI",system-ui,sans-serif; --g-font-display:"Segoe UI",system-ui,sans-serif;
+  --g-font-mono:ui-monospace,Consolas,monospace; --g-radius:8px;
+  color-scheme:dark;
+}
+@media (prefers-color-scheme: light){:root:not([data-theme]){
+  --g-bg:#f4f5f9; --g-surface:#ffffff; --g-raised:#eceff6; --g-line:#d6dbe6; --g-line-strong:#bcc3d3;
+  --g-fg:#161a22; --g-fg-2:#363c4a; --g-muted:#596175; --g-accent:#3d5bd6; --g-accent-2:#0e8a7c; --g-on-accent:#ffffff;
+  --g-good:#1b8a4a; --g-warn:#a46500; --g-bad:#c23b3b; color-scheme:light;
+}}
+:root[data-theme="light"]{
+  --g-bg:#f4f5f9; --g-surface:#ffffff; --g-raised:#eceff6; --g-line:#d6dbe6; --g-line-strong:#bcc3d3;
+  --g-fg:#161a22; --g-fg-2:#363c4a; --g-muted:#596175; --g-accent:#3d5bd6; --g-accent-2:#0e8a7c; --g-on-accent:#ffffff;
+  --g-good:#1b8a4a; --g-warn:#a46500; --g-bad:#c23b3b; color-scheme:light;
+}
+/* end guide-defaults */
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--g-bg);color:var(--g-fg);font-family:var(--g-font-body);line-height:1.55;font-size:15px}
+.wrap{max-width:860px;margin:0 auto;padding:24px clamp(14px,4vw,36px) 64px}
+h1,h2,h3{font-family:var(--g-font-display);line-height:1.2;margin:0}
+h1{font-size:1.9rem;margin-bottom:4px}
+h2{font-size:1.3rem;margin:40px 0 12px;padding-top:14px;border-top:1px solid var(--g-line)}
+h3{font-size:1.02rem;margin:22px 0 6px;color:var(--g-fg)}
+p{margin:0 0 10px}
+ul,ol{margin:0 0 12px;padding-left:22px}
+li{margin:3px 0}
+a{color:var(--g-accent)}
+code,kbd{font-family:var(--g-font-mono);font-size:.88em}
+code{background:var(--g-raised);border-radius:4px;padding:1px 5px;overflow-wrap:anywhere}
+kbd{border:1px solid var(--g-line-strong);border-bottom-width:2px;border-radius:4px;padding:0 5px;background:var(--g-surface);white-space:nowrap}
+b,strong{color:var(--g-fg)}
+.muted{color:var(--g-muted)}
+.lede{color:var(--g-fg-2);font-size:1.02rem}
+nav.toc{display:flex;flex-wrap:wrap;gap:6px 14px;margin:14px 0 4px;font-size:.92rem}
+nav.toc a{text-decoration:none}
+nav.toc a:hover{text-decoration:underline}
+.note{border-left:3px solid var(--g-accent);background:var(--g-surface);padding:10px 14px;border-radius:0 var(--g-radius) var(--g-radius) 0;margin:12px 0;color:var(--g-fg-2)}
+table{border-collapse:collapse;width:100%;margin:6px 0 14px;font-size:.93rem}
+th,td{text-align:left;vertical-align:top;padding:6px 10px;border-bottom:1px solid var(--g-line)}
+th{color:var(--g-muted);font-weight:600}
+td:first-child{white-space:nowrap}
+.keys td:first-child{width:1%}
+details{background:var(--g-surface);border:1px solid var(--g-line);border-radius:var(--g-radius);padding:4px 14px;margin:14px 0}
+details[open]{padding-bottom:10px}
+summary{cursor:pointer;padding:8px 0;font-weight:600}
+.problems dt{font-weight:600;margin-top:14px}
+.problems dd{margin:4px 0 0 0;color:var(--g-fg-2)}
+
+/* the demo */
+.bench{background:var(--g-surface);border:1px solid var(--g-line);border-radius:var(--g-radius);padding:14px;margin:16px 0;display:grid;gap:12px}
+.bench-title{font-weight:600}
+.views{display:grid;grid-template-columns:4fr 3fr;gap:12px;align-items:start}
+.view{display:grid;gap:6px;min-width:0}
+.view-label{font-size:.8rem;color:var(--g-muted);text-transform:uppercase;letter-spacing:.06em}
+#src{width:100%;aspect-ratio:4/3;display:block;border-radius:var(--g-radius);background:var(--g-raised);cursor:crosshair;touch-action:none}
+.out-box{display:flex;align-items:center;justify-content:center;background:var(--g-raised);border-radius:var(--g-radius);aspect-ratio:1/1;width:100%}
+#out{display:block;border-radius:2px;box-shadow:0 0 0 1px var(--g-fg-2)}
+.controls{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font:inherit;font-size:.88rem;color:var(--g-fg);background:var(--g-raised);border:1px solid var(--g-line-strong);border-radius:var(--g-radius);padding:3px 10px;cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--g-accent);color:var(--g-on-accent);border-color:var(--g-accent)}
+.chip:focus-visible,input:focus-visible{outline:2px solid var(--g-accent);outline-offset:2px}
+.slider{display:flex;align-items:center;gap:8px;font-size:.9rem;color:var(--g-fg-2)}
+.slider input{accent-color:var(--g-accent);width:130px}
+.readout{font-family:var(--g-font-mono);font-size:.85rem;color:var(--g-fg-2)}
+.edge{font-size:.9rem;color:var(--g-muted);margin:0}
+.edge.on{color:var(--g-warn)}
+@media (max-width:620px){
+  .views{grid-template-columns:1fr}
+  .out-box{aspect-ratio:auto;height:240px}
+  td:first-child{white-space:normal}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Focal Point Aligner</h1>
+<p class="muted">User guide · version 0.7.0</p>
+<nav class="toc" aria-label="Sections">
+  <a href="#what">What it is</a><a href="#need">What you need</a><a href="#start">Start here</a>
+  <a href="#controls">Controls</a><a href="#tools">With the other tools</a><a href="#problems">When something's wrong</a>
+</nav>
+
+<h2 id="what">What it is</h2>
+<p class="lede">The Aligner lines up a folder of photos and clips so they all fit one frame size. In each picture you click the spot that matters (a face, an eye, the horizon): the <b>focal point</b>. On export every picture is cropped around its focal point and scaled to the shared size, so that spot sits in the same place in every frame.</p>
+<p>Reach for it when a folder of pictures has to become a sequence: a fast cut in Montage, a slideshow or edit, or pictures with a transparent background for layering (for example HAP Alpha clips in TouchDesigner). Your originals are never changed: everything goes into a working directory, unless you choose <b>Work in place</b>.</p>
+
+<div class="bench" id="demo">
+  <div class="bench-title">Try it: one photo, any frame shape</div>
+  <div class="views">
+    <div class="view">
+      <span class="view-label">The photo (4000×3000): drag the point</span>
+      <canvas id="src" aria-label="A photo with a focal point and the crop box. Drag to move the focal point."></canvas>
+    </div>
+    <div class="view">
+      <span class="view-label">What is exported</span>
+      <div class="out-box" id="outbox"><canvas id="out" aria-label="The exported frame"></canvas></div>
+    </div>
+  </div>
+  <div class="controls">
+    <div class="chips" role="group" aria-label="Size" id="ratios"></div>
+    <label class="slider">Crop size <input id="scale" type="range" min="0.5" max="3" step="0.05" value="1"></label>
+    <button class="chip" id="home" type="button">Back to the middle (H)</button>
+  </div>
+  <div class="readout" id="readout"></div>
+  <p class="edge" id="edge">Near an edge the box gets smaller instead of sliding, so the point stays in the middle.</p>
+</div>
+<p class="muted">This is <b>Fill</b>, the usual framing: the picture covers the frame and the focal point is in the middle. Crop size is the mouse wheel on the Original tab. The other framing, <b>Place</b>, is under <a href="#framing">Fill or Place</a>.</p>
+
+<h2 id="need">What you need</h2>
+<ul>
+  <li>It is an app, not a <code>.tox</code>: a Python engine with a web page in front of it, in the browser or in its own desktop window. On the PC it lives in <code>C:\Dev\focal-point-aligner</code>.</li>
+  <li><b>Node.js</b> 18 or newer and <b>Python</b> 3.10 or newer. The first start sets up the rest.</li>
+  <li><b>ffmpeg</b> on the PATH, for clips: showing their frames and exporting them. Photos work without it.</li>
+  <li>Optional: <b>Montage</b> in <code>C:\Dev\montage</code> (or <code>~/Dev/montage</code>) for <b>Open in Montage</b>. DepthSeg results open as ordinary sets.</li>
+</ul>
+
+<h2 id="start">Start here</h2>
+<ol>
+  <li>In PowerShell, in <code>C:\Dev\focal-point-aligner</code>, run <code>npm run dev</code>. It starts the engine (port 8765) and the page (port 5173) and opens the browser. Stop it with <kbd>Ctrl</kbd>+<kbd>C</kbd>. For the desktop window instead, <code>.\scripts\open-app.ps1</code> opens the latest build.</li>
+  <li>On the start screen, press <b>Choose working directory</b> and pick an empty folder. Everything the app makes goes there.</li>
+  <li>Press <b>Add folders</b> and pick one or more folders of photos or clips. Each folder becomes a <b>set</b>; a folder of subfolders gives one set per subfolder. Click a set to open it.</li>
+  <li>In the action bar, pick the <b>Size</b>, for example <i>16:9 · 1920×1080</i>. You can change it later and everything follows.</li>
+  <li>On <b>Original</b>, click the spot that matters, then <kbd>Enter</kbd> to save and go to the next picture. Do the whole set.</li>
+  <li><kbd>P</kbd> shows the exact result, <kbd>A</kbd> puts the pictures in order, <kbd>E</kbd> exports: choose <b>Landscape</b> or <b>Portrait</b>. The files land in <code>&lt;working directory&gt;\&lt;set&gt;_aligned\</code> as <code>0000.jpg</code>, <code>0001.jpg</code>, … in your order.</li>
+</ol>
+<p class="muted">Work is saved as you go: close the app and carry on later. <b>Done</b> or <kbd>Esc</kbd> goes back to the sets; <b>Work through</b> opens each unfinished set in turn.</p>
+
+<h2 id="controls">The controls that matter</h2>
+
+<h3>Sets (the start screen)</h3>
+<ul>
+  <li><b>Working directory</b>: where exports and progress go. The clock button lists recent ones.</li>
+  <li><b>Add folders</b>, <b>Add from URLs</b> (downloads web links into a new set), <b>Add from phone…</b> (a <code>.zip</code> sent from the phone app). Folders you add stay where they are.</li>
+  <li>Each set shows <b>Media</b>, <b>Focal</b> (how many have a point) and a status: <i>New</i>, <i>In progress</i> or <i>Exported</i>.</li>
+  <li><b>Separate copies / Work in place</b>: with <b>Work in place</b> (the switch turns red) an export replaces the files in the set's own folder, renamed <code>0000_name.jpg</code>, <code>0001_name.jpg</code>, … in your order, and the originals go to the Recycle Bin. For tidying an archive. The export window can switch this for one export.</li>
+</ul>
+
+<h3>Original: choose the focal point</h3>
+<table class="keys">
+  <tr><td>Click or drag</td><td>Set the focal point. The white box is what ends up in the frame.</td></tr>
+  <tr><td>Mouse wheel</td><td>Make the box bigger or smaller.</td></tr>
+  <tr><td><kbd>Enter</kbd> or double-click</td><td>Save and go to the next picture. <kbd>Space</kbd> skips one.</td></tr>
+  <tr><td><kbd>H</kbd></td><td>Point back to the middle, box back to its normal size.</td></tr>
+  <tr><td><kbd>X</kbd></td><td>Discard the picture. The trash button in Arrange brings it back.</td></tr>
+  <tr><td><kbd>Del</kbd></td><td>Remove the focal point (a clip: all its keyframes).</td></tr>
+  <tr><td><kbd>T</kbd></td><td>Type tags for the file (they go to Montage, see below).</td></tr>
+  <tr><td><kbd>F</kbd></td><td>Switch <b>Fill</b> / <b>Place</b> for this picture.</td></tr>
+</table>
+<p><b>Clips</b> have a timeline under the picture. Drag <b>In</b> and <b>Out</b> to trim: only that part is exported. To follow a moving subject, <kbd>Shift</kbd>+click the timeline to add a keyframe, then click the focal point for that moment. Click a diamond to choose how it moves to the next one (steady, speeding up, slowing down) or to delete it.</p>
+
+<h3>Preview: the exact result</h3>
+<ul>
+  <li>Drag to nudge, mouse wheel to zoom, <kbd>Enter</kbd> saves the change. <kbd>C</kbd> compares what is saved with your change.</li>
+  <li><b>Flip</b> buttons mirror the picture or turn it upside down.</li>
+  <li><b>Overlay</b> (<kbd>&lt;</kbd> <kbd>&gt;</kbd>) fades the previous or next picture on top, to check that they line up.</li>
+  <li>Clips: <b>Play</b> or <kbd>Space</kbd> plays the trimmed part with its movement.</li>
+  <li><b>Length</b> (the hourglass, photos only): how long this picture shows when the sequence plays, in frames at 60 per second.</li>
+</ul>
+
+<h3>Arrange: the order</h3>
+<ul>
+  <li>Drag thumbnails to reorder; <kbd>Ctrl</kbd> or <kbd>Shift</kbd> picks several. Exported files are numbered in this order.</li>
+  <li><b>Slots</b>: <i>OG</i> is the original order, 1 to 6 keep other orders (keys <kbd>0</kbd>–<kbd>6</kbd>). <b>Reverse</b> flips the current one.</li>
+  <li>Sort for you: <b>Color</b>, <b>Depth</b> (near to far), <b>Lead</b> (likeness to the selected picture), <b>Faces</b> (where the faces are).</li>
+  <li><b>Play the sequence</b> (film strip) flips through the aligned pictures full screen, to feel the rhythm. <b>Open in Montage</b> sits next to it.</li>
+</ul>
+
+<h3 id="framing">Fill or Place</h3>
+<p>Choose in the <b>Framing</b> menu (<b>This item</b> or <b>Default for this set</b>), or press <kbd>F</kbd>.</p>
+<ul>
+  <li><b>Fill</b> covers the whole frame with the focal point in the middle, as in the demo above.</li>
+  <li><b>Place</b> keeps the whole picture and lets it sit anywhere, at any size, on a transparent canvas. On Preview: <b>Fit</b>, <b>Fill size</b>, <b>1:1</b> and <b>Center</b>; dragging snaps to the edges, middle and thirds (<kbd>Alt</kbd> moves freely). <b>Trim</b> (<kbd>K</kbd>) keeps only part of the picture.</li>
+</ul>
+<table>
+  <tr><th></th><th>Fill</th><th>Place</th></tr>
+  <tr><td>Photo</td><td><code>.jpg</code></td><td><code>.png</code> (transparent)</td></tr>
+  <tr><td>Clip</td><td><code>.mp4</code></td><td><code>.mov</code> HAP Alpha (transparent)</td></tr>
+</table>
+<p class="muted">Each export also writes <code>fpa_export.json</code> beside the files: which original each numbered file came from.</p>
+
+<details>
+  <summary>Everything else</summary>
+  <ul>
+    <li><b>Neighbours</b> (<kbd>N</kbd>): the previous and next pictures beside, above and below, or off.</li>
+    <li><b>Grid</b> (<kbd>G</kbd>) and composition <b>Mask</b> (<kbd>I</kbd>) on Original.</li>
+    <li><b>Duplicate</b> (<kbd>D</kbd>) copies the picture with its settings, to use it twice.</li>
+    <li><b>Replace with stills</b> and <b>Stills from this clip</b> (clips, on Original): turn a clip's trim into separate pictures, one every few frames or a number spread evenly. Each still keeps the clip's focal point and framing at its frame. Undo brings the clip back.</li>
+    <li><b>Tools</b> on the start screen: <b>Merge sets…</b> copies sets into one new set; <b>Fix extensions…</b> fixes files whose type does not match their name.</li>
+    <li><b>Help</b> (header): the app's own guide with screenshots of every screen, a tour, three help levels, and <b>Check setup</b>.</li>
+    <li><kbd>R</kbd> resets every focal point of the set (asks first). <kbd>O</kbd> switches landscape and portrait output.</li>
+  </ul>
+</details>
+
+<h2 id="tools">With the other tools</h2>
+
+<h3>Montage</h3>
+<ul>
+  <li>Montage reads the set's <code>focal_points.json</code> and crops the originals itself as it plays: the focal points, crop size, flips, the order and the saved orders, and the trims and keyframes of clips. In a working directory the file is in <code>&lt;working directory&gt;\.fpa\sets\&lt;set&gt;\</code> and says where the pictures are.</li>
+  <li>Montage does not read <b>Place</b> yet: export a set that uses Place, and Montage plays the exported files.</li>
+  <li>Tags (<kbd>T</kbd>) are saved in a <code>montage.json</code> beside the pictures, where Montage's library reads them. It is the only file the Aligner adds to your folders.</li>
+  <li><b>Open in Montage</b> (Arrange toolbar, and the export window once an export is done) opens Montage's <i>Cut it yourself</i> page with this set and slot filled in, and starts Montage if it is not running. It uses your exported files when they match the current order; otherwise Montage crops the originals at your focal points.</li>
+  <li>The stills of one clip share a thread named after the clip, and Montage plays them as one image thread.</li>
+</ul>
+
+<h3>DepthSeg Studio</h3>
+<ul>
+  <li>DepthSeg writes a <code>focal_points.json</code> into its results folder, with focal points and keyframes for its videos. Add that folder as a set and the focal points are already there to check and adjust.</li>
+  <li>DepthSeg's data videos (such as <code>distance.mp4</code> and <code>velocity_*.mp4</code>) are left out of the set.</li>
+  <li>Both tools write the same file and neither wipes the other: DepthSeg merges into an existing file, and the Aligner keeps DepthSeg's own data when it saves. When DepthSeg runs again, the set picks up its new points. If it changes the file while the set is open, both changes are kept and a note says so.</li>
+</ul>
+
+<h2 id="problems">When something's wrong</h2>
+<p>Start with <b>Check setup</b>: Help → <i>Something not working?</i> It tests what the app needs and says what to fix.</p>
+<dl class="problems">
+  <dt>Clips don't show, or don't export</dt>
+  <dd>ffmpeg is missing. Install it, add it to the PATH and restart the app. Check setup shows whether it is found.</dd>
+  <dt>There is no Open in Montage button</dt>
+  <dd>Montage was not found in <code>C:\Dev\montage</code> or <code>~/Dev/montage</code>. In Check setup, use <b>Choose…</b> on the Montage line to pick its folder.</dd>
+  <dt>A set says "Source changed"</dt>
+  <dd>Another program (usually DepthSeg) changed the <code>focal_points.json</code> in the set's own folder, and you had changed some of the same pictures here. Open the set: the other program's changes are taken, your own changes to those pictures are kept, and a note lists them.</dd>
+  <dt>A set says "Read-only"</dt>
+  <dd>Its <code>focal_points.json</code> was written by a newer program in another major version of the format (such as 3.0). The Aligner shows what it can but does not save over it, so changes in that set are not kept. Update the Aligner.</dd>
+  <dt>Tags are greyed out</dt>
+  <dd>The set's <code>montage.json</code> can't be read, usually because Dropbox keeps it online-only. In File Explorer, right-click it → <b>Make available offline</b>, then reopen the set.</dd>
+  <dt>A set says its folder is missing</dt>
+  <dd>The folder was moved, renamed, or is on a drive that is not connected. Reconnect it, or remove the set (×) and add the folder again from its new place: your work is kept.</dd>
+</dl>
+
+</div>
+<script>
+(function(){
+  // Fill framing, ported from the Aligner's compute_crop (aligner_core.py): the crop is always centred
+  // on the focal point; when the box would leave the photo it shrinks to the largest centred fit.
+  var SW=4000, SH=3000, MIN_S=0.05, MAX_S=8;
+  var RATIOS=[["16:9",1920,1080],["2:1",1920,960],["1:1",1080,1080],["4:5",1080,1350],["4:3",1600,1200]];
+  var st={fx:2900, fy:1160, scale:1, r:0};
+  var src=document.getElementById("src"), out=document.getElementById("out"), outbox=document.getElementById("outbox");
+  var slider=document.getElementById("scale"), readout=document.getElementById("readout"), edge=document.getElementById("edge");
+  var chips=document.getElementById("ratios"), scene=document.createElement("canvas"), K=0.3;
+  scene.width=SW*K; scene.height=SH*K;
+
+  function clamp(v,a,b){return Math.min(b,Math.max(a,v));}
+  function crop(fx,fy,tw,th,cs){
+    var eps=1e-6, aspect=tw/th;
+    fx=clamp(fx,eps,SW-eps); fy=clamp(fy,eps,SH-eps);
+    var hfit=2*Math.min(Math.min(fy,SH-fy), Math.min(fx,SW-fx)/aspect);
+    hfit=Math.max(1,Math.min(hfit,SH)); var wfit=hfit*aspect;
+    if(wfit>SW){wfit=SW; hfit=wfit/aspect;}
+    var s0=Math.max(1,Math.max(tw/SW,th/SH)), sfit=Math.max(tw/wfit,th/hfit);
+    var sreq=s0/clamp(cs,MIN_S,MAX_S); sreq=Math.max(s0/MAX_S,Math.min(sreq,s0/MIN_S));
+    var s=Math.max(sreq,sfit), w=Math.max(1,tw/s), h=Math.max(1,th/s);
+    if(w>wfit+1e-6||h>hfit+1e-6){w=wfit; h=hfit;}
+    var x=clamp(fx-w/2,0,Math.max(0,SW-w)), y=clamp(fy-h/2,0,Math.max(0,SH-h));
+    return {x:x,y:y,w:w,h:h,s:tw/w,limited:sfit>sreq+1e-9};
+  }
+
+  function paintScene(){
+    var g=scene.getContext("2d"), W=scene.width, H=scene.height, u=W/800;
+    g.clearRect(0,0,W,H);
+    g.fillStyle=guideToken("--g-raised"); g.fillRect(0,0,W,H);
+    g.globalAlpha=0.9; g.fillStyle=guideToken("--g-warn");
+    g.beginPath(); g.arc(120*u,110*u,42*u,0,Math.PI*2); g.fill();
+    g.globalAlpha=1; g.fillStyle=guideToken("--g-line-strong");
+    g.beginPath(); g.moveTo(0,470*u);
+    g.bezierCurveTo(160*u,380*u,300*u,430*u,420*u,450*u); g.bezierCurveTo(560*u,470*u,680*u,390*u,800*u,420*u);
+    g.lineTo(W,H); g.lineTo(0,H); g.closePath(); g.fill();
+    g.fillStyle=guideToken("--g-line"); g.fillRect(0,520*u,W,H-520*u);
+    // a tree on the left
+    g.fillStyle=guideToken("--g-muted"); g.fillRect(132*u,340*u,14*u,120*u);
+    g.globalAlpha=0.85; g.fillStyle=guideToken("--g-good");
+    g.beginPath(); g.arc(139*u,320*u,52*u,0,Math.PI*2); g.fill(); g.globalAlpha=1;
+    // the subject: a balloon
+    var bx=580*u, by=232*u;
+    g.strokeStyle=guideToken("--g-fg-2"); g.lineWidth=2*u;
+    g.beginPath(); g.moveTo(bx-30*u,by+40*u); g.lineTo(bx-12*u,by+92*u); g.moveTo(bx+30*u,by+40*u); g.lineTo(bx+12*u,by+92*u); g.stroke();
+    g.fillStyle=guideToken("--g-accent-2");
+    g.beginPath(); g.ellipse(bx,by,50*u,60*u,0,0,Math.PI*2); g.fill();
+    g.globalAlpha=0.35; g.fillStyle=guideToken("--g-bg");
+    g.beginPath(); g.ellipse(bx,by,18*u,60*u,0,0,Math.PI*2); g.fill(); g.globalAlpha=1;
+    g.fillStyle=guideToken("--g-fg-2"); g.fillRect(bx-14*u,by+90*u,28*u,20*u);
+  }
+
+  function fit(canvas,cssW,cssH){
+    var d=window.devicePixelRatio||1;
+    canvas.style.width=cssW+"px"; canvas.style.height=cssH+"px";
+    canvas.width=Math.max(1,Math.round(cssW*d)); canvas.height=Math.max(1,Math.round(cssH*d));
+    return d;
+  }
+
+  function marker(g,x,y,r){
+    g.lineWidth=4; g.strokeStyle=guideToken("--g-bg");
+    g.beginPath(); g.arc(x,y,r,0,Math.PI*2); g.stroke();
+    g.lineWidth=2; g.strokeStyle=guideToken("--g-accent");
+    g.beginPath(); g.arc(x,y,r,0,Math.PI*2); g.stroke();
+    g.fillStyle=guideToken("--g-accent"); g.beginPath(); g.arc(x,y,2.5,0,Math.PI*2); g.fill();
+  }
+
+  function draw(){
+    var R=RATIOS[st.r], tw=R[1], th=R[2], c=crop(st.fx,st.fy,tw,th,st.scale);
+    // the photo with the box
+    var sw=src.clientWidth||400, sh=sw*SH/SW, d=fit(src,sw,sh), g=src.getContext("2d"), k=src.width/SW;
+    g.setTransform(1,0,0,1,0,0); g.clearRect(0,0,src.width,src.height);
+    g.drawImage(scene,0,0,src.width,src.height);
+    g.save(); g.globalAlpha=0.6; g.fillStyle=guideToken("--g-bg");
+    g.beginPath(); g.rect(0,0,src.width,src.height); g.rect(c.x*k,c.y*k,c.w*k,c.h*k); g.fill("evenodd"); g.restore();
+    g.lineWidth=2*d; g.strokeStyle=guideToken("--g-fg"); g.strokeRect(c.x*k,c.y*k,c.w*k,c.h*k);
+    marker(g,st.fx*k,st.fy*k,7*d);
+    // the exported frame
+    var bw=outbox.clientWidth||300, bh=outbox.clientHeight||300, pad=10;
+    var z=Math.min((bw-2*pad)/tw,(bh-2*pad)/th), ow=Math.max(1,Math.floor(tw*z)), oh=Math.max(1,Math.floor(th*z));
+    var d2=fit(out,ow,oh), o=out.getContext("2d");
+    o.imageSmoothingQuality="high";
+    o.drawImage(scene,c.x*K,c.y*K,c.w*K,c.h*K,0,0,out.width,out.height);
+    marker(o,out.width/2,out.height/2,7*d2);
+    // words
+    var how=c.s>1.005?"enlarged "+c.s.toFixed(2)+"×":(c.s<0.995?"reduced to "+Math.round(c.s*100)+"%":"pixel for pixel");
+    readout.textContent=R[0]+" · "+tw+"×"+th+" · takes "+Math.round(c.w)+"×"+Math.round(c.h)+" px of the photo, "+how;
+    edge.className="edge"+(c.limited?" on":"");
+    edge.textContent=c.limited
+      ? "Held by the edge: the box can't grow any further without the point leaving the middle, and it never slides."
+      : "Near an edge the box gets smaller instead of sliding, so the point stays in the middle.";
+  }
+
+  RATIOS.forEach(function(R,i){
+    var b=document.createElement("button"); b.type="button"; b.className="chip"; b.textContent=R[0];
+    b.setAttribute("aria-pressed",i===st.r?"true":"false");
+    b.addEventListener("click",function(){
+      st.r=i; Array.prototype.forEach.call(chips.children,function(x,j){x.setAttribute("aria-pressed",j===i?"true":"false");}); draw();
+    });
+    chips.appendChild(b);
+  });
+  slider.addEventListener("input",function(){st.scale=+slider.value; draw();});
+  document.getElementById("home").addEventListener("click",function(){st.fx=SW/2; st.fy=SH/2; st.scale=1; slider.value=1; draw();});
+
+  var dragging=false;
+  function point(e){
+    var r=src.getBoundingClientRect();
+    st.fx=clamp((e.clientX-r.left)/r.width*SW,1,SW-1); st.fy=clamp((e.clientY-r.top)/r.height*SH,1,SH-1); draw();
+  }
+  src.addEventListener("pointerdown",function(e){dragging=true; if(src.setPointerCapture) src.setPointerCapture(e.pointerId); point(e);});
+  src.addEventListener("pointermove",function(e){if(dragging) point(e);});
+  src.addEventListener("pointerup",function(){dragging=false;});
+  src.addEventListener("pointercancel",function(){dragging=false;});
+
+  function redraw(){paintScene(); draw();}
+  window.addEventListener("guide-theme",redraw);
+  if(window.matchMedia) window.matchMedia("(prefers-color-scheme: light)").addEventListener("change",redraw);
+  window.addEventListener("resize",draw);
+  if(window.ResizeObserver) new ResizeObserver(draw).observe(outbox);
+  if(document.readyState==="complete") redraw(); else window.addEventListener("load",redraw);
+})();
+</script>
+<script>
+/* td-interop guides v1 theme script (contracts/GUIDES.md). Paste unchanged in a <script> at the end of <body>. */
+(function () {
+  var root = document.documentElement;
+  var hosted = window.parent !== window;
+  var TOKEN = /^--g-[a-z0-9-]+$/;
+
+  window.guideToken = function (name) {
+    return getComputedStyle(root).getPropertyValue(name).trim();
+  };
+
+  function apply(msg) {
+    if (msg.theme === "dark" || msg.theme === "light") root.setAttribute("data-theme", msg.theme);
+    var tokens = msg.tokens || {};
+    for (var key in tokens) {
+      if (Object.prototype.hasOwnProperty.call(tokens, key) && TOKEN.test(key)) {
+        root.style.setProperty(key, String(tokens[key]));
+      }
+    }
+    root.setAttribute("data-guide-hosted", "1");
+    window.dispatchEvent(new CustomEvent("guide-theme", { detail: msg }));
+  }
+
+  window.addEventListener("message", function (event) {
+    var msg = event.data;
+    if (!msg || msg.guide !== 1 || event.source !== window.parent) return;
+    if (msg.type === "theme") apply(msg);
+  });
+
+  if (!hosted) return;
+  document.addEventListener("click", function (event) {
+    var link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
+    if (!link || event.defaultPrevented) return;
+    var href = link.getAttribute("href");
+    if (!href || href.charAt(0) === "#") return;
+    event.preventDefault();
+    window.parent.postMessage({ guide: 1, type: "open", href: href }, "*");
+  });
+  window.parent.postMessage({ guide: 1, type: "ready", title: document.title }, "*");
+})();
+</script>
+</body>
+</html>
