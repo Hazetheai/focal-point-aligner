@@ -254,7 +254,8 @@ img { display: block; -webkit-user-drag: none; }
 
 .navrow {
   flex: none; display: flex; align-items: center; gap: var(--space-1);
-  padding: var(--space-1) var(--space-2); background: var(--bg1); border-top: 1px solid var(--line);
+  /* Extra room below: ‹ › sit right above the tab bar, and a thumb aiming at one hit a tab. */
+  padding: var(--space-1) var(--space-2) var(--space-5); background: var(--bg1); border-top: 1px solid var(--line);
 }
 .navrow-mid { flex: 1; display: flex; justify-content: center; gap: var(--space-1); }
 .navrow-pos { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dim); min-width: 48px; text-align: right; }
