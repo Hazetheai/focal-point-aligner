@@ -15,7 +15,8 @@ export function entryFor(item, timestamp = new Date().toISOString()) {
   const hasFocal = item.focal_x != null && item.focal_y != null
   const video = item.media_kind === 'video'
   const hold = video ? null : normalizeHold(item.hold_frames) // a clip's trim is its length
-  if (!hasFocal && !item.framing && !hold && !video) return null
+  const origin = !video && item.from_clip && Number.isInteger(item.from_frame) && item.from_frame >= 0
+  if (!hasFocal && !item.framing && !hold && !video && !origin) return null
   const entry = { timestamp }
   if (hasFocal) {
     Object.assign(entry, {
@@ -42,6 +43,7 @@ export function entryFor(item, timestamp = new Date().toISOString()) {
     if (item.trim) entry.trim = item.trim
   }
   if (hold) entry.hold_frames = hold
+  if (origin) Object.assign(entry, { from_clip: item.from_clip, from_frame: item.from_frame }) // a still from a clip
   if (video) {
     // Like the desktop's video entry (Montage reads these too).
     const n = Math.max(1, item.frame_count || 1)
@@ -102,12 +104,15 @@ export function buildFocalPoints(set, items) {
   return data
 }
 
-/** montage.json (Montage sidecar) with each item's tags, or null when nothing is tagged. */
+/** montage.json (Montage sidecar) with each item's tags and thread, or null when there are none. */
 export function buildMontageSidecar(items) {
   const assets = {}
   for (const item of items) {
     const tags = [...new Set(item.tags || [])].sort()
-    if (tags.length) assets[item.name] = { tags }
+    const entry = {}
+    if (tags.length) entry.tags = tags
+    if (item.thread) entry.thread = String(item.thread) // stills from one clip: one Montage image thread
+    if (Object.keys(entry).length) assets[item.name] = entry
   }
   if (!Object.keys(assets).length) return null
   return { _meta: { ...SIDECAR_META }, tags: [], assets }

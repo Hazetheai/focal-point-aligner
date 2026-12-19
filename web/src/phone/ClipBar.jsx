@@ -1,7 +1,7 @@
 // A clip's timeline under the picture: drag anywhere on it to move the playhead (the picture
 // follows); In / Out set the trim at the playhead; diamonds are keyframes (focal + frame size
 // at that moment, eased to the next). Play runs the trim in a loop.
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { KEYFRAME_EASES } from '../crop.js'
 import { deleteKeyframe, rangeOf, setKeyframeEase, upsertKeyframe, withRange } from '../engine/clip.js'
 import { Btn } from './ui.jsx'
@@ -9,8 +9,16 @@ import { Btn } from './ui.jsx'
 const EASE_LABEL = { linear: 'Linear', 'ease-in': 'Ease in', 'ease-out': 'Ease out', 'ease-in-out': 'Ease in-out' }
 const SNAP_PX = 10
 
-export default function ClipBar({ item, head, setHead, updateItem, playing, onPlay }) {
+export default function ClipBar({ item, head, setHead, updateItem, playing, onPlay, onStills, onReplaceStills }) {
   const track = useRef(null)
+  const [menu, setMenu] = useState(false)
+  const menuRef = useRef(null)
+  useEffect(() => {
+    if (!menu) return undefined
+    const away = (e) => { if (!menuRef.current?.contains(e.target)) setMenu(false) }
+    document.addEventListener('pointerdown', away, true)
+    return () => document.removeEventListener('pointerdown', away, true)
+  }, [menu])
   const { n, inF, outF } = rangeOf(item)
   const kfs = item.keyframes || []
   const times = item.frame_times || []
@@ -78,6 +86,19 @@ export default function ClipBar({ item, head, setHead, updateItem, playing, onPl
         <span className="clip-time" title={`Frame ${head + 1} of ${n}; the trim is ${(sec(outF) - sec(inF)).toFixed(1)} s`}>
           {sec(head).toFixed(2)} s{inside ? '' : ' · outside'}
         </span>
+        {(onStills || onReplaceStills) && (
+          <div className="clip-more" ref={menuRef}>
+            <Btn icon="more" label="More for this clip: stills" pressed={menu} aria-expanded={menu} onClick={() => setMenu((v) => !v)} />
+            {menu && (
+              <div className="clip-menu" role="menu">
+                <button type="button" role="menuitem" title="The whole trim becomes stills in the clip’s place; the clip leaves the set (Undo in the message)"
+                  onClick={() => { setMenu(false); onReplaceStills() }}>Replace with stills</button>
+                <button type="button" role="menuitem" title="Choose frames and where the stills go"
+                  onClick={() => { setMenu(false); onStills(head) }}>Stills…</button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   )

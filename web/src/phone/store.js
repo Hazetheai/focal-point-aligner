@@ -8,6 +8,7 @@ import { uniqueName } from '../engine/focalJson.js'
 import { classifyColor } from '../engine/color.js'
 import { isVideo, itemAt, rangeOf } from '../engine/clip.js'
 import { clipReader, defaultRange, isVideoFile, probeClip } from '../engine/videoMedia.js'
+import { placeStills, stemOf as stillStem, stillFields, stillName } from '../engine/stills.js'
 
 export const SLOTS = ['original', '1', '2', '3', '4', '5', '6']
 export const SLOT_LABEL = (slot) => (slot === 'original' ? 'Original' : slot)
@@ -108,6 +109,24 @@ export function withReversed(set) {
     arrangements: { ...set.arrangements, [slot]: order },
     arrangement_reversed: { ...set.arrangement_reversed, [slot]: !set.arrangement_reversed?.[slot] },
   }
+}
+
+/**
+ * Stills from a clip go into every arrangement right after the clip (the clip leaves unless
+ * kept); the order shown gets each section's placement. When that differs from the active
+ * arrangement it is saved like any new order (Original is never overwritten).
+ */
+export function withStills(set, clipId, stillIds, groups, keepClip) {
+  const arrangements = Object.fromEntries(Object.entries(set.arrangements).map(([k, v]) => {
+    const i = v.indexOf(clipId)
+    if (i < 0) return [k, v]
+    const list = [...v.slice(0, i + 1), ...stillIds, ...v.slice(i + 1)]
+    return [k, keepClip ? list : list.filter((x) => x !== clipId)]
+  }))
+  let next = { ...set, arrangements, order: arrangements[set.arrangement_active] }
+  const placed = placeStills(set.order, clipId, groups, keepClip)
+  if (placed.join('|') !== next.order.join('|')) next = withOrder(next, placed)
+  return { ...next, current_id: stillIds[0] ?? next.current_id }
 }
 
 export function withRecalled(set, slot) {
@@ -229,7 +248,36 @@ export function useSet(id) {
     }
   }, [])
 
-  return { set: state?.set, items: state?.items, updateSet, updateItem, addItems, removeItems, flush }
+  /** Stills (already stored) join the set; Undo takes them out again and brings the clip back. */
+  const insertStills = useCallback((clipId, stills, groups, keepClip) => {
+    const s = latest.current
+    if (!s) return null
+    const before = s.set
+    const clip = s.items.get(clipId)
+    const ids = stills.map((it) => it.id)
+    dirty.current.set = true
+    setState((cur) => {
+      const items = new Map(cur.items)
+      for (const it of stills) items.set(it.id, it)
+      if (!keepClip) items.delete(clipId)
+      return { set: withStills(cur.set, clipId, ids, groups, keepClip), items }
+    })
+    return {
+      undo: () => {
+        dirty.current.set = true
+        setState((cur) => {
+          const items = new Map(cur.items)
+          for (const id of ids) items.delete(id)
+          if (clip) items.set(clipId, clip)
+          return { set: { ...before, name: cur.set.name, target_width: cur.set.target_width, target_height: cur.set.target_height }, items }
+        })
+        db.deleteItems(ids)
+      },
+      commit: () => (keepClip ? null : db.deleteItems([clipId])),
+    }
+  }, [])
+
+  return { set: state?.set, items: state?.items, updateSet, updateItem, addItems, removeItems, insertStills, flush }
 }
 
 // ------------------------------------------------------------------ import
@@ -570,4 +618,78 @@ export async function colorOf(item) {
   const ctx = c.getContext('2d', { willReadFrequently: true })
   ctx.drawImage(bmp, 0, 0, c.width, c.height)
   return classifyColor(ctx.getImageData(0, 0, c.width, c.height).data)
+}
+
+// ------------------------------------------------------------------ stills from a clip
+
+const STILL_BYTES_PER_PX = 0.6 // JPEG at quality 0.95, a little more than phone frames need
+
+/** A sentence when the phone has too little free storage for `total` stills, else null. */
+export async function stillsStorageProblem(clip, total) {
+  try {
+    const est = await navigator.storage?.estimate?.()
+    if (!est?.quota) return null
+    const need = total * (clip.width || 1920) * (clip.height || 1080) * STILL_BYTES_PER_PX + 20e6
+    const free = est.quota - (est.usage || 0)
+    if (free >= need) return null
+    return `Not enough free space for ${total} stills: about ${Math.ceil(need / 1e6)} MB needed, ${Math.max(0, Math.floor(free / 1e6))} MB free`
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Read the clip once (full size) and store the frames `plan` asks for as JPEG stills, new
+ * items with the clip's fields at that frame. They are not in the set yet; on a failure or
+ * Cancel (`cancel.on`) the ones made are deleted again.
+ */
+export async function makeStills(clip, set, plan, takenNames, onProgress, cancel = { on: false }) {
+  const side = 1 << 14
+  const taken = new Set(takenNames)
+  const stem = stillStem(clip.name)
+  const names = plan.plan.map((p) => stillName(stem, p.frame, taken))
+  const wanted = new Map()
+  plan.plan.forEach((p, k) => wanted.set(p.frame, [...(wanted.get(p.frame) || []), k]))
+  const frames = [...wanted.keys()]
+  const lo = Math.min(...frames)
+  const hi = Math.max(...frames)
+  const out = new Array(plan.total)
+  const made = []
+  let done = 0
+  try {
+    const reader = await readerFor(clip, side)
+    await onReader(`${clip.id}|${side}`, async () => {
+      for await (const [n, canvas] of reader.frames(lo, hi)) {
+        if (cancel.on) throw new Error('Cancelled')
+        const ks = wanted.get(n)
+        if (!ks) continue
+        const blob = await canvasBlob(canvas, 'image/jpeg', 0.95)
+        const bmp = await createImageBitmap(canvas)
+        const thumb = await thumbFrom(bmp)
+        bmp.close()
+        for (const k of ks) {
+          const p = plan.plan[k]
+          const item = {
+            id: db.newId(),
+            set_id: clip.set_id,
+            name: names[k],
+            type: 'image/jpeg',
+            ...stillFields(clip, set, p.frame, p.hold, canvas.width, canvas.height),
+            added: Date.now(),
+          }
+          await db.addItem(item, blob, thumb)
+          made.push(item.id)
+          out[k] = item
+          done += 1
+          onProgress?.(done, plan.total)
+        }
+        if (n >= hi) break
+      }
+    })
+    if (done < plan.total) throw new Error('The clip ended before the last frame asked for')
+  } catch (e) {
+    if (made.length) await db.deleteItems(made)
+    throw e
+  }
+  return out
 }

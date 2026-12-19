@@ -291,3 +291,124 @@ console.log(JSON.stringify(f.buildFocalPoints(set, items)));
     assert kfs[1]["focal_x"] == pytest.approx(40) and kfs[1]["crop_scale"] == pytest.approx(0.8)
     assert kfs[2]["focal_x"] == pytest.approx(120)
     assert core.focal_points[v] == pytest.approx((120, 90))
+
+
+# ---------------------------------------------------------------- stills from a clip (TI-34)
+
+def _random_stills_cases():
+    import random
+    rng = random.Random(7)
+    cases = []
+    for _ in range(300):
+        a, b = rng.randrange(0, 400), rng.randrange(0, 400)
+        sec = {"from": a, "to": b}
+        if rng.random() < 0.5:
+            sec["every"] = rng.choice([1, 5, 6, 12, 24, 30, 77])
+        else:
+            sec["count"] = rng.randrange(1, 40)
+        cases.append({"sec": sec, "fps": rng.choice([24, 25, 29.97, 30, 59.94, 8.333, 240])})
+    return cases
+
+
+def test_stills_frames_and_holds_match_core():
+    from aligner_core import section_frames, still_holds  # noqa: PLC0415
+    cases = _random_stills_cases()
+    got = run_node(f"""
+const cases = {json.dumps(cases)};
+console.log(JSON.stringify(cases.map(({{ sec, fps }}) => {{
+  const frames = s.sectionFrames(sec);
+  return [frames, s.stillHolds(sec, frames, fps)];
+}})));
+""", "s=stills.js")
+    for case, (frames, holds) in zip(cases, got):
+        exp = section_frames(case["sec"])
+        assert frames == exp, case
+        assert holds == still_holds(case["sec"], exp, case["fps"]), case
+
+
+def test_stills_placement_matches_core():
+    import random
+    from aligner_core import STILL_PLACES, place_stills  # noqa: PLC0415
+    rng = random.Random(3)
+    cases = []
+    for _ in range(400):
+        n = rng.randrange(1, 12)
+        order = [f"p{i}" for i in range(n)]
+        clip = rng.choice(order)
+        groups = []
+        for g in range(rng.randrange(1, 4)):
+            place = rng.choice(STILL_PLACES)
+            grp = {"names": [f"s{g}_{k}" for k in range(rng.randrange(1, 6))], "place": place}
+            if place == "position":
+                grp["position"] = rng.randrange(1, n + 3)
+            groups.append(grp)
+        cases.append({"order": order, "clip": clip, "groups": groups, "keep": rng.random() < 0.5})
+    got = run_node(f"""
+const cases = {json.dumps(cases)};
+console.log(JSON.stringify(cases.map((c) => s.placeStills(c.order, c.clip, c.groups, c.keep))));
+""", "s=stills.js")
+    for case, placed in zip(cases, got):
+        assert placed == place_stills(case["order"], case["clip"], case["groups"], case["keep"]), case
+
+
+@pytest.mark.parametrize("stem", ["Walk Home", "IMG_0042", " (x) & y!", "Été à Paris", "!!!"])
+def test_thread_name_matches_tags(stem):
+    got = run_node(f"console.log(JSON.stringify(s.threadName({json.dumps(stem)})))", "s=stills.js")
+    assert got == montage_tags.thread_name(stem)
+
+
+@needs_ffmpeg
+def test_phone_stills_load_in_core_like_the_desktop(tmp_path):
+    """Stills the phone makes (stillPlan / stillFields / placeStills) and sends to the Mac: the
+    core reads them with the clip's focal, zoom, Place position, flips, trim at each frame, the
+    hold and from_clip / from_frame; montage.json carries the thread."""
+    folder = tmp_path / "Walk"
+    folder.mkdir()
+    _vfr_clip(folder / "Walk Home.mp4")
+    out = run_node("""
+let clip = { id: 'v', name: 'Walk Home.mp4', media_kind: 'video', width: 64, height: 48, fps: 8.333,
+  frame_count: 80, in_frame: 0, out_frame: 79, work_frame: 40, keyframes: [], crop_scale: 1,
+  framing: 'place', flip_h: true, trim: [2, 2, 60, 44], tags: ['walk'] };
+clip = { ...clip, ...c.withRange(clip, { in_frame: 5, out_frame: 70, work_frame: 20 }) };
+clip = { ...clip, ...c.upsertKeyframe(clip, 20, { focal_x: 10, focal_y: 12, crop_scale: 0.8 }) };
+clip = { ...clip, ...c.upsertKeyframe(clip, 60, { focal_x: 50, focal_y: 30, crop_scale: 1.6 }) };
+clip = { ...clip, ...c.withKeyframePlace(clip, 60, 0.8, 0.7) };
+const set = { target_width: 64, target_height: 48, order: ['a', 'v'], arrangements: { original: ['a', 'v'] }, arrangement_active: 'original' };
+const a = { id: 'a', name: 'a.jpg', width: 64, height: 48 };
+const { sections, plan } = s.stillPlan(clip, [{ from: 10, to: 50, every: 12, place: 'start' }, { from: 22, to: 70, count: 3, place: 'after' }]);
+const taken = new Set(['a.jpg', clip.name]);
+const stills = plan.map((p, k) => ({ id: `s${k}`, name: s.stillName('Walk Home', p.frame, taken), ...s.stillFields(clip, set, p.frame, p.hold) }));
+const groups = sections.map((sec, i) => ({ names: stills.filter((_, k) => plan[k].section === i).map((x) => x.id), place: sec.place, position: sec.position }));
+const order = s.placeStills(set.order, 'v', groups, true);
+const s2 = { ...set, order, arrangements: { original: order } };
+const items = [a, clip, ...stills];
+console.log(JSON.stringify({ focal: f.buildFocalPoints(s2, items), sidecar: f.buildMontageSidecar(items),
+  frames: plan.map((p) => p.frame), names: stills.map((x) => x.name), order: order.map((id) => items.find((x) => x.id === id).name) }));
+""", "f=focalJson.js", "c=clip.js", "s=stills.js")
+    assert out["names"][2] == "Walk Home__f00034.jpg" and out["names"][4] == "Walk Home__f00022_2.jpg"
+    assert out["order"][:4] == out["names"][:4] and out["order"][4:6] == ["a.jpg", "Walk Home.mp4"]
+    for name in ["a.jpg"] + out["names"]:
+        cv2.imwrite(str(folder / name), np.full((48, 64, 3), 90, np.uint8))
+    (folder / "focal_points.json").write_text(json.dumps(out["focal"], indent=1), encoding="utf-8")
+    (folder / "montage.json").write_text(json.dumps(out["sidecar"], indent=1), encoding="utf-8")
+    core = FocalPointAlignerCore({"input_folder": str(folder), "output_folder": str(tmp_path / "out"),
+                                  "target_width": 64, "target_height": 48})
+    names = [p.name for p in core.image_files]
+    assert names == out["order"]
+    v = names.index("Walk Home.mp4")
+    fps = core.video_meta[v]["fps"]
+    from aligner_core import still_holds  # noqa: PLC0415
+    for name, frame in zip(out["names"], out["frames"]):
+        i = names.index(name)
+        fx, fy, cs = core.interpolate_focal_at(v, frame)
+        assert core.focal_points[i] == pytest.approx((fx, fy)) and core.crop_scales[i] == pytest.approx(cs)
+        fr = core.framing_for(i)
+        assert fr["framing"] == "place" and fr["trim"] == [2, 2, 60, 44]
+        assert (fr["place_x"], fr["place_y"]) == pytest.approx(core.place_at(v, frame), abs=1e-5)
+        assert core.flip_h.get(i) is True
+        entry = core._entry_for(i)
+        assert (entry["from_clip"], entry["from_frame"]) == ("Walk Home.mp4", frame)
+        assert out["sidecar"]["assets"][name] == {"tags": ["walk"], "thread": "walk_home"}
+    # Holds as the desktop computes them (the phone's fps is its own measure of the same clip).
+    assert core.hold_of(names.index(out["names"][0])) == still_holds({"from": 10, "to": 50, "every": 12}, [10], 8.333)[0]
+    assert fps > 0

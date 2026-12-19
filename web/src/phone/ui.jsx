@@ -27,22 +27,23 @@ export function Segmented({ value, options, onChange, label }) {
   )
 }
 
-export function Progress({ label, done, total }) {
+export function Progress({ label, done, total, onCancel }) {
   return (
     <div className="progress-scrim" role="status" aria-live="polite">
       <div className="progress-box">
         <div>{label}{total ? ` · ${done}/${total}` : '…'}</div>
         <div className="progress-bar"><span style={{ width: `${total ? (100 * done) / total : 30}%` }} /></div>
+        {onCancel && <button type="button" className="secondary" onClick={onCancel}>Cancel</button>}
       </div>
     </div>
   )
 }
 
 /** Bottom sheet over the app; tapping outside closes it. */
-export function Sheet({ title, onClose, children }) {
+export function Sheet({ title, onClose, children, full = false }) {
   return (
-    <div className="sheet-scrim" onClick={onClose}>
-      <section className="sheet" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
+    <div className={`sheet-scrim${full ? ' full' : ''}`} onClick={onClose}>
+      <section className={`sheet${full ? ' full' : ''}`} role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <header className="sheet-head">
           <h2>{title}</h2>
           <Btn icon="close" label="Close" onClick={onClose} />

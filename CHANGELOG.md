@@ -2,6 +2,16 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
+## Unreleased
+
+- Stills from a clip, on the Mac and on the phone: turn a clip's trim into separate pictures, one every few frames
+  (6, 12, 24, 30 or any number) or a number spread evenly. **Replace with stills** does the whole trim in one go, in
+  the clip's place; **Stills from this clip** lets you pick several stretches of frames and put each group in place,
+  after the clip, at the start, middle or end, at any position, or spread across the set. Keep the clip or set it
+  aside; Undo brings everything back.
+- Each still keeps the clip's focal point, zoom, position, flips, framing and tags at its frame, and lasts as long as
+  the step, so the stills play at the clip's pace. Montage plays the stills of one clip as one image thread.
+
 ## 0.6.4 (2026-12-11)
 
 - The Aligner never writes over a file another tool made in a newer format. Such a set opens as "Read-only", and Help says

@@ -361,6 +361,56 @@ def copy_key(folder, src: str, dst: str, dst_folder=None) -> bool:
         return True
 
 
+def thread_name(stem) -> str:
+    """A thread named after a clip: its stem as a tag (lower case, spaces as '_', without the
+    query characters ( ) & | !). Montage shows it as the tag ``thread:<name>``."""
+    name = _FORBIDDEN.sub("", re.sub(r"\s+", "_", str(stem).strip().lower())).strip("_")
+    return name or "clip"
+
+
+def add_stills(src_folder, src: str, dst_folder, names: Iterable[str], thread: str) -> bool:
+    """Give stills taken from clip ``src`` the clip's sidecar entry (as ``copy_key``, without the
+    Resolve sync state) and a ``thread`` key: the clip's own thread when it has one, else
+    ``thread``. One write into ``dst_folder``'s sidecar. Returns True when it was written."""
+    names = list(names)
+    if not names:
+        return False
+    with _lock:
+        src_sc = read_sidecar(src_folder)
+        entry = (src_sc.get("assets") or {}).get(src)
+        base = {k: copy.deepcopy(v) for k, v in entry.items() if k not in RESOLVE_KEYS} \
+            if isinstance(entry, dict) else {}
+        if not base.get("thread"):
+            base["thread"] = thread
+        same = sidecar_path(dst_folder).resolve() == sidecar_path(src_folder).resolve()
+        out = src_sc if same else read_sidecar(dst_folder)
+        assets = out.get("assets") or {}
+        for name in names:
+            assets[name] = copy.deepcopy(base)
+        out.setdefault("_meta", dict(SIDECAR_META))
+        out.setdefault("tags", [])
+        out["assets"] = assets
+        write_sidecar(dst_folder, out)
+        return True
+
+
+def drop_keys(folder, names: Iterable[str]) -> bool:
+    """Remove the sidecar entries of files this app removed (stills taken back by Undo)."""
+    names = set(names)
+    if not names or not sidecar_path(folder).exists():
+        return False
+    with _lock:
+        sc = read_sidecar(folder)
+        assets = sc.get("assets") or {}
+        gone = [n for n in names if n in assets]
+        if not gone:
+            return False
+        for n in gone:
+            del assets[n]
+        write_sidecar(folder, sc)
+        return True
+
+
 def _merge_entry(existing, moved):
     """``moved`` over ``existing``, tags united (a rename or move onto a name with an entry)."""
     if isinstance(existing, dict) and isinstance(moved, dict):

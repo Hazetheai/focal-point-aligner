@@ -36,6 +36,8 @@ import ExportModeSwitch from './ExportMode.jsx'
 import { IconBtn } from './IconBtn.jsx'
 import SequencePlayer from './SequencePlayer.jsx'
 import HoldControl from './HoldControl.jsx'
+import StillsPanel from './StillsPanel.jsx'
+import { wholeTrim } from './engine/stills.js'
 import { holdLabel } from './hold.js'
 import { inPlaceNames } from './exportMode.js'
 import {
@@ -58,6 +60,7 @@ import {
   IconZoomOut,
   IconZoomIn,
   IconDuplicate,
+  IconStillsReplace,
   IconExport,
   IconInPlace,
   IconDone,
@@ -3406,6 +3409,8 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   const [playerOpen, setPlayerOpen] = useState(false)
   const [montage, setMontage] = useState(null) // { available } from GET /montage
   const [montageNote, setMontageNote] = useState('')
+  const [stillsRun, setStillsRun] = useState(null) // {done, total} while stills are made
+  const [stillsUndo, setStillsUndo] = useState(null) // {text, token}: the toast after a run
   const [montageBusy, setMontageBusy] = useState(false)
   const [panes, setPanes] = usePaneSizes()
   const [neighbors, setNeighbors, cycleNeighbors] = useNeighborLayout()
@@ -3473,6 +3478,12 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     api.montage().then((m) => { if (alive) setMontage(m) }).catch(() => { if (alive) setMontage(null) })
     return () => { alive = false }
   }, [])
+
+  useEffect(() => {
+    if (!stillsUndo) return undefined
+    const t = setTimeout(() => setStillsUndo(null), 10000)
+    return () => clearTimeout(t)
+  }, [stillsUndo])
 
   useEffect(() => {
     if (!montageNote) return undefined
@@ -3867,6 +3878,46 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       else apply(next)
     } finally {
       discarding.current = false
+    }
+  }
+
+  /** Stills from the current clip (POST /video/stills, progress over SSE); the toast offers Undo. */
+  const runStills = async (sections, keepClip) => {
+    if (stillsRun) return
+    const clip = session.images[session.current_idx]
+    setStillsUndo(null)
+    setStillsRun({ done: 0, total: 0 })
+    try {
+      await flushPending()
+      const res = await api.videoStills({ index: session.current_idx, sections, keep_clip: keepClip })
+      const last = await readSse(res, (ev) => {
+        if (ev.phase === 'stills') setStillsRun({ done: ev.done, total: ev.total })
+      })
+      if (!last || last.phase !== 'complete') {
+        if (last?.error !== 'Cancelled') setError(last?.error || 'Stills were not made')
+        return
+      }
+      apply(last.session)
+      const n = last.stills.length
+      setStillsUndo({
+        token: last.token,
+        text: `${n} still${n === 1 ? '' : 's'} made${keepClip ? '' : `; ${clip?.filename} set aside`}`,
+      })
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setStillsRun(null)
+    }
+  }
+
+  const undoStills = async () => {
+    const u = stillsUndo
+    setStillsUndo(null)
+    if (!u) return
+    try {
+      apply(await api.videoStillsUndo(u.token))
+    } catch (err) {
+      setError(err.message)
     }
   }
 
@@ -4298,6 +4349,25 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             title="Duplicate current media after this one (D)"
             label="Duplicate"
             onClick={() => duplicateCurrent().catch((err) => setError(err.message))}
+          />
+        )}
+        {tab === 'original' && img?.media_kind === 'video' && (
+          <IconBtn
+            className="secondary"
+            icon={<IconStillsReplace />}
+            title="Replace with stills: the whole trim with the last choice (every 12 frames the first time), in the clip’s place; the clip is set aside"
+            label="Replace with stills"
+            disabled={!!stillsRun}
+            onClick={() => runStills([wholeTrim(img, 'in_place')], false)}
+          />
+        )}
+        {tab === 'original' && img?.media_kind === 'video' && (
+          <StillsPanel
+            img={img}
+            order={session.images.map((im) => im.filename)}
+            busy={!!stillsRun}
+            useDismissableOpen={useDismissableOpen}
+            onMake={(sections, keep) => runStills(sections, keep)}
           />
         )}
         {tab === 'arrange' && (
@@ -4844,6 +4914,22 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
         />
       )}
       {montageNote && <div className="toast info" role="status">{montageNote}</div>}
+      {stillsRun && (
+        <div className="toast info stills-progress" role="status">
+          <span className="toast-text">Making stills{stillsRun.total ? ` · ${stillsRun.done}/${stillsRun.total}` : '…'}</span>
+          <span className="arrange-progress-track stills-track">
+            <span className="arrange-progress-bar" style={{ width: `${stillsRun.total ? (100 * stillsRun.done) / stillsRun.total : 5}%` }} />
+          </span>
+          <button type="button" className="secondary" title="Stop; nothing is added" onClick={() => api.videoStillsCancel().catch(() => {})}>Cancel</button>
+        </div>
+      )}
+      {stillsUndo && !stillsRun && (
+        <div className="toast info" role="status">
+          <span className="toast-text">{stillsUndo.text}</span>
+          <button type="button" className="secondary" title="Remove these stills and bring the clip back as it was" onClick={undoStills}>Undo</button>
+          <IconBtn icon={<IconClose />} title="Dismiss" label="Dismiss" onClick={() => setStillsUndo(null)} />
+        </div>
+      )}
       {resetOpen && (
         <div className="export-overlay" onClick={() => !resetting && setResetOpen(false)}>
           <div className="export-card card" onClick={(e) => e.stopPropagation()}>

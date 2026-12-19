@@ -7,7 +7,9 @@ import FocalTab from './FocalTab.jsx'
 import Player from './Player.jsx'
 import PreviewTab from './PreviewTab.jsx'
 import SizeSheet from './SizeSheet.jsx'
-import { hasFocal, importFiles, mediaBitmap, useSet } from './store.js'
+import StillsSheet from './StillsSheet.jsx'
+import { hasFocal, importFiles, makeStills, mediaBitmap, stillsStorageProblem, useSet } from './store.js'
+import { STILLS_MAX, stillPlan, wholeTrim } from '../engine/stills.js'
 import { Btn, Progress, Toast } from './ui.jsx'
 import { useToast } from './useToast.js'
 
@@ -19,9 +21,10 @@ const TABS = [
 
 export default function SetScreen({ setId, onClose }) {
   const s = useSet(setId)
-  const { set, items, updateSet, updateItem, addItems, removeItems, flush } = s
+  const { set, items, updateSet, updateItem, addItems, removeItems, insertStills, flush } = s
   const [tab, setTab] = useState(() => sessionStorage.getItem('fpa-phone-tab') || 'focal')
   const [sheet, setSheet] = useState(null) // 'size' | 'export'
+  const [stillsFor, setStillsFor] = useState(null) // {clip, head}: the Stills sheet
   const [playing, setPlaying] = useState(false)
   const [busy, setBusy] = useState(null)
   const [renaming, setRenaming] = useState(false)
@@ -65,6 +68,41 @@ export default function SetScreen({ setId, onClose }) {
     showToast(`Removed ${it?.name || 'the photo'}`, { action: { label: 'Undo', run: r.undo }, onGone: r.commit })
   }
 
+  /** Stills from a clip: stored first (progress, Cancel), then put in the set; the toast offers Undo. */
+  const runStills = async (clip, sections, keep) => {
+    setStillsFor(null)
+    let plan
+    try {
+      plan = stillPlan(clip, sections)
+    } catch (e) {
+      showToast(e.message)
+      return
+    }
+    if (!plan.total) { showToast('No stills in these sections'); return }
+    if (plan.total > STILLS_MAX) { showToast(`At most ${STILLS_MAX} stills at a time; this would make ${plan.total}`); return }
+    const space = await stillsStorageProblem(clip, plan.total)
+    if (space) { showToast(space); return }
+    const cancel = { on: false }
+    setBusy({ label: 'Making stills', done: 0, total: plan.total, onCancel: () => { cancel.on = true } })
+    let made
+    try {
+      made = await makeStills(clip, set, plan, [...items.values()].map((it) => it.name),
+        (done, total) => setBusy((b) => (b ? { ...b, done, total } : b)), cancel)
+    } catch (e) {
+      setBusy(null)
+      showToast(e.message === 'Cancelled' ? 'Stopped; no stills were added' : `Stills were not made: ${e.message}`)
+      return
+    }
+    setBusy(null)
+    const groups = plan.sections.map((sec, i) => ({
+      names: made.filter((_, k) => plan.plan[k].section === i).map((it) => it.id), place: sec.place, position: sec.position,
+    }))
+    const r = insertStills(clip.id, made, groups, keep)
+    if (!r) return
+    showToast(`${made.length} still${made.length === 1 ? '' : 's'} made${keep ? '' : '; the clip left the set'}`,
+      { action: { label: 'Undo', run: r.undo }, onGone: r.commit, ms: 8000 })
+  }
+
   if (!set || !items) return <div className="app"><div className="loading">Opening…</div></div>
 
   const focalCount = order.filter((id) => hasFocal(items.get(id))).length
@@ -104,7 +142,9 @@ export default function SetScreen({ setId, onClose }) {
             <button type="button" className="primary" onClick={() => pick.current.click()}><Icon name="add" /> Add photos or clips</button>
           </div>
         ) : tab === 'focal' ? (
-          <FocalTab {...props} onRemove={remove} />
+          <FocalTab {...props} onRemove={remove}
+            onStills={(clip, head) => setStillsFor({ clip, head })}
+            onReplaceStills={(clip) => runStills(clip, [wholeTrim(clip, 'in_place')], false)} />
         ) : tab === 'preview' ? (
           <PreviewTab {...props} />
         ) : (
@@ -125,6 +165,10 @@ export default function SetScreen({ setId, onClose }) {
 
       <input ref={pick} type="file" accept="image/*,video/*" multiple hidden
         onChange={(e) => { const f = [...e.target.files]; e.target.value = ''; addPhotos(f) }} />
+      {stillsFor && (
+        <StillsSheet clip={stillsFor.clip} order={order} head={stillsFor.head} onClose={() => setStillsFor(null)}
+          onMake={(sections, keep) => runStills(stillsFor.clip, sections, keep)} />
+      )}
       {sheet === 'size' && <SizeSheet set={set} updateSet={updateSet} onClose={() => setSheet(null)} />}
       {sheet === 'export' && <ExportSheet set={set} items={items} onClose={() => setSheet(null)} showToast={showToast} />}
       {playing && (

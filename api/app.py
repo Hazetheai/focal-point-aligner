@@ -19,7 +19,7 @@ import montage_home
 import montage_link
 import provenance
 import tags as montage_tags
-from aligner_core import DEFAULT_MAX_ZOOM, FocalPointAlignerCore
+from aligner_core import DEFAULT_MAX_ZOOM, FocalPointAlignerCore, StillsError
 from batch import (
     BatchManager,
     fix_media_extensions,
@@ -224,6 +224,16 @@ class VideoRangeBody(BaseModel):
 class VideoSplitBody(BaseModel):
     index: Optional[int] = None
     at_frame: int
+
+
+class StillsBody(BaseModel):
+    index: Optional[int] = None
+    sections: list[dict]
+    keep_clip: bool = True
+
+
+class StillsUndoBody(BaseModel):
+    token: str
 
 
 class VideoKeyframeBody(BaseModel):
@@ -1234,6 +1244,82 @@ def video_split(body: VideoSplitBody):
     ok, err = core.split_video_at(idx, body.at_frame)
     if not ok:
         raise HTTPException(400, err or "Split failed")
+    return core.session_snapshot()
+
+
+# Set by POST /video/stills/cancel (and when the client goes away); checked between stills.
+_stills_cancel = None
+
+
+@app.post("/video/stills")
+def video_stills(body: StillsBody):
+    """Stills from a clip's frames (aligner_core.extract_stills), progress over SSE like export.
+    The final event carries the report (stills, token for Undo, positions) and the session."""
+    import threading
+    from queue import Queue
+
+    global _stills_cancel
+    core = _core()
+    idx = body.index if body.index is not None else core.current_idx
+    if not (0 <= idx < core.total_images):
+        raise HTTPException(400, "Index out of range")
+    if not core.is_video(idx):
+        raise HTTPException(400, "Not a clip")
+    cancel = threading.Event()
+    _stills_cancel = cancel
+
+    def events():
+        q: Queue = Queue()
+
+        def progress(done, total, name):
+            if name:
+                q.put(("progress", {"done": done, "total": total, "filename": name}))
+            return not cancel.is_set()
+
+        def worker():
+            try:
+                report = core.extract_stills(idx, body.sections, body.keep_clip, progress=progress)
+                q.put(("done", {**report, "session": core.session_snapshot()}))
+            except StillsError as e:
+                q.put(("error", str(e)))
+            except Exception as e:  # noqa: BLE001 - reported to the UI
+                q.put(("error", f"Stills failed: {e}"))
+
+        threading.Thread(target=worker, daemon=True).start()
+        try:
+            yield f"data: {json.dumps({'phase': 'start', 'done': 0})}\n\n"
+            while True:
+                kind, payload = q.get()
+                if kind == "progress":
+                    yield f"data: {json.dumps({'phase': 'stills', **payload})}\n\n"
+                elif kind == "done":
+                    yield f"data: {json.dumps({**payload, 'phase': 'complete', 'complete': True})}\n\n"
+                    break
+                else:
+                    yield f"data: {json.dumps({'phase': 'error', 'error': payload, 'complete': True})}\n\n"
+                    break
+        finally:
+            cancel.set()   # the client went away: stop between stills
+
+    return StreamingResponse(events(), media_type="text/event-stream")
+
+
+@app.post("/video/stills/cancel")
+def video_stills_cancel():
+    """Stop the stills run in progress between two stills; nothing it made is kept."""
+    if _stills_cancel is not None:
+        _stills_cancel.set()
+    return {"ok": True}
+
+
+@app.post("/video/stills/undo")
+def video_stills_undo(body: StillsUndoBody):
+    """Take back one stills run: stills removed, a clip set aside brought back, order as before."""
+    core = _core()
+    try:
+        core.undo_stills(body.token)
+    except StillsError as e:
+        raise HTTPException(400, str(e))
     return core.session_snapshot()
 
 

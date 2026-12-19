@@ -4,6 +4,7 @@ Core logic for Focal Point Aligner — image processing, focal points, crop, exp
 UI-free; used by the FastAPI backend and CLI.
 """
 
+import copy
 import hashlib
 import json
 import logging
@@ -1244,6 +1245,154 @@ def interpolate_place_from_keyframes(keyframes, frame, default=(0.5, 0.5)) -> tu
     return _p(kfs[-1])
 
 
+# ---------------------------------------------------------------- stills from a clip
+# Ported to web/src/engine/stills.js (tests/test_video_stills.py checks both agree).
+
+STILLS_MAX = 300            # stills per run
+STILLS_EVERY_DEFAULT = 12
+STILL_PLACES = ("in_place", "after", "start", "middle", "end", "position", "spread")
+STILL_JPEG_QUALITY = 95
+
+
+def still_origin(data) -> dict:
+    """``from_clip`` / ``from_frame`` (the clip and frame a still was taken from) out of an entry or
+    framing dict, when both are there and sound."""
+    if not isinstance(data, dict):
+        return {}
+    clip, frame = data.get("from_clip"), data.get("from_frame")
+    if not isinstance(clip, str) or not clip or isinstance(frame, bool):
+        return {}
+    try:
+        frame = int(frame)
+    except (TypeError, ValueError):
+        return {}
+    return {"from_clip": clip, "from_frame": frame} if frame >= 0 else {}
+
+
+class StillsError(ValueError):
+    """Stills could not be made (or undone); the message says why, in plain words."""
+
+
+def _round_half_up(x: float) -> int:
+    """JavaScript's Math.round for the values used here (Python's round() rounds half to even)."""
+    return int(math.floor(x + 0.5))
+
+
+def normalize_section(section, frame_count: int, default_from: int = 0, default_to=None) -> dict:
+    """One section of a stills run, clamped to the clip: ``{from, to, every | count, place,
+    position?}``. ``from`` > ``to`` swap. Without ``every`` / ``count``: every 12 frames."""
+    if not isinstance(section, dict):
+        raise StillsError("A section must be an object")
+    last = max(0, int(frame_count) - 1)
+    if default_to is None:
+        default_to = last
+
+    def _int(key, default):
+        v = section.get(key, default)
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            raise StillsError(f"{key} must be a whole number") from None
+
+    a = max(0, min(last, _int("from", default_from)))
+    b = max(0, min(last, _int("to", default_to)))
+    if a > b:
+        a, b = b, a
+    out = {"from": a, "to": b}
+    if section.get("count") not in (None, ""):
+        out["count"] = max(1, _int("count", 1))
+    else:
+        out["every"] = max(1, _int("every", STILLS_EVERY_DEFAULT))
+    place = str(section.get("place") or "after")
+    if place not in STILL_PLACES:
+        raise StillsError(f"Unknown place {place!r}")
+    out["place"] = place
+    if place == "position":
+        out["position"] = max(1, _int("position", 1))
+    return out
+
+
+def section_frames(section) -> list:
+    """The frames one section takes: every N frames from ``from`` to ``to`` (both included when
+    the step lands on it), or N stills spread evenly from ``from`` to ``to``."""
+    a, b = int(section["from"]), int(section["to"])
+    if a > b:
+        a, b = b, a
+    if section.get("count") is not None:
+        n = max(1, int(section["count"]))
+        if n == 1 or a == b:
+            return [a]
+        return sorted({a + _round_half_up(i * (b - a) / (n - 1)) for i in range(n)})
+    step = max(1, int(section.get("every") or STILLS_EVERY_DEFAULT))
+    return list(range(a, b + 1, step))
+
+
+def still_holds(section, frames, fps) -> list:
+    """Hold of each still (``hold_frames``, 60 fps): the gap to the section's next still,
+    ``round(gap / fps · 60)`` clamped 1–600. The last still holds the step (with a count: the
+    previous gap; one still alone: the section's length)."""
+    fps = float(fps) if fps and float(fps) > 0 else 30.0
+    gaps = [frames[i + 1] - frames[i] for i in range(len(frames) - 1)]
+    if section.get("count") is None:
+        last = max(1, int(section.get("every") or STILLS_EVERY_DEFAULT))
+    elif gaps:
+        last = gaps[-1]
+    else:
+        last = int(section["to"]) - int(section["from"]) + 1
+    gaps.append(last)
+    lo, hi = HOLD_RANGE
+    return [max(lo, min(hi, _round_half_up(g / fps * HOLD_FPS))) for g in gaps]
+
+
+def place_stills(order, clip_name, groups, keep_clip=True) -> list:
+    """The set's new order (names) with each group of stills placed.
+
+    ``groups``: ``[{names, place, position?}]`` in section order. Start, Middle, End and
+    Position count in the set as it was before the stills (``order``, with the clip); groups
+    aimed at the same spot keep the sections' order. In place: where the clip is (a kept clip
+    stays right after its stills). After the clip: right after it. Spread across the set: evenly
+    from the first place to the last, the set's other pictures between them. Without
+    ``keep_clip`` the clip leaves the order."""
+    order = list(order)
+    n = len(order)
+    ci = order.index(clip_name) if clip_name in order else n
+    base = order if keep_clip or clip_name not in order else [x for x in order if x != clip_name]
+
+    def to_base(g):  # a gap in the order before → the same gap once the clip has left
+        g = max(0, min(n, int(g)))
+        return g - 1 if (base is not order and g > ci) else g
+
+    buckets: dict = {}
+    for grp in groups:
+        names = list(grp.get("names") or [])
+        place = grp.get("place") or "after"
+        if place == "spread":
+            m, nb = len(names), len(base)
+            for j, name in enumerate(names):
+                g = nb // 2 if m == 1 else _round_half_up(j * nb / (m - 1))
+                buckets.setdefault(g, []).append(name)
+            continue
+        if place == "in_place":
+            g = to_base(ci)
+        elif place == "start":
+            g = 0
+        elif place == "middle":
+            g = to_base(n // 2)
+        elif place == "end":
+            g = len(base)
+        elif place == "position":
+            g = to_base(int(grp.get("position") or 1) - 1)
+        else:  # after the clip
+            g = to_base(ci + 1)
+        buckets.setdefault(g, []).extend(names)
+    out = []
+    for g in range(len(base) + 1):
+        out.extend(buckets.get(g, []))
+        if g < len(base):
+            out.append(base[g])
+    return out
+
+
 class FocalPointAlignerCore:
     """
     Core Focal Point Aligner - all processing logic without UI.
@@ -1393,6 +1542,7 @@ class FocalPointAlignerCore:
         self.arrangement_methods = {}  # slot -> "color"|"depth"|"lead"|"faces"|"manual"
         self.arrangement_modified = {}  # slot -> bool (manual tweak after AutoArrange)
         self._arrange_draft = None  # pending manual order while on Arrange tab
+        self._stills_undo: dict = {}  # token -> how to take back one stills run (undo_stills)
         
         self.load_focal_points()
         self._ensure_video_ranges()
@@ -1873,6 +2023,70 @@ class FocalPointAlignerCore:
     def _unique_part_path(self, src: Path) -> Path:
         return self._unique_extra_path(src, "part", 2)
 
+    # Per-index state: every dict / set keyed by position in image_files moves with the files.
+    _INDEX_DICTS = ("focal_points", "auto_center_flags", "crop_scales", "flip_h", "flip_v", "framing",
+                    "image_dimensions", "in_frames", "out_frames", "work_frames", "keyframes", "video_meta")
+    _INDEX_SETS = ("completed", "preview_dirty")
+    _VIDEO_DICTS = ("in_frames", "out_frames", "work_frames", "keyframes", "video_meta")
+
+    def _copied_entry(self, idx, with_video=True) -> dict:
+        """Item ``idx``'s per-index state as an ``_insert_files`` entry (independent copies)."""
+        entry = {}
+        for name in self._INDEX_DICTS:
+            if not with_video and name in self._VIDEO_DICTS:
+                continue
+            d = getattr(self, name)
+            if idx in d:
+                entry[name] = copy.deepcopy(d[idx])
+        for name in self._INDEX_SETS:
+            if idx in getattr(self, name):
+                entry[name] = True
+        return entry
+
+    def _insert_files(self, at, paths, entries):
+        """Insert ``paths`` at position ``at`` and shift every per-index dict / set to match.
+        ``entries[k]`` gives the new file's values by attribute name (``{"focal_points": (x, y),
+        "completed": True, ...}``); missing or None = not set. New files need a preview."""
+        k = len(paths)
+        if not k:
+            return
+        for name in self._INDEX_DICTS:
+            d = getattr(self, name)
+            out = {(i if i < at else i + k): v for i, v in d.items()}
+            for j, e in enumerate(entries):
+                if e.get(name) is not None:
+                    out[at + j] = e[name]
+            setattr(self, name, out)
+        for name in self._INDEX_SETS:
+            out = {(i if i < at else i + k) for i in getattr(self, name)}
+            out.update(at + j for j, e in enumerate(entries) if e.get(name))
+            setattr(self, name, out)
+        self.preview_dirty.update(range(at, at + k))
+        self.image_files[at:at] = list(paths)
+        if self.current_idx >= at:
+            self.current_idx += k
+
+    def _insert_in_slots(self, after_name, names):
+        """Put ``names`` right after ``after_name`` in every arrangement slot that has it."""
+        for slot, slot_names in list(self.arrangements.items()):
+            if not isinstance(slot_names, list) or after_name not in slot_names:
+                continue
+            pos = slot_names.index(after_name) + 1
+            self.arrangements[slot] = slot_names[:pos] + list(names) + slot_names[pos:]
+
+    def _drop_index(self, idx):
+        """Take item ``idx`` out of image_files and every per-index dict / set (no file is touched)."""
+        for name in self._INDEX_DICTS:
+            d = getattr(self, name)
+            setattr(self, name, {(i if i < idx else i - 1): v for i, v in d.items() if i != idx})
+        for name in self._INDEX_SETS:
+            setattr(self, name, {(i if i < idx else i - 1) for i in getattr(self, name) if i != idx})
+        self.image_files.pop(idx)
+        if self.current_idx > idx:
+            self.current_idx -= 1
+        if self.current_idx >= len(self.image_files):
+            self.current_idx = max(0, len(self.image_files) - 1)
+
     def split_video_at(self, idx, at_frame):
         """Split video at at_frame: part A keeps file with out=at_frame; part B is new file.
 
@@ -1918,51 +2132,10 @@ class FocalPointAlignerCore:
         # Part A: clamp out/work to at_frame
         self.set_video_range(idx, out_frame=at_frame, work_frame=min(self.work_frame_for(idx), at_frame))
 
+        # Part B starts with part A's focal / framing / flips; its range comes from the new file.
+        entry = self._copied_entry(idx, with_video=False)
+        self._insert_files(idx + 1, [dest], [entry])
         insert_at = idx + 1
-        src_idx = idx
-
-        def _insert_dict(d, default=None, copy=True):
-            out = {}
-            for i, val in d.items():
-                if i < insert_at:
-                    out[i] = val
-                else:
-                    out[i + 1] = val
-            if copy and src_idx in d:
-                out[insert_at] = d[src_idx]
-            elif default is not None:
-                out[insert_at] = default
-            return out
-
-        def _insert_set(s, copy=True):
-            out = set()
-            for i in s:
-                if i < insert_at:
-                    out.add(i)
-                else:
-                    out.add(i + 1)
-            if copy and src_idx in s:
-                out.add(insert_at)
-            return out
-
-        self.image_files.insert(insert_at, dest)
-        self.focal_points = _insert_dict(self.focal_points)
-        self.auto_center_flags = _insert_dict(self.auto_center_flags)
-        self.crop_scales = _insert_dict(self.crop_scales)
-        self.flip_h = _insert_dict(self.flip_h)
-        self.flip_v = _insert_dict(self.flip_v)
-        self.framing = _insert_dict(self.framing)
-        if insert_at in self.framing:
-            self.framing[insert_at] = dict(self.framing[insert_at])
-        self.image_dimensions = _insert_dict(self.image_dimensions)
-        self.in_frames = _insert_dict(self.in_frames, copy=False)
-        self.out_frames = _insert_dict(self.out_frames, copy=False)
-        self.work_frames = _insert_dict(self.work_frames, copy=False)
-        self.keyframes = _insert_dict(self.keyframes, copy=False)
-        self.video_meta = _insert_dict(self.video_meta, copy=False)
-        self.completed = _insert_set(self.completed)
-        self.preview_dirty = _insert_set(self.preview_dirty)
-        self.preview_dirty.add(insert_at)
 
         part_meta = probe_video_meta(dest)
         if part_meta:
@@ -1978,19 +2151,218 @@ class FocalPointAlignerCore:
             self.out_frames[insert_at] = dout
             self.work_frames[insert_at] = dwork
 
-        for slot, names in list(self.arrangements.items()):
-            if not isinstance(names, list):
-                continue
-            try:
-                pos = names.index(src.name)
-            except ValueError:
-                continue
-            names = list(names)
-            names.insert(pos + 1, dest.name)
-            self.arrangements[slot] = names
+        self._insert_in_slots(src.name, [dest.name])
 
         self.save_focal_points()
         return True, None
+
+    def _still_paths(self, stem, frames) -> list:
+        """Free paths ``<stem>__f00123.jpg`` in extra_media_folder, one per frame (a frame taken
+        twice, by overlapping sections, gets ``_2``)."""
+        taken, out = set(), []
+        for frame in frames:
+            base = f"{stem}__f{int(frame):05d}"
+            name, n = f"{base}.jpg", 2
+            while name in taken or self._name_taken(name):
+                name, n = f"{base}_{n}.jpg", n + 1
+            taken.add(name)
+            out.append(self.extra_media_folder / name)
+        return out
+
+    def extract_stills(self, idx, sections, keep_clip=True, progress=None) -> dict:
+        """Turn frames of clip ``idx`` into stills (JPEG, full size, quality 95).
+
+        ``sections``: ``[{from, to, every | count, place, position?}]`` (``normalize_section``).
+        The clip is read once, from the first frame wanted to the last (frame n = the n-th decoded
+        frame). Each still starts with the clip's focal, zoom and Place position at its frame, its
+        flips, framing and trim, a hold of the step, ``from_clip`` / ``from_frame``, the clip's tags
+        and a ``thread`` named after the clip (montage.json). Files go to a temporary folder and
+        are moved in only when all are written. Arrangement slots get the stills right after the
+        clip; the current order gets each section's placement (``place_stills``). Without
+        ``keep_clip`` the clip is set aside (discarded, restorable).
+
+        ``progress(done, total, name)`` may return False to cancel (name is None between stills).
+        Returns ``{stills, token, clip, kept, positions}``; raises StillsError."""
+        if not self.is_video(idx):
+            raise StillsError("Stills come from a clip; this is a picture")
+        if self.write_refused:
+            raise StillsError(self.write_refused)
+        if not isinstance(sections, list) or not sections:
+            raise StillsError("No sections given")
+        clip = self.image_files[idx]
+        meta = self.video_meta.get(idx) or {}
+        n = max(1, int(meta.get("frame_count") or 1))
+        fps = float(meta.get("fps") or 30.0)
+        in_f, out_f = self._trim_bounds(idx)
+        secs = [normalize_section(s, n, in_f, out_f) for s in sections]
+        plan = []  # (section index, frame, hold)
+        for si, sec in enumerate(secs):
+            frames = section_frames(sec)
+            plan.extend((si, f, h) for f, h in zip(frames, still_holds(sec, frames, fps)))
+        total = len(plan)
+        if total > STILLS_MAX:
+            raise StillsError(f"At most {STILLS_MAX} stills at a time; this would make {total}. "
+                              "Take a larger step or fewer stills.")
+        paths = self._still_paths(clip.stem, [f for _, f, _ in plan])
+        wanted: dict = {}
+        for k, (_, f, _) in enumerate(plan):
+            wanted.setdefault(f, []).append(k)
+        lo, hi = min(wanted), max(wanted)
+
+        def _go(done, name):
+            if progress is not None and progress(done, total, name) is False:
+                raise StillsError("Cancelled")
+
+        folder = self.extra_media_folder
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = folder / f".fpa-stills-{os.getpid()}-{int(time.time() * 1000)}"
+        tmp.mkdir()
+        dims: dict = {}
+        moved = []
+        frames_iter = iter_video_frames(clip, lo, hi)
+        try:
+            done = 0
+            _go(0, None)
+            for i, frame in frames_iter:
+                if i not in wanted:
+                    if (i - lo) % 25 == 0:
+                        _go(done, None)
+                    continue
+                if frame is None:
+                    raise StillsError(f"Frame {i} of {clip.name} could not be read")
+                ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, STILL_JPEG_QUALITY])
+                if not ok:
+                    raise StillsError(f"Frame {i} of {clip.name} could not be saved as JPEG")
+                data = buf.tobytes()
+                for k in wanted[i]:
+                    (tmp / paths[k].name).write_bytes(data)
+                    dims[k] = (int(frame.shape[1]), int(frame.shape[0]))
+                    done += 1
+                    _go(done, paths[k].name)
+            if done < total:
+                raise StillsError(f"{clip.name} ended before frame {hi}")
+            for p in paths:
+                os.replace(tmp / p.name, p)
+                moved.append(p)
+        except BaseException:
+            for p in moved:
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+            raise
+        finally:
+            frames_iter.close()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+        # Session state: one entry per still from the clip at that frame.
+        before = {
+            "order": self.current_order_names(),
+            "arrangements": copy.deepcopy(self.arrangements),
+            "arrangement_active": self.arrangement_active,
+        }
+        has_focal = idx in self.focal_points or bool(self.keyframes_for(idx))
+        clip_fr = {k: copy.deepcopy(v) for k, v in (self.framing.get(idx) or {}).items()
+                   if k in FRAMING_KEYS}
+        is_place = self.framing_for(idx)["framing"] == "place"
+        entries = []
+        for k, (si, frame, hold) in enumerate(plan):
+            fr = copy.deepcopy(clip_fr)
+            if is_place:
+                fr["place_x"], fr["place_y"] = self.place_at(idx, frame)
+            fr.update({"hold_frames": hold, "from_clip": clip.name, "from_frame": int(frame)})
+            e = {
+                "framing": fr,
+                "image_dimensions": dims[k],
+                "auto_center_flags": False,
+                "flip_h": True if self.flip_h.get(idx) else None,
+                "flip_v": True if self.flip_v.get(idx) else None,
+            }
+            if has_focal:
+                fx, fy, cs = self.interpolate_focal_at(idx, frame)
+                e.update({"focal_points": (float(fx), float(fy)), "crop_scales": float(cs), "completed": True})
+            entries.append(e)
+        names = [p.name for p in paths]
+        self._insert_files(idx + 1, paths, entries)
+        for p in paths:
+            info = probe_media_meta(p)
+            if info:
+                self.image_meta[p.name] = info
+        self._insert_in_slots(clip.name, names)
+
+        # Tags and the thread (montage.json beside the stills).
+        try:
+            montage_tags.add_stills(self.tag_folder(clip), clip.name, self.tag_folder(paths[0]), names,
+                                    montage_tags.thread_name(clip.stem))
+        except (montage_tags.SidecarError, OSError) as e:
+            logger.warning(f"montage.json: tags / thread not written for the stills of {clip.name}: {e}")
+
+        if not keep_clip:
+            self.current_idx = idx
+            self.discard_current(save=False)
+        groups = [{"names": [names[k] for k in range(total) if plan[k][0] == si],
+                   "place": sec["place"], "position": sec.get("position")} for si, sec in enumerate(secs)]
+        new_order = place_stills(before["order"], clip.name, groups, keep_clip)
+        self.apply_arrange_order(self._names_to_order(new_order), mark_draft=False)
+        pos = {f.name: i for i, f in enumerate(self.image_files)}
+        self.current_idx = pos[names[0]]
+        self.save_focal_points()
+
+        token = f"{int(time.time() * 1000)}-{len(self._stills_undo)}"
+        self._stills_undo[token] = {**before, "clip": clip.name, "kept": bool(keep_clip), "stills": names}
+        while len(self._stills_undo) > 5:
+            self._stills_undo.pop(next(iter(self._stills_undo)))
+        return {"stills": names, "token": token, "clip": clip.name, "kept": bool(keep_clip),
+                "positions": sorted(pos[nm] + 1 for nm in names)}
+
+    def undo_stills(self, token) -> None:
+        """Take back one stills run: its stills leave the set and are deleted (they are this app's
+        own files), their montage.json entries go, a clip that was set aside comes back, and the
+        order and arrangement slots are as they were."""
+        u = self._stills_undo.pop(str(token), None)
+        if not u:
+            raise StillsError("Nothing to undo")
+        names = set(u["stills"])
+        folders: dict = {}
+        for i in range(len(self.image_files) - 1, -1, -1):
+            path = self.image_files[i]
+            if path.name not in names:
+                continue
+            folders.setdefault(self.tag_folder(path), []).append(path.name)
+            for cached in (self.thumb_path(path), self.preview_path(path, "landscape"),
+                           self.preview_path(path, "portrait")):
+                if cached.exists():
+                    cached.unlink()
+            self._drop_index(i)
+            path.unlink(missing_ok=True)
+            self.image_meta.pop(path.name, None)
+        for name in names & set(self.discarded):  # a still discarded since
+            f = self._discarded_file(name)
+            if f is not None:
+                folders.setdefault(self.tag_folder(self.extra_media_folder / name), []).append(name)
+                f.unlink(missing_ok=True)
+            self.discarded.discard(name)
+            self.discarded_entries.pop(name, None)
+        for folder, gone in folders.items():
+            try:
+                montage_tags.drop_keys(folder, gone)
+            except (montage_tags.SidecarError, OSError) as e:
+                logger.warning(f"montage.json: entries of removed stills kept: {e}")
+        if not u["kept"] and u["clip"] in self.discarded:
+            ok, err = self.restore_discarded(u["clip"])
+            if not ok:
+                logger.warning(f"Undo stills: {u['clip']} not brought back: {err}")
+        self.apply_arrange_order(self._names_to_order(u["order"]), mark_draft=False)
+        live = {f.name for f in self.image_files}
+        self.arrangements = {slot: [x for x in lst if x in live] if isinstance(lst, list) else lst
+                             for slot, lst in u["arrangements"].items()}
+        self._sync_arrangements_with_files()
+        self.arrangement_active = u["arrangement_active"] if u["arrangement_active"] in self.arrangements \
+            else "original"
+        for i, f in enumerate(self.image_files):
+            if f.name == u["clip"]:
+                self.current_idx = i
+        self.save_focal_points()
 
     @property
     def preview_folder(self):
@@ -2030,6 +2402,7 @@ class FocalPointAlignerCore:
             hold = normalize_hold(coords.get("hold_frames"))
             if hold:
                 fr["hold_frames"] = hold
+            fr.update(still_origin(coords))
             if fr:
                 self.framing[idx] = fr
             if "in_frame" in coords:
@@ -2361,6 +2734,8 @@ class FocalPointAlignerCore:
         hold = self.hold_of(idx)
         if hold and not is_vid:
             entry["hold_frames"] = hold
+        if not is_vid:
+            entry.update(still_origin(self.framing.get(idx)))
         if is_vid:
             n = int(self.video_meta.get(idx, {}).get("frame_count") or 1)
             din, dout, dwork = default_video_range(n)
@@ -2852,55 +3227,7 @@ class FocalPointAlignerCore:
             logger.warning(f"montage.json tags not copied to {dest.name}: {e}")
 
         insert_at = self.current_idx + 1
-        src_idx = self.current_idx
-
-        def _insert_dict(d, default=None):
-            out = {}
-            for idx, val in d.items():
-                if idx < insert_at:
-                    out[idx] = val
-                else:
-                    out[idx + 1] = val
-            if src_idx in d:
-                out[insert_at] = d[src_idx]
-            elif default is not None:
-                out[insert_at] = default
-            return out
-
-        def _insert_set(s):
-            out = set()
-            for idx in s:
-                if idx < insert_at:
-                    out.add(idx)
-                else:
-                    out.add(idx + 1)
-            if src_idx in s:
-                out.add(insert_at)
-            return out
-
-        self.image_files.insert(insert_at, dest)
-        self.focal_points = _insert_dict(self.focal_points)
-        self.auto_center_flags = _insert_dict(self.auto_center_flags)
-        self.crop_scales = _insert_dict(self.crop_scales)
-        self.flip_h = _insert_dict(self.flip_h)
-        self.flip_v = _insert_dict(self.flip_v)
-        self.framing = _insert_dict(self.framing)
-        if insert_at in self.framing:
-            self.framing[insert_at] = dict(self.framing[insert_at])
-        self.image_dimensions = _insert_dict(self.image_dimensions)
-        self.in_frames = _insert_dict(self.in_frames)
-        self.out_frames = _insert_dict(self.out_frames)
-        self.work_frames = _insert_dict(self.work_frames)
-        self.keyframes = _insert_dict(self.keyframes)
-        # Independent copies so editing one clip's keyframes does not mutate the other.
-        if insert_at in self.keyframes and isinstance(self.keyframes[insert_at], list):
-            self.keyframes[insert_at] = [dict(k) for k in self.keyframes[insert_at]]
-        self.video_meta = _insert_dict(self.video_meta)
-        if insert_at in self.video_meta and isinstance(self.video_meta[insert_at], dict):
-            self.video_meta[insert_at] = dict(self.video_meta[insert_at])
-        self.completed = _insert_set(self.completed)
-        self.preview_dirty = _insert_set(self.preview_dirty)
-        self.preview_dirty.add(insert_at)
+        self._insert_files(insert_at, [dest], [self._copied_entry(self.current_idx)])
 
         # Copy header meta under the new filename if known
         if src.name in self.image_meta:
@@ -2918,16 +3245,7 @@ class FocalPointAlignerCore:
                     }
 
         # Insert into arrangement filename lists after the source name
-        for slot, names in list(self.arrangements.items()):
-            if not isinstance(names, list):
-                continue
-            try:
-                pos = names.index(src.name)
-            except ValueError:
-                continue
-            names = list(names)
-            names.insert(pos + 1, dest.name)
-            self.arrangements[slot] = names
+        self._insert_in_slots(src.name, [dest.name])
 
         self.current_idx = insert_at
         self.save_focal_points()
@@ -4546,7 +4864,7 @@ class FocalPointAlignerCore:
         self.save_focal_points()
         return True, None
 
-    def discard_current(self):
+    def discard_current(self, save=True):
         """Move current image to discarded folder, preserving arrange order."""
         if not (0 <= self.current_idx < len(self.image_files)):
             return
@@ -4573,45 +4891,10 @@ class FocalPointAlignerCore:
             if path.exists():
                 path.unlink()
         
-        def _shift_dict(d):
-            out = {}
-            for idx, val in d.items():
-                if idx < discarded_idx:
-                    out[idx] = val
-                elif idx > discarded_idx:
-                    out[idx - 1] = val
-            return out
+        self._drop_index(discarded_idx)
         
-        def _shift_set(s):
-            out = set()
-            for idx in s:
-                if idx < discarded_idx:
-                    out.add(idx)
-                elif idx > discarded_idx:
-                    out.add(idx - 1)
-            return out
-        
-        self.focal_points = _shift_dict(self.focal_points)
-        self.auto_center_flags = _shift_dict(self.auto_center_flags)
-        self.image_dimensions = _shift_dict(self.image_dimensions)
-        self.crop_scales = _shift_dict(self.crop_scales)
-        self.flip_h = _shift_dict(self.flip_h)
-        self.flip_v = _shift_dict(self.flip_v)
-        self.framing = _shift_dict(self.framing)
-        self.in_frames = _shift_dict(self.in_frames)
-        self.out_frames = _shift_dict(self.out_frames)
-        self.work_frames = _shift_dict(self.work_frames)
-        self.keyframes = _shift_dict(self.keyframes)
-        self.video_meta = _shift_dict(self.video_meta)
-        self.completed = _shift_set(self.completed)
-        self.preview_dirty = _shift_set(self.preview_dirty)
-        
-        self.image_files.pop(discarded_idx)
-        
-        if self.current_idx >= len(self.image_files):
-            self.current_idx = max(0, len(self.image_files) - 1)
-        
-        self.save_focal_points()
+        if save:
+            self.save_focal_points()
         logger.info(f"[ALIGNER discard_current] DONE: current_idx={self.current_idx}, total_images={len(self.image_files)}")
     
     def apply_arrange_order(self, display_order, mark_draft=True):

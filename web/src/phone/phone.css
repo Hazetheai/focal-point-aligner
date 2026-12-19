@@ -421,3 +421,30 @@ button.slider-value:not(:disabled) { color: var(--text); border-color: var(--lin
 }
 .player-frame { position: relative; }
 .player-clip { position: absolute; inset: 0; }
+
+/* ---------------------------------------------------------------- stills from a clip */
+.sheet-scrim.full { align-items: stretch; }
+.sheet.full { max-width: none; max-height: none; height: 100dvh; border-radius: 0; padding-top: var(--safe-t); }
+.clip-more { position: relative; flex: none; }
+.clip-menu {
+  position: absolute; right: 0; bottom: calc(100% + 4px); z-index: 15; min-width: 220px;
+  display: flex; flex-direction: column; padding: var(--space-1);
+  background: var(--bg1); border: 1px solid var(--edge); border-radius: var(--r); box-shadow: var(--shadow);
+}
+.clip-menu button { min-height: 44px; text-align: left; padding: 0 var(--space-3); background: none; border: 0; color: var(--text); font-size: 15px; display: flex; align-items: center; gap: var(--space-2); }
+.stills-sec { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--edge); border-radius: var(--r); }
+.stills-sec h3 { margin: 0; display: flex; align-items: center; justify-content: space-between; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); }
+.stills-line { display: flex; align-items: flex-end; gap: var(--space-2); flex-wrap: wrap; }
+.stills-line label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--dim); }
+.stills-line input, .stills-line select {
+  height: 40px; padding: 0 var(--space-2); font-size: 16px; min-width: 0;
+  background: var(--field); color: var(--text); border: 1px solid var(--edge); border-radius: var(--r);
+}
+.stills-line input { width: 84px; }
+.stills-line select { width: 100%; }
+.stills-line .grow { flex: 1; }
+.stills-line .secondary { min-height: 40px; padding: 0 var(--space-3); border-radius: var(--r); }
+.stills-preview { margin: 0; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dim); }
+.stills-preview.error { color: var(--red); }
+.stills-keep { display: flex; align-items: center; justify-content: space-between; font-size: 15px; min-height: 44px; }
+.stills-keep input { width: 24px; height: 24px; }

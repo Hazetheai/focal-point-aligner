@@ -32,7 +32,7 @@ OWN_META_KEYS = {
 OWN_ENTRY_KEYS = {
     "timestamp", "focal_x", "focal_y", "original_width", "original_height", "auto_center", "crop_scale",
     "flip_h", "flip_v", "framing", "place_x", "place_y", "trim", "hold_frames", "media_kind",
-    "in_frame", "out_frame", "work_frame", "fps", "frame_count", "keyframes",
+    "in_frame", "out_frame", "work_frame", "fps", "frame_count", "keyframes", "from_clip", "from_frame",
 }
 # Top-level keys that are not per-file entries.
 OWN_TOP_KEYS = {

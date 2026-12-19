@@ -32,6 +32,26 @@ In **Place** framing, keyframes also remember where the picture sits, so a clip 
 
 On **Preview**, **Play** (or **Space**) plays the trimmed part with the movement. **Keyframes** in the action bar jumps between them.
 
+## Stills from a clip
+
+A clip can become separate pictures: one every few frames of its trim. Handy for a walk filmed on the phone that you want as a series of photos, with other pictures between them. Two buttons on **Original**, shown for clips:
+
+- **Replace with stills** (one click): the whole trim becomes stills, every 12 frames the first time (afterwards, the last choice you made). They take the clip's place and the clip is set aside. The message at the bottom has **Undo**, which removes the stills and brings the clip back.
+- **Stills from this clip**: a panel to choose.
+
+![The Stills panel with two sections](img/stills.webp)
+
+- **Sections**: one to start with, from In to Out. **+ Section** adds another. **From** and **To** are frame numbers: type them, or use **From here** / **To here** for the playhead's frame. Sections may overlap.
+- **Which stills**: **every** 6, 12, 24, 30 or any number of frames, or a number of **stills** spread evenly from From to To.
+- **Where**: **In place** (where the clip is), **After the clip**, **Start**, **Middle** or **End** of the set, **Position** (any place in the set), or **Spread across the set** (evenly from the first place to the last, with the set's other pictures between them). Start, Middle, End and Position count in the set as it was before.
+- **Keep the clip**: on at first. Off sets the clip aside; it can be brought back from **Discarded** in Arrange. With In place and the clip kept, the clip stays right after its stills.
+- The line under it says what will happen, for example `2 sections · 41 stills · positions 1–21 and 30–49`.
+- **Make stills**: a bar shows the progress, **Cancel** stops it (nothing is added). Afterwards the stills are in the set and the first one is selected; the message offers **Undo**.
+
+Each still is a full-size JPEG and starts with what the clip has at that frame: focal point, zoom and Place position (following the keyframes), flips, Fill or Place, trim and tags. Its **length** is the step, so playing the stills keeps the clip's pace (6 frames of a 30 fps clip = 0.2 s). All stills of one clip share a **thread** named after the clip, so Montage plays them as one image thread.
+
+Stills are named after the clip and the frame (`walk__f00123.jpg`). In a working directory they are kept in the set's own folder (`.fpa/sets/<set>/media/`), so your folder is not changed; in a plain folder they go beside the clip. At most 300 stills at a time.
+
 ## Export
 
 Videos need **ffmpeg** installed on the computer (see [Something not working?](troubleshooting.md)). Fill videos export as `.mp4`; Place videos as `.mov` in HAP Alpha with a transparent background, which plays directly in TouchDesigner.

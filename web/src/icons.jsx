@@ -21,6 +21,10 @@ const P = {
   zoomIn: <g><circle cx="8.5" cy="8.5" r="4.5" /><path d="M12 12l4.5 4.5M6.5 8.5h4M8.5 6.5v4" /></g>,
   zoomOut: <g><circle cx="8.5" cy="8.5" r="4.5" /><path d="M12 12l4.5 4.5M6.5 8.5h4" /></g>,
   duplicate: <path d="M4 4h8v8H4zM8 8h8v8H8zM12 10v4M10 12h4" />,
+  // A clip (strip with play mark) becoming separate frames.
+  stillsReplace: <g><path d="M2.5 3h15v5h-15z" /><path d="M8.7 4.3v2.4l2.2-1.2z" fill="currentColor" stroke="none" /><path d="M10 9.5v1.5" /><path d="M2.5 12.5h4v4h-4zM8 12.5h4v4H8zM13.5 12.5h4v4h-4z" /></g>,
+  // Separate frames with options under them.
+  stills: <g><path d="M2.5 3.5h4v4h-4zM8 3.5h4v4H8zM13.5 3.5h4v4h-4z" /><path d="M2.5 11.5h15M2.5 15.5h8" /><circle cx="13.5" cy="15.5" r="1.4" /></g>,
   // Export: frames leave the tool (tray with an arrow out).
   export: <path d="M10 3v9M6.5 6.5L10 3l3.5 3.5M4 11v5.5h12V11" />,
   // Done: leave the session (door with an arrow out).
@@ -144,6 +148,8 @@ export const IconChevronRight = named('right')
 export const IconZoomOut = named('zoomOut')
 export const IconZoomIn = named('zoomIn')
 export const IconDuplicate = named('duplicate')
+export const IconStills = named('stills')
+export const IconStillsReplace = named('stillsReplace')
 export const IconExport = named('export')
 export const IconDone = named('done')
 export const IconViewOriginal = named('viewOriginal')

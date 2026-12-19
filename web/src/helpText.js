@@ -31,6 +31,8 @@ export const HELP_TEXT = {
   'Image details': 'Size, file type and where the file is stored.',
   'Select a keyframe to edit': 'Jump to one of the clip’s keyframes to change its focal point or position.',
   Duplicate: 'Add a copy of this picture right after it, to use it twice with different framing.',
+  'Replace with stills': 'Turn the clip’s trim into separate pictures, one every few frames (the last choice you made; every 12 frames the first time). They take the clip’s place and the clip is set aside. Undo in the message brings it back.',
+  'Stills from this clip': 'Choose which frames become pictures: one or more sections of frames, every N frames or N stills, and where each group goes in the set. Each still keeps the clip’s focal point, zoom, flips and tags at its frame, lasts as long as the step, and Montage plays them as one thread.',
   Trim: 'Keep only part of the picture: drag a box over the part to keep. Double-click removes the trim. Works in Place framing.',
   'Discarded items': 'Pictures you discarded. Bring one back with the arrow button; it keeps its focal point.',
   // Preview

@@ -38,7 +38,7 @@ function frameRect(item, set) {
   return sourceCropForFlips(computeCropFrame(f.x, f.y, W, H, tw, th, item.crop_scale ?? 1), W, H, item.flip_h, item.flip_v)
 }
 
-export default function FocalTab({ set, items, order, index, current, go, updateItem, onRemove }) {
+export default function FocalTab({ set, items, order, index, current, go, updateItem, onRemove, onStills, onReplaceStills }) {
   const stage = useRef(null)
   const canvas = useRef(null)
   const size = useElementSize(stage)
@@ -139,7 +139,8 @@ export default function FocalTab({ set, items, order, index, current, go, update
         {!inside ? <div className="stage-hint">Outside the trim: set In or Out here, or move into it</div>
           : !hasFocal(shown) && <div className="stage-hint">Tap the subject</div>}
       </div>
-      {video && <ClipBar item={current} head={frameN} setHead={setHead} updateItem={updateItem} playing={play.on} onPlay={play.toggle} />}
+      {video && <ClipBar item={current} head={frameN} setHead={setHead} updateItem={updateItem} playing={play.on} onPlay={play.toggle}
+        onStills={(h) => onStills?.(current, h)} onReplaceStills={() => onReplaceStills?.(current)} />}
       <TagRow item={current} items={items} updateItem={updateItem} />
       <NavRow order={order} index={index} go={go}>
         <Btn icon="placeCenter" label={video ? 'Centre: focal in the middle at the playhead, frame at its default size' : 'Centre: focal in the middle, frame at its default size'}
