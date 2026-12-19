@@ -47,7 +47,6 @@ b,strong{color:var(--g-fg)}
 nav.toc{display:flex;flex-wrap:wrap;gap:6px 14px;margin:14px 0 4px;font-size:.92rem}
 nav.toc a{text-decoration:none}
 nav.toc a:hover{text-decoration:underline}
-.note{border-left:3px solid var(--g-accent);background:var(--g-surface);padding:10px 14px;border-radius:0 var(--g-radius) var(--g-radius) 0;margin:12px 0;color:var(--g-fg-2)}
 table{border-collapse:collapse;width:100%;margin:6px 0 14px;font-size:.93rem}
 th,td{text-align:left;vertical-align:top;padding:6px 10px;border-bottom:1px solid var(--g-line)}
 th{color:var(--g-muted);font-weight:600}
@@ -56,6 +55,7 @@ td:first-child{white-space:nowrap}
 details{background:var(--g-surface);border:1px solid var(--g-line);border-radius:var(--g-radius);padding:4px 14px;margin:14px 0}
 details[open]{padding-bottom:10px}
 summary{cursor:pointer;padding:8px 0;font-weight:600}
+details h3{margin-top:14px}
 .problems dt{font-weight:600;margin-top:14px}
 .problems dd{margin:4px 0 0 0;color:var(--g-fg-2)}
 
@@ -65,22 +65,24 @@ summary{cursor:pointer;padding:8px 0;font-weight:600}
 .views{display:grid;grid-template-columns:4fr 3fr;gap:12px;align-items:start}
 .view{display:grid;gap:6px;min-width:0}
 .view-label{font-size:.8rem;color:var(--g-muted);text-transform:uppercase;letter-spacing:.06em}
-#src{width:100%;aspect-ratio:4/3;display:block;border-radius:var(--g-radius);background:var(--g-raised);cursor:crosshair;touch-action:none}
-.out-box{display:flex;align-items:center;justify-content:center;background:var(--g-raised);border-radius:var(--g-radius);aspect-ratio:1/1;width:100%}
-#out{display:block;border-radius:2px;box-shadow:0 0 0 1px var(--g-fg-2)}
+#src{display:block;width:100%;aspect-ratio:4/3;border-radius:var(--g-radius);background:var(--g-raised);cursor:crosshair;touch-action:none}
+#outbox{width:100%;aspect-ratio:1/1;border-radius:var(--g-radius);background:var(--g-raised);overflow:hidden}
+#out{display:block;width:100%;height:100%}
 .controls{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{font:inherit;font-size:.88rem;color:var(--g-fg);background:var(--g-raised);border:1px solid var(--g-line-strong);border-radius:var(--g-radius);padding:3px 10px;cursor:pointer}
 .chip[aria-pressed="true"]{background:var(--g-accent);color:var(--g-on-accent);border-color:var(--g-accent)}
 .chip:focus-visible,input:focus-visible{outline:2px solid var(--g-accent);outline-offset:2px}
 .slider{display:flex;align-items:center;gap:8px;font-size:.9rem;color:var(--g-fg-2)}
-.slider input{accent-color:var(--g-accent);width:130px}
+.slider input{accent-color:var(--g-accent);width:130px;max-width:40vw}
 .readout{font-family:var(--g-font-mono);font-size:.85rem;color:var(--g-fg-2)}
-.edge{font-size:.9rem;color:var(--g-muted);margin:0}
-.edge.on{color:var(--g-warn)}
+.edge{font-size:.9rem;color:var(--g-fg-2);margin:0;padding:4px 0 4px 10px;border-left:3px solid var(--g-line)}
+.edge.on{border-left-color:var(--g-warn);background:var(--g-raised)}
+.edge .mark{display:none;font-weight:700}
+.edge.on .mark{display:inline}
 @media (max-width:620px){
   .views{grid-template-columns:1fr}
-  .out-box{aspect-ratio:auto;height:240px}
+  #outbox{aspect-ratio:auto;height:240px}
   td:first-child{white-space:normal}
 }
 </style>
@@ -92,12 +94,12 @@ summary{cursor:pointer;padding:8px 0;font-weight:600}
 <p class="muted">User guide · version 0.7.0</p>
 <nav class="toc" aria-label="Sections">
   <a href="#what">What it is</a><a href="#need">What you need</a><a href="#start">Start here</a>
-  <a href="#controls">Controls</a><a href="#tools">With the other tools</a><a href="#problems">When something's wrong</a>
+  <a href="#controls">The controls that matter</a><a href="#tools">With the other tools</a><a href="#problems">When something's wrong</a>
 </nav>
 
 <h2 id="what">What it is</h2>
 <p class="lede">The Aligner lines up a folder of photos and clips so they all fit one frame size. In each picture you click the spot that matters (a face, an eye, the horizon): the <b>focal point</b>. On export every picture is cropped around its focal point and scaled to the shared size, so that spot sits in the same place in every frame.</p>
-<p>Reach for it when a folder of pictures has to become a sequence: a fast cut in Montage, a slideshow or edit, or pictures with a transparent background for layering (for example HAP Alpha clips in TouchDesigner). Your originals are never changed: everything goes into a working directory, unless you choose <b>Work in place</b>.</p>
+<p>Use it when a folder of pictures has to become a sequence: a fast cut in Montage, a slideshow, or transparent layers for TouchDesigner.</p>
 
 <div class="bench" id="demo">
   <div class="bench-title">Try it: one photo, any frame shape</div>
@@ -108,7 +110,7 @@ summary{cursor:pointer;padding:8px 0;font-weight:600}
     </div>
     <div class="view">
       <span class="view-label">What is exported</span>
-      <div class="out-box" id="outbox"><canvas id="out" aria-label="The exported frame"></canvas></div>
+      <div id="outbox"><canvas id="out" aria-label="The exported frame"></canvas></div>
     </div>
   </div>
   <div class="controls">
@@ -117,128 +119,125 @@ summary{cursor:pointer;padding:8px 0;font-weight:600}
     <button class="chip" id="home" type="button">Back to the middle (H)</button>
   </div>
   <div class="readout" id="readout"></div>
-  <p class="edge" id="edge">Near an edge the box gets smaller instead of sliding, so the point stays in the middle.</p>
+  <p class="edge" id="edge"><span class="mark">⚠ Held by the edge. </span><span id="edgetext">Near an edge the box gets smaller instead of sliding, so the point stays in the middle.</span></p>
 </div>
-<p class="muted">This is <b>Fill</b>, the usual framing: the picture covers the frame and the focal point is in the middle. Crop size is the mouse wheel on the Original tab. The other framing, <b>Place</b>, is under <a href="#framing">Fill or Place</a>.</p>
+<p class="muted">This is <b>Fill</b>, the usual framing. Crop size is the mouse wheel.</p>
 
 <h2 id="need">What you need</h2>
 <ul>
-  <li>It is an app, not a <code>.tox</code>: a Python engine with a web page in front of it, in the browser or in its own desktop window. On the PC it lives in <code>C:\Dev\focal-point-aligner</code>.</li>
-  <li><b>Node.js</b> 18 or newer and <b>Python</b> 3.10 or newer. The first start sets up the rest.</li>
-  <li><b>ffmpeg</b> on the PATH, for clips: showing their frames and exporting them. Photos work without it.</li>
-  <li>Optional: <b>Montage</b> in <code>C:\Dev\montage</code> (or <code>~/Dev/montage</code>) for <b>Open in Montage</b>. DepthSeg results open as ordinary sets.</li>
+  <li>An app, not a <code>.tox</code>: a Python engine with a web page, in the browser or its own window, on Windows or the Mac.</li>
+  <li><b>Node.js</b> 18 or newer and <b>Python</b> 3.10 or newer. <b>ffmpeg</b> on the PATH for clips; photos work without it.</li>
+  <li>Optional: <b>Montage</b> in <code>C:\Dev\montage</code> or <code>~/Dev/montage</code>, for <b>Open in Montage</b>.</li>
 </ul>
 
 <h2 id="start">Start here</h2>
 <ol>
-  <li>In PowerShell, in <code>C:\Dev\focal-point-aligner</code>, run <code>npm run dev</code>. It starts the engine (port 8765) and the page (port 5173) and opens the browser. Stop it with <kbd>Ctrl</kbd>+<kbd>C</kbd>. For the desktop window instead, <code>.\scripts\open-app.ps1</code> opens the latest build.</li>
-  <li>On the start screen, press <b>Choose working directory</b> and pick an empty folder. Everything the app makes goes there.</li>
-  <li>Press <b>Add folders</b> and pick one or more folders of photos or clips. Each folder becomes a <b>set</b>; a folder of subfolders gives one set per subfolder. Click a set to open it.</li>
-  <li>In the action bar, pick the <b>Size</b>, for example <i>16:9 · 1920×1080</i>. You can change it later and everything follows.</li>
-  <li>On <b>Original</b>, click the spot that matters, then <kbd>Enter</kbd> to save and go to the next picture. Do the whole set.</li>
-  <li><kbd>P</kbd> shows the exact result, <kbd>A</kbd> puts the pictures in order, <kbd>E</kbd> exports: choose <b>Landscape</b> or <b>Portrait</b>. The files land in <code>&lt;working directory&gt;\&lt;set&gt;_aligned\</code> as <code>0000.jpg</code>, <code>0001.jpg</code>, … in your order.</li>
+  <li>Get the app: the <code>focal-point-aligner</code> repo, on the PC in <code>C:\Dev\focal-point-aligner</code> (elsewhere, clone <code>github.com/Hazetheai/focal-point-aligner</code>). Desktop builds are made from it and still need it.</li>
+  <li>In that folder run <code>npm run dev</code>: it sets itself up, starts the app and opens the browser (<kbd>Ctrl</kbd>+<kbd>C</kbd> stops it). Or open a build with <code>.\scripts\open-app.ps1</code> (Mac: <code>./scripts/open-app.sh</code>).</li>
+  <li><b>Choose working directory</b>: an empty folder for everything the app makes. Your originals are not changed. <b>Add folders</b>: each folder of photos or clips becomes a <b>set</b>. Click one to open it.</li>
+  <li>A set has three tabs: <b>Original</b> (the focal points), <b>Preview</b> (the exact result) and <b>Arrange</b> (the order). Pick the <b>Size</b> in the action bar, such as <i>16:9 · 1920×1080</i>. On Original, click the spot that matters; <kbd>Enter</kbd> saves and goes to the next picture.</li>
+  <li><kbd>P</kbd> opens Preview to check; <kbd>A</kbd> opens Arrange to drag them into order.</li>
+  <li><kbd>E</kbd> exports. Size sets the shape; <b>Landscape</b> / <b>Portrait</b> turns it. Files land in <code>&lt;working directory&gt;\&lt;set&gt;_aligned\</code> as <code>0000.jpg</code>, <code>0001.jpg</code>, …</li>
 </ol>
-<p class="muted">Work is saved as you go: close the app and carry on later. <b>Done</b> or <kbd>Esc</kbd> goes back to the sets; <b>Work through</b> opens each unfinished set in turn.</p>
+<p class="muted">Work is saved as you go. <b>Done</b> or <kbd>Esc</kbd> goes back to the sets.</p>
 
 <h2 id="controls">The controls that matter</h2>
 
-<h3>Sets (the start screen)</h3>
-<ul>
-  <li><b>Working directory</b>: where exports and progress go. The clock button lists recent ones.</li>
-  <li><b>Add folders</b>, <b>Add from URLs</b> (downloads web links into a new set), <b>Add from phone…</b> (a <code>.zip</code> sent from the phone app). Folders you add stay where they are.</li>
-  <li>Each set shows <b>Media</b>, <b>Focal</b> (how many have a point) and a status: <i>New</i>, <i>In progress</i> or <i>Exported</i>.</li>
-  <li><b>Separate copies / Work in place</b>: with <b>Work in place</b> (the switch turns red) an export replaces the files in the set's own folder, renamed <code>0000_name.jpg</code>, <code>0001_name.jpg</code>, … in your order, and the originals go to the Recycle Bin. For tidying an archive. The export window can switch this for one export.</li>
-</ul>
-
-<h3>Original: choose the focal point</h3>
+<h3>Original</h3>
 <table class="keys">
   <tr><td>Click or drag</td><td>Set the focal point. The white box is what ends up in the frame.</td></tr>
   <tr><td>Mouse wheel</td><td>Make the box bigger or smaller.</td></tr>
-  <tr><td><kbd>Enter</kbd> or double-click</td><td>Save and go to the next picture. <kbd>Space</kbd> skips one.</td></tr>
+  <tr><td><kbd>Enter</kbd></td><td>Save and go to the next picture.</td></tr>
   <tr><td><kbd>H</kbd></td><td>Point back to the middle, box back to its normal size.</td></tr>
-  <tr><td><kbd>X</kbd></td><td>Discard the picture. The trash button in Arrange brings it back.</td></tr>
-  <tr><td><kbd>Del</kbd></td><td>Remove the focal point (a clip: all its keyframes).</td></tr>
-  <tr><td><kbd>T</kbd></td><td>Type tags for the file (they go to Montage, see below).</td></tr>
+  <tr><td><kbd>X</kbd></td><td>Discard the picture (Arrange's trash button brings it back).</td></tr>
   <tr><td><kbd>F</kbd></td><td>Switch <b>Fill</b> / <b>Place</b> for this picture.</td></tr>
 </table>
-<p><b>Clips</b> have a timeline under the picture. Drag <b>In</b> and <b>Out</b> to trim: only that part is exported. To follow a moving subject, <kbd>Shift</kbd>+click the timeline to add a keyframe, then click the focal point for that moment. Click a diamond to choose how it moves to the next one (steady, speeding up, slowing down) or to delete it.</p>
+<p><b>Clips</b>: drag <b>In</b> and <b>Out</b> on the timeline to trim; <kbd>Shift</kbd>+click adds a keyframe, so the point can follow a moving subject.</p>
 
-<h3>Preview: the exact result</h3>
+<h3>Preview</h3>
 <ul>
-  <li>Drag to nudge, mouse wheel to zoom, <kbd>Enter</kbd> saves the change. <kbd>C</kbd> compares what is saved with your change.</li>
-  <li><b>Flip</b> buttons mirror the picture or turn it upside down.</li>
-  <li><b>Overlay</b> (<kbd>&lt;</kbd> <kbd>&gt;</kbd>) fades the previous or next picture on top, to check that they line up.</li>
-  <li>Clips: <b>Play</b> or <kbd>Space</kbd> plays the trimmed part with its movement.</li>
-  <li><b>Length</b> (the hourglass, photos only): how long this picture shows when the sequence plays, in frames at 60 per second.</li>
+  <li>Drag to nudge, mouse wheel to zoom, <kbd>Enter</kbd> saves; <kbd>C</kbd> compares saved and changed.</li>
+  <li><b>Overlay</b> (<kbd>&lt;</kbd> <kbd>&gt;</kbd>) fades in the previous or next picture, to check they line up.</li>
 </ul>
 
-<h3>Arrange: the order</h3>
+<h3>Arrange</h3>
 <ul>
-  <li>Drag thumbnails to reorder; <kbd>Ctrl</kbd> or <kbd>Shift</kbd> picks several. Exported files are numbered in this order.</li>
-  <li><b>Slots</b>: <i>OG</i> is the original order, 1 to 6 keep other orders (keys <kbd>0</kbd>–<kbd>6</kbd>). <b>Reverse</b> flips the current one.</li>
-  <li>Sort for you: <b>Color</b>, <b>Depth</b> (near to far), <b>Lead</b> (likeness to the selected picture), <b>Faces</b> (where the faces are).</li>
-  <li><b>Play the sequence</b> (film strip) flips through the aligned pictures full screen, to feel the rhythm. <b>Open in Montage</b> sits next to it.</li>
+  <li>Drag thumbnails (<kbd>Ctrl</kbd>/<kbd>⌘</kbd> or <kbd>Shift</kbd> for several), or let <b>Color</b>, <b>Depth</b>, <b>Lead</b> or <b>Faces</b> sort them. Exports are numbered in this order.</li>
+  <li><b>Slots</b>: <i>OG</i> is the original order, 1 to 6 keep other orders (keys <kbd>0</kbd>–<kbd>6</kbd>). <b>Play the sequence</b> flips through them full screen.</li>
 </ul>
 
 <h3 id="framing">Fill or Place</h3>
-<p>Choose in the <b>Framing</b> menu (<b>This item</b> or <b>Default for this set</b>), or press <kbd>F</kbd>.</p>
 <ul>
-  <li><b>Fill</b> covers the whole frame with the focal point in the middle, as in the demo above.</li>
-  <li><b>Place</b> keeps the whole picture and lets it sit anywhere, at any size, on a transparent canvas. On Preview: <b>Fit</b>, <b>Fill size</b>, <b>1:1</b> and <b>Center</b>; dragging snaps to the edges, middle and thirds (<kbd>Alt</kbd> moves freely). <b>Trim</b> (<kbd>K</kbd>) keeps only part of the picture.</li>
+  <li><b>Fill</b> covers the frame with the focal point in the middle, as in the demo.</li>
+  <li><b>Place</b> puts the whole picture anywhere, at any size, on a transparent canvas.</li>
 </ul>
 <table>
   <tr><th></th><th>Fill</th><th>Place</th></tr>
-  <tr><td>Photo</td><td><code>.jpg</code></td><td><code>.png</code> (transparent)</td></tr>
-  <tr><td>Clip</td><td><code>.mp4</code></td><td><code>.mov</code> HAP Alpha (transparent)</td></tr>
+  <tr><td>Photo</td><td><code>.jpg</code></td><td><code>.png</code></td></tr>
+  <tr><td>Clip</td><td><code>.mp4</code></td><td><code>.mov</code> HAP Alpha</td></tr>
 </table>
-<p class="muted">Each export also writes <code>fpa_export.json</code> beside the files: which original each numbered file came from.</p>
+<p><b>Work in place</b> (the red switch on the start screen) makes export replace the files in the set's own folder, renamed <code>0000_name.jpg</code>, …, and sends the originals to the Recycle Bin (Mac: Trash). Keep <b>Separate copies</b> unless you are tidying an archive.</p>
 
 <details>
   <summary>Everything else</summary>
+  <h3>Sets (the start screen)</h3>
   <ul>
-    <li><b>Neighbours</b> (<kbd>N</kbd>): the previous and next pictures beside, above and below, or off.</li>
-    <li><b>Grid</b> (<kbd>G</kbd>) and composition <b>Mask</b> (<kbd>I</kbd>) on Original.</li>
-    <li><b>Duplicate</b> (<kbd>D</kbd>) copies the picture with its settings, to use it twice.</li>
-    <li><b>Replace with stills</b> and <b>Stills from this clip</b> (clips, on Original): turn a clip's trim into separate pictures, one every few frames or a number spread evenly. Each still keeps the clip's focal point and framing at its frame. Undo brings the clip back.</li>
-    <li><b>Tools</b> on the start screen: <b>Merge sets…</b> copies sets into one new set; <b>Fix extensions…</b> fixes files whose type does not match their name.</li>
-    <li><b>Help</b> (header): the app's own guide with screenshots of every screen, a tour, three help levels, and <b>Check setup</b>.</li>
-    <li><kbd>R</kbd> resets every focal point of the set (asks first). <kbd>O</kbd> switches landscape and portrait output.</li>
+    <li><b>Add from URLs</b> downloads web links into a new set; <b>Add from phone…</b> takes a <code>.zip</code> sent from the phone app. A folder of subfolders gives one set per subfolder.</li>
+    <li>Each set shows <b>Media</b>, <b>Focal</b> and a status: <i>New</i>, <i>In progress</i>, <i>Exported</i> (<i>Archived</i> in place). <b>Work through</b> opens each unfinished set in turn.</li>
+    <li><b>Tools</b>: <b>Merge sets…</b> copies sets into one new set; <b>Fix extensions…</b> fixes files whose type does not match their name.</li>
+  </ul>
+  <h3>Keys</h3>
+  <table class="keys">
+    <tr><td><kbd>Space</kbd></td><td>Original: skip a picture. Preview: play or pause a clip.</td></tr>
+    <tr><td>Double-click</td><td>Original: same as <kbd>Enter</kbd>.</td></tr>
+    <tr><td><kbd>Del</kbd></td><td>Remove the focal point (a clip: all its keyframes).</td></tr>
+    <tr><td><kbd>T</kbd></td><td>Tags for the file (Montage reads them).</td></tr>
+    <tr><td><kbd>D</kbd></td><td>Duplicate the picture with its settings.</td></tr>
+    <tr><td><kbd>N</kbd></td><td>Neighbours: previous and next beside, above and below, or off.</td></tr>
+    <tr><td><kbd>G</kbd> / <kbd>I</kbd></td><td>Grid / composition mask.</td></tr>
+    <tr><td><kbd>K</kbd></td><td>Trim (Place only): keep part of the picture.</td></tr>
+    <tr><td><kbd>O</kbd></td><td>Landscape ↔ portrait output.</td></tr>
+    <tr><td><kbd>R</kbd></td><td>Reset every focal point of the set (asks first).</td></tr>
+  </table>
+  <h3>More on each tab</h3>
+  <ul>
+    <li>Clips: click a keyframe diamond to choose how it moves to the next (steady, speeding up, slowing down) or to delete it. Only In to Out is exported.</li>
+    <li><b>Replace with stills</b> / <b>Stills from this clip</b> (clips, on Original) turn a clip's trim into pictures, one every few frames; each keeps the clip's focal point at its frame. Undo brings the clip back.</li>
+    <li>Preview: <b>Flip</b> buttons mirror the picture or turn it upside down. <b>Length</b> (the hourglass, photos only) sets how long it shows when the sequence plays, in frames at 60 per second.</li>
+    <li>Place on Preview: <b>Fit</b>, <b>Fill size</b>, <b>1:1</b>, <b>Center</b>; dragging snaps to the edges, middle and thirds (<kbd>Alt</kbd> moves freely). The <b>Framing</b> menu sets <b>This item</b> or <b>Default for this set</b>.</li>
+    <li>Arrange: <b>Reverse</b> flips the current order; Depth sorts near to far.</li>
+    <li>Each export writes <code>fpa_export.json</code> beside the files: which original each numbered file came from.</li>
+    <li><b>Help</b> in the header: the app's own guide with screenshots, a tour, help levels and <b>Check setup</b>.</li>
   </ul>
 </details>
 
 <h2 id="tools">With the other tools</h2>
-
 <h3>Montage</h3>
 <ul>
-  <li>Montage reads the set's <code>focal_points.json</code> and crops the originals itself as it plays: the focal points, crop size, flips, the order and the saved orders, and the trims and keyframes of clips. In a working directory the file is in <code>&lt;working directory&gt;\.fpa\sets\&lt;set&gt;\</code> and says where the pictures are.</li>
-  <li>Montage does not read <b>Place</b> yet: export a set that uses Place, and Montage plays the exported files.</li>
-  <li>Tags (<kbd>T</kbd>) are saved in a <code>montage.json</code> beside the pictures, where Montage's library reads them. It is the only file the Aligner adds to your folders.</li>
-  <li><b>Open in Montage</b> (Arrange toolbar, and the export window once an export is done) opens Montage's <i>Cut it yourself</i> page with this set and slot filled in, and starts Montage if it is not running. It uses your exported files when they match the current order; otherwise Montage crops the originals at your focal points.</li>
-  <li>The stills of one clip share a thread named after the clip, and Montage plays them as one image thread.</li>
+  <li>Montage reads the set's <code>focal_points.json</code> (focal points, crop size, flips, orders, clip trims and keyframes) and crops the originals itself. It does not read <b>Place</b> yet: export those sets first.</li>
+  <li>Tags (<kbd>T</kbd>) go in a <code>montage.json</code> beside the pictures, for Montage's library: the only file the Aligner adds to your folders.</li>
+  <li><b>Open in Montage</b> (Arrange toolbar) opens Montage's <i>Cut it yourself</i> page with this set and slot filled in.</li>
 </ul>
-
 <h3>DepthSeg Studio</h3>
 <ul>
-  <li>DepthSeg writes a <code>focal_points.json</code> into its results folder, with focal points and keyframes for its videos. Add that folder as a set and the focal points are already there to check and adjust.</li>
-  <li>DepthSeg's data videos (such as <code>distance.mp4</code> and <code>velocity_*.mp4</code>) are left out of the set.</li>
-  <li>Both tools write the same file and neither wipes the other: DepthSeg merges into an existing file, and the Aligner keeps DepthSeg's own data when it saves. When DepthSeg runs again, the set picks up its new points. If it changes the file while the set is open, both changes are kept and a note says so.</li>
+  <li>DepthSeg writes a <code>focal_points.json</code> with focal points and keyframes for its videos. Add its results folder as a set and the points are there to check. Its data videos (<code>distance.mp4</code>, <code>velocity_*.mp4</code>) are left out.</li>
 </ul>
 
 <h2 id="problems">When something's wrong</h2>
-<p>Start with <b>Check setup</b>: Help → <i>Something not working?</i> It tests what the app needs and says what to fix.</p>
+<p>Start with <b>Check setup</b>: Help → <i>Something not working?</i> It says what is missing.</p>
 <dl class="problems">
   <dt>Clips don't show, or don't export</dt>
-  <dd>ffmpeg is missing. Install it, add it to the PATH and restart the app. Check setup shows whether it is found.</dd>
+  <dd>ffmpeg is missing. Install it, add it to the PATH and restart the app.</dd>
   <dt>There is no Open in Montage button</dt>
-  <dd>Montage was not found in <code>C:\Dev\montage</code> or <code>~/Dev/montage</code>. In Check setup, use <b>Choose…</b> on the Montage line to pick its folder.</dd>
+  <dd>Montage was not found. In Check setup, use <b>Choose…</b> on the Montage line to pick its folder.</dd>
   <dt>A set says "Source changed"</dt>
-  <dd>Another program (usually DepthSeg) changed the <code>focal_points.json</code> in the set's own folder, and you had changed some of the same pictures here. Open the set: the other program's changes are taken, your own changes to those pictures are kept, and a note lists them.</dd>
+  <dd>DepthSeg (or another program) changed the set's <code>focal_points.json</code> where you had changed the same pictures. Neither wipes the other's data: open the set, their changes are taken, yours to those pictures are kept, and a note lists them. Changes made while a set is open are merged too.</dd>
   <dt>A set says "Read-only"</dt>
-  <dd>Its <code>focal_points.json</code> was written by a newer program in another major version of the format (such as 3.0). The Aligner shows what it can but does not save over it, so changes in that set are not kept. Update the Aligner.</dd>
+  <dd>Its <code>focal_points.json</code> is in a newer major format (such as 3.0). The Aligner shows it but won't save over it. Update the Aligner.</dd>
   <dt>Tags are greyed out</dt>
-  <dd>The set's <code>montage.json</code> can't be read, usually because Dropbox keeps it online-only. In File Explorer, right-click it → <b>Make available offline</b>, then reopen the set.</dd>
+  <dd>The <code>montage.json</code> can't be read, usually because Dropbox keeps it online-only. Right-click it → <b>Make available offline</b>, then reopen the set.</dd>
   <dt>A set says its folder is missing</dt>
-  <dd>The folder was moved, renamed, or is on a drive that is not connected. Reconnect it, or remove the set (×) and add the folder again from its new place: your work is kept.</dd>
+  <dd>It was moved, renamed or is on a disconnected drive. Reconnect it, or remove the set (×) and add the folder again: your work is kept.</dd>
 </dl>
 
 </div>
@@ -249,8 +248,9 @@ summary{cursor:pointer;padding:8px 0;font-weight:600}
   var SW=4000, SH=3000, MIN_S=0.05, MAX_S=8;
   var RATIOS=[["16:9",1920,1080],["2:1",1920,960],["1:1",1080,1080],["4:5",1080,1350],["4:3",1600,1200]];
   var st={fx:2900, fy:1160, scale:1, r:0};
-  var src=document.getElementById("src"), out=document.getElementById("out"), outbox=document.getElementById("outbox");
-  var slider=document.getElementById("scale"), readout=document.getElementById("readout"), edge=document.getElementById("edge");
+  var src=document.getElementById("src"), out=document.getElementById("out");
+  var slider=document.getElementById("scale"), readout=document.getElementById("readout");
+  var edge=document.getElementById("edge"), edgetext=document.getElementById("edgetext");
   var chips=document.getElementById("ratios"), scene=document.createElement("canvas"), K=0.3;
   scene.width=SW*K; scene.height=SH*K;
 
@@ -284,7 +284,7 @@ summary{cursor:pointer;padding:8px 0;font-weight:600}
     g.fillStyle=guideToken("--g-muted"); g.fillRect(132*u,340*u,14*u,120*u);
     g.globalAlpha=0.85; g.fillStyle=guideToken("--g-good");
     g.beginPath(); g.arc(139*u,320*u,52*u,0,Math.PI*2); g.fill(); g.globalAlpha=1;
-    // the subject: a balloon
+    // the subject: a striped balloon with a basket
     var bx=580*u, by=232*u;
     g.strokeStyle=guideToken("--g-fg-2"); g.lineWidth=2*u;
     g.beginPath(); g.moveTo(bx-30*u,by+40*u); g.lineTo(bx-12*u,by+92*u); g.moveTo(bx+30*u,by+40*u); g.lineTo(bx+12*u,by+92*u); g.stroke();
@@ -292,47 +292,58 @@ summary{cursor:pointer;padding:8px 0;font-weight:600}
     g.beginPath(); g.ellipse(bx,by,50*u,60*u,0,0,Math.PI*2); g.fill();
     g.globalAlpha=0.35; g.fillStyle=guideToken("--g-bg");
     g.beginPath(); g.ellipse(bx,by,18*u,60*u,0,0,Math.PI*2); g.fill(); g.globalAlpha=1;
+    g.beginPath(); g.ellipse(bx,by,50*u,60*u,0,0,Math.PI*2); g.stroke();
     g.fillStyle=guideToken("--g-fg-2"); g.fillRect(bx-14*u,by+90*u,28*u,20*u);
   }
 
-  function fit(canvas,cssW,cssH){
-    var d=window.devicePixelRatio||1;
-    canvas.style.width=cssW+"px"; canvas.style.height=cssH+"px";
-    canvas.width=Math.max(1,Math.round(cssW*d)); canvas.height=Math.max(1,Math.round(cssH*d));
+  // GUIDES.md rule 10: the bitmap follows the canvas's own CSS box; its style is never written.
+  function sizeBitmap(canvas){
+    var box=canvas.getBoundingClientRect(), d=window.devicePixelRatio||1;
+    var w=Math.max(1,Math.round(box.width*d)), h=Math.max(1,Math.round(box.height*d));
+    if(canvas.width!==w) canvas.width=w;
+    if(canvas.height!==h) canvas.height=h;
     return d;
   }
 
-  function marker(g,x,y,r){
-    g.lineWidth=4; g.strokeStyle=guideToken("--g-bg");
-    g.beginPath(); g.arc(x,y,r,0,Math.PI*2); g.stroke();
-    g.lineWidth=2; g.strokeStyle=guideToken("--g-accent");
-    g.beginPath(); g.arc(x,y,r,0,Math.PI*2); g.stroke();
-    g.fillStyle=guideToken("--g-accent"); g.beginPath(); g.arc(x,y,2.5,0,Math.PI*2); g.fill();
+  // The focal point: a ring with four ticks (a crosshair), outlined so it reads on any colour.
+  function marker(g,x,y,d){
+    var r=7*d, a=r+3*d, b=r+9*d, fg=guideToken("--g-fg"), bg=guideToken("--g-bg");
+    function shape(){
+      g.beginPath(); g.arc(x,y,r,0,Math.PI*2);
+      g.moveTo(x-b,y); g.lineTo(x-a,y); g.moveTo(x+a,y); g.lineTo(x+b,y);
+      g.moveTo(x,y-b); g.lineTo(x,y-a); g.moveTo(x,y+a); g.lineTo(x,y+b);
+    }
+    g.lineCap="round";
+    shape(); g.lineWidth=5*d; g.strokeStyle=bg; g.stroke();
+    shape(); g.lineWidth=2*d; g.strokeStyle=fg; g.stroke();
+    g.beginPath(); g.arc(x,y,2.5*d,0,Math.PI*2); g.fillStyle=guideToken("--g-accent"); g.fill();
   }
 
   function draw(){
     var R=RATIOS[st.r], tw=R[1], th=R[2], c=crop(st.fx,st.fy,tw,th,st.scale);
     // the photo with the box
-    var sw=src.clientWidth||400, sh=sw*SH/SW, d=fit(src,sw,sh), g=src.getContext("2d"), k=src.width/SW;
-    g.setTransform(1,0,0,1,0,0); g.clearRect(0,0,src.width,src.height);
+    var d=sizeBitmap(src), g=src.getContext("2d"), k=src.width/SW;
+    g.clearRect(0,0,src.width,src.height);
     g.drawImage(scene,0,0,src.width,src.height);
     g.save(); g.globalAlpha=0.6; g.fillStyle=guideToken("--g-bg");
     g.beginPath(); g.rect(0,0,src.width,src.height); g.rect(c.x*k,c.y*k,c.w*k,c.h*k); g.fill("evenodd"); g.restore();
     g.lineWidth=2*d; g.strokeStyle=guideToken("--g-fg"); g.strokeRect(c.x*k,c.y*k,c.w*k,c.h*k);
-    marker(g,st.fx*k,st.fy*k,7*d);
-    // the exported frame
-    var bw=outbox.clientWidth||300, bh=outbox.clientHeight||300, pad=10;
-    var z=Math.min((bw-2*pad)/tw,(bh-2*pad)/th), ow=Math.max(1,Math.floor(tw*z)), oh=Math.max(1,Math.floor(th*z));
-    var d2=fit(out,ow,oh), o=out.getContext("2d");
+    marker(g,st.fx*k,st.fy*k,d);
+    // the exported frame, fitted inside its box
+    var d2=sizeBitmap(out), o=out.getContext("2d"), pad=10*d2;
+    var z=Math.min((out.width-2*pad)/tw,(out.height-2*pad)/th), ow=Math.max(1,Math.floor(tw*z)), oh=Math.max(1,Math.floor(th*z));
+    var ox=Math.floor((out.width-ow)/2), oy=Math.floor((out.height-oh)/2);
+    o.clearRect(0,0,out.width,out.height);
     o.imageSmoothingQuality="high";
-    o.drawImage(scene,c.x*K,c.y*K,c.w*K,c.h*K,0,0,out.width,out.height);
-    marker(o,out.width/2,out.height/2,7*d2);
+    o.drawImage(scene,c.x*K,c.y*K,c.w*K,c.h*K,ox,oy,ow,oh);
+    o.lineWidth=1*d2; o.strokeStyle=guideToken("--g-fg-2"); o.strokeRect(ox-0.5*d2,oy-0.5*d2,ow+d2,oh+d2);
+    marker(o,ox+ow/2,oy+oh/2,d2);
     // words
     var how=c.s>1.005?"enlarged "+c.s.toFixed(2)+"×":(c.s<0.995?"reduced to "+Math.round(c.s*100)+"%":"pixel for pixel");
     readout.textContent=R[0]+" · "+tw+"×"+th+" · takes "+Math.round(c.w)+"×"+Math.round(c.h)+" px of the photo, "+how;
     edge.className="edge"+(c.limited?" on":"");
-    edge.textContent=c.limited
-      ? "Held by the edge: the box can't grow any further without the point leaving the middle, and it never slides."
+    edgetext.textContent=c.limited
+      ? "The box can't grow any further without the point leaving the middle, and it never slides."
       : "Near an edge the box gets smaller instead of sliding, so the point stays in the middle.";
   }
 
@@ -361,7 +372,7 @@ summary{cursor:pointer;padding:8px 0;font-weight:600}
   window.addEventListener("guide-theme",redraw);
   if(window.matchMedia) window.matchMedia("(prefers-color-scheme: light)").addEventListener("change",redraw);
   window.addEventListener("resize",draw);
-  if(window.ResizeObserver) new ResizeObserver(draw).observe(outbox);
+  if(window.ResizeObserver){ var ro=new ResizeObserver(function(){draw();}); ro.observe(src); ro.observe(out); }
   if(document.readyState==="complete") redraw(); else window.addEventListener("load",redraw);
 })();
 </script>
