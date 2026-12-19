@@ -7,7 +7,7 @@ import './phone.css'
 initTheme()
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}) })
+  window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => {}) })
 }
 
 /** An error anywhere would leave a blank page: show what went wrong and a way back instead. */

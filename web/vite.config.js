@@ -5,7 +5,7 @@ import { defineConfig } from 'vite'
 const api = `http://127.0.0.1:${process.env.FPA_API_PORT || 8765}`
 const webPort = Number(process.env.FPA_WEB_PORT || 5173)
 
-// Standalone pages built on their own for static hosting (Netlify), each as index.html so a
+// Standalone pages built on their own for static hosting (GitHub Pages, Netlify), each as index.html so a
 // host serves it at / and the Home Screen app starts there:
 //   --mode phone        (npm run build:phone)       phone.html → dist-phone/        the phone app
 //   --mode phone-check  (npm run build:phone-check) phone-check.html → dist-phone-check/
@@ -27,6 +27,7 @@ function standalone({ page, outDir, publicDir }) {
       },
     }],
     publicDir,
+    base: './', // relative paths: served at a site's root (Netlify) or in a sub-folder (GitHub Pages)
     build: { outDir, emptyOutDir: true, rollupOptions: { input: { app: page } } },
   }
 }
