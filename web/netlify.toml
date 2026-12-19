@@ -1,0 +1,7 @@
+# The phone app on Netlify (site linked to this repo, base directory "web").
+# These settings win over the ones typed in Netlify's UI. Paths are relative to web/.
+[build]
+  command = "npm run build:phone"
+  publish = "dist-phone"
+  # No server functions: dist-phone/sw.js is the app's service worker, not a function.
+  functions = "netlify-functions-none"
