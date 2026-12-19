@@ -2,7 +2,7 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
-## Unreleased
+## 0.7.0 (2026-12-19)
 
 - Stills from a clip, on the Mac and on the phone: turn a clip's trim into separate pictures, one every few frames
   (6, 12, 24, 30 or any number) or a number spread evenly. **Replace with stills** does the whole trim in one go, in
