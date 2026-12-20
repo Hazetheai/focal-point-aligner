@@ -4,6 +4,11 @@ What changed for the person who uses the Focal Point Aligner, newest first.
 
 ## Not released yet
 
+- Phone: **Weave** picks frames and short runs from several clips and lays them out in one row, in the order they
+  play, like comping takes. Hold to move a pick, drag its edge to make it longer, split a run into stills at the
+  player's pace or the clip's own timing. **Done** makes a new set with the weave as its first order; your set stays
+  as it is. Full screen plays the weave at the set's size, upright or sideways.
+- Phone: **Play** in Arrange turns with the phone, so portrait pictures fill the screen held upright.
 - Stills play at the player's pace (6f, 12f, ½ s…) like any picture. Before, each still kept the length of its step in
   the clip, so stills taken every 120 frames stayed about 4 seconds whatever pace you chose. Tick **Keep the clip's
   timing** in Stills from this clip when you want the clip's own speed.

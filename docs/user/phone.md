@@ -51,9 +51,24 @@ Every aligned picture in order.
 
 - Tap a picture to choose it, double-tap to open it in Focal. **Press and hold, then drag** to move it.
 - **Sort by colour** puts white, grey and black first, then the rainbow, into a new numbered arrangement. **Original** (the order you picked them in) never changes; your own changes also go into a numbered arrangement. Tap a number to switch.
-- **Reverse** turns the order around. **Play** shows the pictures one after another, full screen; choose how long each stays (photos with their own length keep it).
+- **Reverse** turns the order around. **Play** shows the pictures one after another, full screen, upright or sideways as you hold the phone; choose how long each stays (photos with their own length keep it).
 
 The size button at the top (for example `1920×1080`) changes the picture size of the whole set.
+
+## Weave
+
+Weave several clips into one sequence: frames and short runs from each clip, in any order, like picking the best parts of several takes. **Weave** (in Arrange, when the set has clips) makes a new set, *Weave · your set*, and opens it. Your set stays as it is. Hold the phone sideways; upright, the screen asks you to turn it.
+
+- **Library** (left): the set's clips, and its photos under **Photos**. Tap a clip to open it on the lane at the bottom. The number beside a clip is how many picks come from it. Tap a photo to add it after the chosen pick.
+- **Lane**: the clip's frames in a row with the white playhead. Drag to look through the clip; the picture above shows the aligned frame. The magnifier buttons zoom in until each frame has its own tile; zoomed in, the frames move under the playhead.
+- **Take** (the + button) adds the frame at the playhead as a still. With the pencil on, dragging along the lane **paints a run**: that stretch plays as a short clip at the clip's own speed. ▶ plays the clip from the playhead.
+- **The row along the bottom** is the weave in the order it plays. Tap a pick to choose it. **Press and hold, then drag** to move it; the others move aside. A swipe without holding scrolls the row. Drag the **amber edge** of the chosen pick to make it longer: a still becomes a run, a run takes in more frames, a photo stays on screen longer.
+- The two buttons beside the row: new picks go **before** or **after** the chosen one, and tiles are all **the same size** or **as long as they play**.
+- **The chosen pick** (right): **Loop** plays a run over and over, **From here** plays the weave from this pick on, **In clip** shows where it came from on the lane, the bin deletes it (**Undo** in the message brings it back). **Length** steps a run's frames or a still's hold. For a run, the scissors **split it into stills**, one every so many frames; choose whether the stills keep **the player's pace** (hourglass) or **the clip's timing** (film).
+- **Full screen** (top right) plays the weave at the set's picture size. Turn the phone and the picture turns with it, so a portrait weave fills the phone held upright.
+- **Done** makes the stills and runs and goes back to the set. Original is the order of the weave: a first suggestion. Arrange, sort and reverse it as any set; the numbered arrangements keep your changes. **Weave** in that set opens the weave again.
+
+A run and the clip it came from share one file, so runs take no extra room. The weave keeps each clip whole (out of sight), so a run can carry on past its end later. **Send to Mac** carries the clips whole, the stills and photos; the runs arrive on the Mac once the Mac can link a run to its clip.
 
 ## Save and send
 

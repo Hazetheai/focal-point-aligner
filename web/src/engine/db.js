@@ -48,7 +48,10 @@ export const getSet = (id) => tx('sets', 'readonly', (s) => req(s.get(id)))
 export const putSet = (set) => tx('sets', 'readwrite', (s) => req(s.put(set)))
 export const listItems = (setId) => tx('items', 'readonly', (s) => req(s.index('set_id').getAll(setId)))
 export const putItems = (items) => tx('items', 'readwrite', (s) => Promise.all(items.map((it) => req(s.put(it)))))
-export const getFile = (id) => tx('files', 'readonly', (s) => req(s.get(id)))
+/** Where an item's bytes are: its own id, or the item it shares them with (a weave's picks). */
+export const fileKey = (item) => (typeof item === 'string' ? item : item.file_id || item.id)
+/** The original bytes of an item (or of an id). */
+export const getFile = (item) => tx('files', 'readonly', (s) => req(s.get(fileKey(item))))
 export const getThumb = (id) => tx('thumbs', 'readonly', (s) => req(s.get(id)))
 export const putThumb = (id, blob) => tx('thumbs', 'readwrite', (s) => req(s.put(blob, id)))
 
@@ -57,9 +60,23 @@ export const addItem = (item, file, thumb) => tx(['items', 'files', 'thumbs'], '
   req(items.put(item)), req(files.put(file, item.id)), req(thumbs.put(thumb, item.id)),
 ]))
 
-export const deleteItems = (ids) => tx(['items', 'files', 'thumbs'], 'readwrite', (items, files, thumbs) => Promise.all(
-  ids.flatMap((id) => [req(items.delete(id)), req(files.delete(id)), req(thumbs.delete(id))]),
-))
+/** An item that shares another item's bytes (file_id): no file of its own. */
+export const addItemRef = (item, thumb) => tx(['items', 'thumbs'], 'readwrite', (items, thumbs) => Promise.all([
+  req(items.put(item)), thumb ? req(thumbs.put(thumb, item.id)) : null,
+]))
+
+/** Delete items with their thumbnails; a file goes only when no other item still uses it. */
+export const deleteItems = (ids) => tx(['items', 'files', 'thumbs'], 'readwrite', async (items, files, thumbs) => {
+  const gone = new Set(ids)
+  const all = await req(items.getAll())
+  const used = new Set(all.filter((it) => !gone.has(it.id)).map(fileKey))
+  const keys = new Set(all.filter((it) => gone.has(it.id)).map(fileKey))
+  for (const id of ids) keys.add(id) // an item already gone may have left its file
+  return Promise.all([
+    ...ids.flatMap((id) => [req(items.delete(id)), req(thumbs.delete(id))]),
+    ...[...keys].filter((k) => !used.has(k)).map((k) => req(files.delete(k))),
+  ])
+})
 
 export async function deleteSet(id) {
   const items = await listItems(id)

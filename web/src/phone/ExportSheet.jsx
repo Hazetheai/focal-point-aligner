@@ -24,6 +24,8 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
   const places = list.filter((it) => framingOf(it, set) === 'place').length
   const noFocal = list.filter((it) => !hasFocal(it)).length
   const clips = list.filter(isVideo).length
+  const masters = [...items.values()].filter((it) => it.weave_master)
+  const runs = list.filter((it) => it.weave?.kind === 'run').length
   const placeClips = list.filter((it) => isVideo(it) && framingOf(it, set) === 'place').length
   const pictureKinds = [
     [n - clips - (places - placeClips), 'JPEG'],
@@ -184,17 +186,19 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
   const sendToMac = () => run('Packing the set', async (progress) => {
     const folder = folderName(set.name)
     const entries = []
-    for (let i = 0; i < list.length; i += 1) {
-      const blob = await db.getFile(list[i].id)
-      if (blob) entries.push({ name: `${folder}/${list[i].name}`, data: blob, date: new Date(list[i].added || Date.now()) })
-      progress(i + 1, list.length + 1)
+    // A weave's runs share their master clip's file: the master goes in once, the runs as entries.
+    const packed = [...list.filter((it) => it.weave?.kind !== 'run'), ...masters]
+    for (let i = 0; i < packed.length; i += 1) {
+      const blob = await db.getFile(packed[i])
+      if (blob) entries.push({ name: `${folder}/${packed[i].name}`, data: blob, date: new Date(packed[i].added || Date.now()) })
+      progress(i + 1, packed.length + 1)
     }
     const all = [...items.values()]
     entries.push({ name: `${folder}/focal_points.json`, data: jsonText(buildFocalPoints(set, all)) })
     const sidecar = buildMontageSidecar(all)
     if (sidecar) entries.push({ name: `${folder}/montage.json`, data: jsonText(sidecar, true) })
     const zip = await makeZip(entries)
-    progress(list.length + 1, list.length + 1)
+    progress(packed.length + 1, packed.length + 1)
     const file = new File([zip], `${folder}.zip`, { type: 'application/zip' })
     if (alive.current) setReady({ kind: 'mac', file })
   })
@@ -285,6 +289,8 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
         <p className="hint">
           The original photos with their focal points, order and tags, as one zip. AirDrop it to the Mac, then in
           Focal Point Aligner choose <em>Add from phone…</em>
+          {masters.length > 0 && ` The ${masters.length} clip${masters.length === 1 ? '' : 's'} the weave picks from go${masters.length === 1 ? 'es' : ''} along once, set aside.`}
+          {runs > 0 && ` Its ${runs} run${runs === 1 ? '' : 's'} of frames arrive once the Mac's Aligner can link runs to their clip.`}
         </p>
         {ready?.kind === 'mac' ? (
           <button type="button" className="primary wide" onClick={shareReady}>Send {ready.file.name} ({mb(ready.file)})</button>

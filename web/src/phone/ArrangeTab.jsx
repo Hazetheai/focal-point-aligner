@@ -10,7 +10,7 @@ import { Btn, Progress } from './ui.jsx'
 
 const HOLD_MS = 350
 
-export default function ArrangeTab({ set, items, order, index, updateSet, updateItem, onAdd, onPlay, onOpen, showToast }) {
+export default function ArrangeTab({ set, items, order, index, updateSet, updateItem, onAdd, onPlay, onWeave, onOpen, showToast }) {
   const [busy, setBusy] = useState(null)
   const [drag, setDrag] = useState(null) // { id, order }
   const grid = useRef(null)
@@ -122,6 +122,9 @@ export default function ArrangeTab({ set, items, order, index, updateSet, update
         <Btn icon="reverse" label="Reverse the order" pressed={!!set.arrangement_reversed?.[active]}
           onClick={() => updateSet(withReversed)} />
         <span className="toolrow-gap" />
+        {onWeave && (
+          <Btn icon="weave" label={set.weave ? 'Weave: change the picks' : 'Weave: pick frames and runs from the clips into a new set'} onClick={onWeave} />
+        )}
         <Btn icon="add" label="Add photos" onClick={onAdd} />
         <Btn icon="playSequence" label="Play the sequence" className="accent" onClick={onPlay} />
       </div>

@@ -108,6 +108,20 @@ const P = {
   // Discarded items, and bringing one back.
   trash: <path d="M4 5.5h12M8 5.5v-2h4v2M5.5 5.5l1 11h7l1-11" />,
   restore: <path d="M5.5 8.5h7a4 4 0 0 1 0 8H9M8.5 5L5 8.5 8.5 12" />,
+  // Weave (phone): picks from several clips in one row, like comping takes.
+  weave: <g><path d="M2.5 5h6M11.5 5h6M2.5 10h3M8.5 10h9M2.5 15h9M14.5 15h3" /><path d="M8.5 3.5v3M11.5 3.5v3M5.5 8.5v3M11.5 13.5v3" /></g>,
+  take: <g><path d="M3 5.5h14v9H3z" /><path d="M10 8v4M8 10h4" /></g>,
+  scrub: <g><path d="M10 6v11.5" /><path d="M7 2.5h6L10 6z" fill="currentColor" /></g>,
+  paint: <g><path d="M12.5 3.5l4 4-7.5 7.5H5v-4z" /><path d="M3 17.5h14" /></g>,
+  split: <g><circle cx="5" cy="6" r="2.3" /><circle cx="5" cy="14" r="2.3" /><path d="M7 7.2l10 6.8M7 12.8l10-6.8" /></g>,
+  insertBefore: <g><path d="M10 5h7v10h-7z" /><path d="M6 4v12M3 10h3" /></g>,
+  insertAfter: <g><path d="M3 5h7v10H3z" /><path d="M14 4v12M14 10h3" /></g>,
+  sizesEven: <path d="M2.5 6.5h4v7h-4zM8 6.5h4v7H8zM13.5 6.5h4v7h-4z" />,
+  sizesTimed: <path d="M2.5 6.5h2v7h-2zM6 6.5h9v7H6zM16.5 6.5h1v7h-1z" />,
+  clipTiming: <g><path d="M3 4h14v12H3z" /><path d="M6 4v12M14 4v12M3 8h3M3 12h3M14 8h3M14 12h3" /></g>,
+  fullScreen: <path d="M3 7.5V3h4.5M12.5 3H17v4.5M17 12.5V17h-4.5M7.5 17H3v-4.5" />,
+  find: <g><circle cx="8.5" cy="8.5" r="5" /><path d="M12.3 12.3L17 17" /></g>,
+  rotate: <g><path d="M6 2.5h8v15H6z" /><path d="M2.5 10a7.5 7.5 0 0 1 5-7M17.5 10a7.5 7.5 0 0 1-5 7" /></g>,
 }
 
 export function Icon({ name, size = 16, className = '' }) {

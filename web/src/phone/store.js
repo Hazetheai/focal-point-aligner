@@ -6,9 +6,11 @@ import * as db from '../engine/db.js'
 import { canvasBlob, decode, drawFramed } from '../engine/render.js'
 import { uniqueName } from '../engine/focalJson.js'
 import { classifyColor } from '../engine/color.js'
-import { isVideo, itemAt, rangeOf } from '../engine/clip.js'
+import { isVideo, itemAt, rangeOf, withRange } from '../engine/clip.js'
 import { clipReader, defaultRange, isVideoFile, probeClip } from '../engine/videoMedia.js'
 import { placeStills, stemOf as stillStem, stillFields, stillName } from '../engine/stills.js'
+import { copyFields, runFields, runName, weavePlan } from '../engine/weave.js'
+import { normalizeHold } from '../hold.js'
 
 export const SLOTS = ['original', '1', '2', '3', '4', '5', '6']
 export const SLOT_LABEL = (slot) => (slot === 'original' ? 'Original' : slot)
@@ -44,6 +46,17 @@ export function defaultSetName(date = new Date()) {
 }
 
 export const hasFocal = (item) => item?.focal_x != null && item?.focal_y != null
+
+/** A new weave of `source`: a set of its own, made from picks of the source's clips and photos. */
+export function newWeaveSet(source) {
+  return {
+    ...newSet(`Weave · ${source.name}`),
+    target_width: source.target_width,
+    target_height: source.target_height,
+    default_framing: source.default_framing || 'fill',
+    weave: { source: source.id, picks: [], place: 'after', sizes: 'even', every: 6, timing: 'pace' },
+  }
+}
 
 // ------------------------------------------------------------------ arrangements
 
@@ -151,8 +164,8 @@ export function useSet(id) {
     Promise.all([db.getSet(id), db.listItems(id)]).then(([set, items]) => {
       if (!alive || !set) return
       const map = new Map(items.map((it) => [it.id, it]))
-      // Repair: every arrangement lists exactly the set's items.
-      const known = new Set(map.keys())
+      // Repair: every arrangement lists exactly the set's items (a weave's master clips stay out).
+      const known = new Set(items.filter((it) => !it.weave_master).map((it) => it.id))
       const fix = (ids) => {
         const seen = new Set()
         const out = (ids || []).filter((x) => known.has(x) && !seen.has(x) && seen.add(x))
@@ -277,7 +290,40 @@ export function useSet(id) {
     }
   }, [])
 
-  return { set: state?.set, items: state?.items, updateSet, updateItem, addItems, removeItems, insertStills, flush }
+  /** A weave made (makeWeave): new items in, changed ones patched, dropped ones out; Original = the weave. */
+  const applyWeave = useCallback(({ added, patch, drop, order }) => {
+    const gone = new Set(drop)
+    const fresh = added.filter((it) => !it.weave_master).map((it) => it.id)
+    dirty.current.set = true
+    for (const p of patch) dirty.current.items.add(p.id)
+    setState((cur) => {
+      const items = new Map(cur.items)
+      for (const id of drop) items.delete(id)
+      for (const it of added) items.set(it.id, it)
+      for (const p of patch) {
+        const it = items.get(p.id)
+        if (!it) continue
+        const next = p.run ? { ...it, ...withRange(it, { in_frame: p.run[0], out_frame: p.run[1], work_frame: it.work_frame }) } : { ...it, ...p.patch }
+        if (p.patch && p.patch.hold_frames === undefined) delete next.hold_frames
+        items.set(p.id, next)
+      }
+      const arrangements = Object.fromEntries(Object.entries(cur.set.arrangements).map(([k, v]) => {
+        if (k === 'original') return [k, order]
+        const kept = v.filter((id) => !gone.has(id) && items.has(id))
+        return [k, [...kept, ...fresh.filter((id) => !kept.includes(id))]]
+      }))
+      const active = arrangements[cur.set.arrangement_active] ? cur.set.arrangement_active : 'original'
+      const list = arrangements[active]
+      const current = list.includes(cur.set.current_id) ? cur.set.current_id : list[0] ?? null
+      return {
+        set: { ...cur.set, arrangements, arrangement_active: active, order: list, current_id: current, weave: { ...cur.set.weave, picks: null } },
+        items,
+      }
+    })
+    if (drop.length) db.deleteItems(drop)
+  }, [])
+
+  return { set: state?.set, items: state?.items, updateSet, updateItem, addItems, removeItems, insertStills, applyWeave, flush }
 }
 
 // ------------------------------------------------------------------ import
@@ -448,8 +494,10 @@ function retire(p) {
   }).catch(() => {})
 }
 
-const work = new Map() // id -> Promise<ImageBitmap>, most recent last
-export function workBitmap(id) {
+const work = new Map() // file key -> Promise<ImageBitmap>, most recent last
+/** A photo's 2048 px working copy (`item` or its id). Items that share a file share it. */
+export function workBitmap(item) {
+  const id = db.fileKey(item)
   if (work.has(id)) {
     const p = work.get(id)
     work.delete(id)
@@ -466,32 +514,33 @@ export function workBitmap(id) {
   return p
 }
 
-export async function fullBitmap(id) {
-  const blob = await db.getFile(id)
+export async function fullBitmap(item) {
+  const blob = await db.getFile(item)
   if (!blob) throw new Error('The original file is missing')
   return decode(blob)
 }
 
 // ------------------------------------------------------------------ clips
 
-const readers = new Map() // `${id}|${side}` -> Promise<reader>, most recent last
+const readers = new Map() // `${file key}|${side}` -> Promise<reader>, most recent last
+const READERS_MAX = 6
 const queues = new Map() // reader key -> tail promise (one decode at a time per reader)
 
 /** A clip reader at most `side` px (cached: opening a clip parses its whole index). */
 export function readerFor(item, side = WORK_SIDE) {
-  const key = `${item.id}|${side}`
+  const key = `${db.fileKey(item)}|${side}`
   if (readers.has(key)) {
     const p = readers.get(key)
     readers.delete(key)
     readers.set(key, p)
     return p
   }
-  const p = db.getFile(item.id).then((blob) => {
+  const p = db.getFile(item).then((blob) => {
     if (!blob) throw new Error('The clip file is missing')
     return clipReader(blob, item.frame_times, { maxSide: side })
   })
   readers.set(key, p)
-  while (readers.size > 4) {
+  while (readers.size > READERS_MAX) {
     const [k, old] = readers.entries().next().value
     readers.delete(k)
     old.then((r) => r.close()).catch(() => {})
@@ -506,12 +555,13 @@ function onReader(key, job) {
   return run
 }
 
-const frames = new Map() // `${id}@${frame}|${side}` -> Promise<ImageBitmap>
+const frames = new Map() // `${file key}@${frame}|${side}` -> Promise<ImageBitmap>
 /** Frame n of a clip as an ImageBitmap (an own copy: the reader reuses its canvases). */
 export function frameBitmap(item, frame, side = WORK_SIDE) {
-  const key = `${item.id}@${frame}|${side}`
+  const file = db.fileKey(item)
+  const key = `${file}@${frame}|${side}`
   if (frames.has(key)) return frames.get(key)
-  const p = readerFor(item, side).then((r) => onReader(`${item.id}|${side}`, async () => {
+  const p = readerFor(item, side).then((r) => onReader(`${file}|${side}`, async () => {
     const c = await r.frameAt(frame)
     return c ? createImageBitmap(c) : null
   }))
@@ -527,12 +577,12 @@ export function frameBitmap(item, frame, side = WORK_SIDE) {
 
 /** The picture an item shows: a photo's working copy, or a clip's playhead frame. */
 export function mediaBitmap(item, side = WORK_SIDE) {
-  return isVideo(item) ? frameBitmap(item, rangeOf(item).work, side) : workBitmap(item.id)
+  return isVideo(item) ? frameBitmap(item, rangeOf(item).work, side) : workBitmap(item)
 }
 
 /** Full-resolution picture for exports (a clip: its playhead frame at full size). */
 export function fullMedia(item) {
-  return isVideo(item) ? frameBitmap(item, rangeOf(item).work, 1 << 14) : fullBitmap(item.id)
+  return isVideo(item) ? frameBitmap(item, rangeOf(item).work, 1 << 14) : fullBitmap(item)
 }
 
 /** The item as shown (a clip: focal / scale / place at its playhead). */
@@ -673,7 +723,7 @@ export async function stillsStorageProblem(clip, total) {
  * items with the clip's fields at that frame. They are not in the set yet; on a failure or
  * Cancel (`cancel.on`) the ones made are deleted again.
  */
-export async function makeStills(clip, set, plan, takenNames, onProgress, cancel = { on: false }) {
+export async function makeStills(clip, set, plan, takenNames, onProgress, cancel = { on: false }, { ids, extra } = {}) {
   const side = 1 << 14
   const taken = new Set(takenNames)
   const stem = stillStem(clip.name)
@@ -688,7 +738,7 @@ export async function makeStills(clip, set, plan, takenNames, onProgress, cancel
   let done = 0
   try {
     const reader = await readerFor(clip, side)
-    await onReader(`${clip.id}|${side}`, async () => {
+    await onReader(`${db.fileKey(clip)}|${side}`, async () => {
       for await (const [n, canvas] of reader.frames(lo, hi)) {
         if (cancel.on) throw new Error('Cancelled')
         const ks = wanted.get(n)
@@ -700,11 +750,12 @@ export async function makeStills(clip, set, plan, takenNames, onProgress, cancel
         for (const k of ks) {
           const p = plan.plan[k]
           const item = {
-            id: db.newId(),
+            id: ids?.[k] || db.newId(),
             set_id: clip.set_id,
             name: names[k],
             type: 'image/jpeg',
             ...stillFields(clip, set, p.frame, p.hold, canvas.width, canvas.height),
+            ...(extra ? extra(k) : {}),
             added: Date.now(),
           }
           await db.addItem(item, blob, thumb)
@@ -722,4 +773,83 @@ export async function makeStills(clip, set, plan, takenNames, onProgress, cancel
     throw e
   }
   return out
+}
+
+// ------------------------------------------------------------------ weave
+
+/**
+ * Make what a weave's picks need (see engine/weave.js weavePlan): masters, stills (JPEG, read
+ * once per clip), runs and singles (sharing their source's file). Nothing joins the set here;
+ * on a failure or Cancel what was made is deleted again. Returns what useSet.applyWeave takes.
+ */
+export async function makeWeave(set, picks, items, sources, onProgress, cancel = { on: false }) {
+  const plan = weavePlan(picks, items, sources, db.newId)
+  const dropped = new Set(plan.drop)
+  const taken = new Set([...items.values()].filter((it) => !dropped.has(it.id)).map((it) => it.name))
+  const { stills, runs, singles, masters } = plan.make
+  const total = stills.length + runs.length + singles.length + masters.length
+  const added = []
+  let done = 0
+  const step = (n = 1) => { done += n; onProgress?.(done, total) }
+  const check = () => { if (cancel.on) throw new Error('Cancelled') }
+  const masterName = new Map()
+  for (const it of items.values()) if (it.weave_master && !dropped.has(it.id)) masterName.set(it.weave.src, it.name)
+  try {
+    for (const srcId of masters) {
+      check()
+      const clip = sources(srcId)
+      const item = {
+        ...copyFields(clip), id: db.newId(), set_id: set.id, name: uniqueName(clip.name, taken), file_id: db.fileKey(clip),
+        weave_master: true, weave: { kind: 'master', src: srcId }, added: Date.now(),
+      }
+      taken.add(item.name)
+      await db.addItemRef(item, await db.getThumb(clip.id))
+      added.push(item)
+      masterName.set(srcId, item.name)
+      step()
+    }
+    const bySrc = new Map()
+    for (const p of stills) bySrc.set(p.src, [...(bySrc.get(p.src) || []), p])
+    for (const [srcId, ps] of bySrc) {
+      check()
+      const clip = { ...sources(srcId), set_id: set.id, name: masterName.get(srcId) }
+      const before = done
+      const out = await makeStills(clip, set, { plan: ps.map((p) => ({ frame: p.a, hold: normalizeHold(p.hold) })), total: ps.length },
+        [...taken], (d) => onProgress?.(before + d, total), cancel,
+        { ids: ps.map((p) => p.id), extra: (k) => ({ weave: { kind: 'still', src: srcId, a: ps[k].a } }) })
+      for (const it of out) { taken.add(it.name); added.push(it) }
+      done = before + ps.length
+    }
+    for (const p of runs) {
+      check()
+      const clip = sources(p.src)
+      const master = masterName.get(p.src)
+      const item = {
+        ...runFields(clip, p.a, p.b), id: p.id, set_id: set.id, name: runName(master, p.a, taken), file_id: db.fileKey(clip),
+        from_clip: master, weave: { kind: 'run', src: p.src }, added: Date.now(),
+      }
+      const bmp = await frameBitmap(item, p.a, THUMB_SIDE).catch(() => null)
+      await db.addItemRef(item, bmp ? await thumbFrom(bmp) : await db.getThumb(clip.id))
+      added.push(item)
+      step()
+    }
+    for (const p of singles) {
+      check()
+      const photo = sources(p.src)
+      const item = {
+        ...copyFields(photo), id: p.id, set_id: set.id, name: uniqueName(photo.name, taken), file_id: db.fileKey(photo),
+        weave: { kind: 'single', src: p.src }, added: Date.now(),
+      }
+      const hold = normalizeHold(p.hold)
+      if (hold) item.hold_frames = hold
+      taken.add(item.name)
+      await db.addItemRef(item, await db.getThumb(photo.id))
+      added.push(item)
+      step()
+    }
+  } catch (e) {
+    if (added.length) await db.deleteItems(added.map((it) => it.id))
+    throw e
+  }
+  return { added, patch: plan.patch, drop: plan.drop, order: plan.order }
 }

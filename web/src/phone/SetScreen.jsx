@@ -8,7 +8,10 @@ import Player from './Player.jsx'
 import PreviewTab from './PreviewTab.jsx'
 import SizeSheet from './SizeSheet.jsx'
 import StillsSheet from './StillsSheet.jsx'
-import { hasFocal, importFiles, makeStills, mediaBitmap, stillsStorageProblem, useSet } from './store.js'
+import WeaveScreen from './WeaveScreen.jsx'
+import * as db from '../engine/db.js'
+import { isVideo } from '../engine/clip.js'
+import { hasFocal, importFiles, makeStills, mediaBitmap, newWeaveSet, stillsStorageProblem, useSet } from './store.js'
 import { STILLS_MAX, stillPlan, wholeTrim } from '../engine/stills.js'
 import { Btn, Progress, Toast } from './ui.jsx'
 import { useToast } from './useToast.js'
@@ -19,9 +22,13 @@ const TABS = [
   { id: 'arrange', label: 'Arrange', icon: 'slot', title: 'Arrange: order, sort by colour, play' },
 ]
 
-export default function SetScreen({ setId, onClose }) {
+const WEAVE_KEY = 'fpa-phone-weave' // the weave set whose Weave screen is open
+
+export default function SetScreen({ setId, onClose, onOpenSet }) {
   const s = useSet(setId)
-  const { set, items, updateSet, updateItem, addItems, removeItems, insertStills, flush } = s
+  const { set, items, updateSet, updateItem, addItems, removeItems, insertStills, applyWeave, flush } = s
+  const [weaving, setWeaving] = useState(() => sessionStorage.getItem(WEAVE_KEY) === setId)
+  const weaveChecked = useRef(false)
   const [tab, setTab] = useState(() => sessionStorage.getItem('fpa-phone-tab') || 'focal')
   const [sheet, setSheet] = useState(null) // 'size' | 'export'
   const [stillsFor, setStillsFor] = useState(null) // {clip, head}: the Stills sheet
@@ -32,6 +39,26 @@ export default function SetScreen({ setId, onClose }) {
   const pick = useRef(null)
 
   useEffect(() => { sessionStorage.setItem('fpa-phone-tab', tab) }, [tab])
+  useEffect(() => {
+    if (weaving) sessionStorage.setItem(WEAVE_KEY, setId)
+    else if (sessionStorage.getItem(WEAVE_KEY) === setId) sessionStorage.removeItem(WEAVE_KEY)
+  }, [weaving, setId])
+  // A weave left before Done opens again where it was.
+  useEffect(() => {
+    if (!set || weaveChecked.current) return
+    weaveChecked.current = true
+    if (set.weave?.picks?.length) setWeaving(true)
+  }, [set])
+
+  /** Weave: in a weave set, its screen; elsewhere a new weave set from this one. */
+  const startWeave = async () => {
+    if (set.weave) { setWeaving(true); return }
+    await flush()
+    const ws = newWeaveSet(set)
+    await db.putSet(ws)
+    sessionStorage.setItem(WEAVE_KEY, ws.id)
+    onOpenSet(ws.id)
+  }
 
   const order = useMemo(() => set?.order || [], [set?.order])
   const index = Math.max(0, order.indexOf(set?.current_id))
@@ -105,6 +132,16 @@ export default function SetScreen({ setId, onClose }) {
 
   if (!set || !items) return <div className="app"><div className="loading">Opening…</div></div>
 
+  if (weaving && set.weave) {
+    return (
+      <>
+        <WeaveScreen set={set} items={items} updateSet={updateSet} applyWeave={applyWeave} showToast={showToast}
+          onClose={() => { setWeaving(false); setTab('arrange') }} />
+        <Toast toast={toast} />
+      </>
+    )
+  }
+
   const focalCount = order.filter((id) => hasFocal(items.get(id))).length
   const props = { set, items, order, index, current, go, updateSet, updateItem, showToast }
 
@@ -138,8 +175,12 @@ export default function SetScreen({ setId, onClose }) {
       <main className="content">
         {!order.length ? (
           <div className="empty">
-            <p>This set has no photos.</p>
-            <button type="button" className="primary" onClick={() => pick.current.click()}><Icon name="add" /> Add photos or clips</button>
+            <p>{set.weave ? 'This weave has no picks yet.' : 'This set has no photos.'}</p>
+            {set.weave ? (
+              <button type="button" className="primary" onClick={startWeave}><Icon name="weave" /> Open the weave</button>
+            ) : (
+              <button type="button" className="primary" onClick={() => pick.current.click()}><Icon name="add" /> Add photos or clips</button>
+            )}
           </div>
         ) : tab === 'focal' ? (
           <FocalTab {...props} onRemove={remove}
@@ -149,6 +190,7 @@ export default function SetScreen({ setId, onClose }) {
           <PreviewTab {...props} />
         ) : (
           <ArrangeTab {...props} onAdd={() => pick.current.click()} onPlay={() => setPlaying(true)}
+            onWeave={set.weave || order.some((id) => isVideo(items.get(id))) ? startWeave : null}
             onOpen={(id) => { updateSet((st) => ({ ...st, current_id: id })); setTab('focal') }} />
         )}
       </main>

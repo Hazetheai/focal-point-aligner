@@ -40,7 +40,7 @@ export function useFrame(item, n) {
   useEffect(() => {
     let alive = true
     if (!key) return undefined
-    const p = video ? frameBitmap(item, n) : workBitmap(item.id)
+    const p = video ? frameBitmap(item, n) : workBitmap(item)
     p.then((b) => {
       if (!alive || !b || !b.width) return // a closed bitmap has no size
       // Hold the new one before letting go of the old, in the same step as showing it.

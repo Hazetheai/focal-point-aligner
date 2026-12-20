@@ -44,6 +44,7 @@ export function entryFor(item, timestamp = new Date().toISOString()) {
   }
   if (hold) entry.hold_frames = hold
   if (origin) Object.assign(entry, { from_clip: item.from_clip, from_frame: item.from_frame }) // a still from a clip
+  if (video && item.from_clip) entry.from_clip = item.from_clip // a run of a weave: frames of that master clip
   if (video) {
     // Like the desktop's video entry (Montage reads these too).
     const n = Math.max(1, item.frame_count || 1)
@@ -87,6 +88,15 @@ export function buildFocalPoints(set, items) {
     const item = byId.get(id)
     const entry = item && entryFor(item, stamp)
     if (entry) data[item.name] = entry
+  }
+  // A weave's master clips: in the set, out of the order (there for Montage to let them run on).
+  const masters = items.filter((it) => it.weave_master)
+  if (masters.length) {
+    data.discarded = masters.map((it) => it.name)
+    for (const it of masters) {
+      const entry = entryFor(it, stamp)
+      if (entry) data[it.name] = entry
+    }
   }
   const arrangements = {}
   for (const [slot, ids] of Object.entries(set.arrangements || {})) {

@@ -17,7 +17,7 @@ export default function PhoneApp() {
     if (id) sessionStorage.setItem('fpa-phone-open', id)
     else sessionStorage.removeItem('fpa-phone-open')
   }, [])
-  if (openId) return <SetScreen key={openId} setId={openId} onClose={() => open(null)} />
+  if (openId) return <SetScreen key={openId} setId={openId} onClose={() => open(null)} onOpenSet={open} />
   return <Home onOpen={open} />
 }
 
@@ -34,7 +34,7 @@ function Home({ onOpen }) {
     setSets(list)
     const out = {}
     for (const s of list) {
-      const items = await db.listItems(s.id)
+      const items = (await db.listItems(s.id)).filter((it) => !it.weave_master)
       const first = s.arrangements?.[s.arrangement_active]?.[0] || items[0]?.id
       out[s.id] = { count: items.length, focal: items.filter(hasFocal).length, cover: first ? await thumbUrl(first) : null }
     }
@@ -99,7 +99,7 @@ function Home({ onOpen }) {
                   <span className="set-text">
                     <span className="set-name">{s.name}</span>
                     <span className="set-meta">
-                      {st ? `${st.count} photo${st.count === 1 ? '' : 's'} · ${st.focal}/${st.count} focal` : '…'}
+                      {s.weave && 'Weave · '}{st ? `${st.count} photo${st.count === 1 ? '' : 's'} · ${st.focal}/${st.count} focal` : '…'}
                       {' · '}{s.target_width}×{s.target_height}
                     </span>
                   </span>

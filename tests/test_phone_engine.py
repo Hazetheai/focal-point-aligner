@@ -416,3 +416,88 @@ console.log(JSON.stringify({ focal: f.buildFocalPoints(s2, items), sidecar: f.bu
     # Without Keep the clip's timing: no hold, so the player's pace decides.
     assert set(out["plainHolds"]) == {None} and "hold_frames" not in out["plainFields"]
     assert fps > 0
+
+
+# ---------------------------------------------------------------- weave (phone)
+
+def test_weave_plan_and_run_rules():
+    """weave.js: what Done makes / keeps / drops, a changed pick made again under a new id, a
+    run's keyframes = the clip's look at its ends, a split keeps the clip's timing like stillHolds."""
+    out = run_node("""
+const clip = { id: 'c', name: 'walk.mp4', media_kind: 'video', width: 160, height: 120, fps: 30, frame_count: 300,
+  frame_times: Array.from({ length: 300 }, (_, i) => i / 30), in_frame: 0, out_frame: 299, work_frame: 150, crop_scale: 1,
+  keyframes: [{ frame: 0, focal_x: 0, focal_y: 0, crop_scale: 1, ease: 'linear' }, { frame: 100, focal_x: 100, focal_y: 50, crop_scale: 2, ease: 'linear' }] };
+const photo = { id: 'p', name: 'door.jpg', width: 400, height: 300 };
+const sources = (id) => ({ c: clip, p: photo }[id] || null);
+let n = 0;
+const newId = () => `new${++n}`;
+const picks = [
+  { id: 's1', kind: 'still', src: 'c', a: 10, b: 10, hold: null },
+  { id: 'r1', kind: 'run', src: 'c', a: 20, b: 60, hold: null },
+  { id: 'x1', kind: 'single', src: 'p', a: 0, b: 0, hold: 45 },
+];
+const first = w.weavePlan(picks, new Map(), sources, newId);
+// After making: items carry `weave`; then the still is painted out into a run, the run trimmed, the photo dropped.
+const items = new Map([
+  ['s1', { id: 's1', weave: { kind: 'still', src: 'c', a: 10 } }],
+  ['r1', { id: 'r1', media_kind: 'video', frame_count: 300, in_frame: 20, out_frame: 60, weave: { kind: 'run', src: 'c' } }],
+  ['x1', { id: 'x1', weave: { kind: 'single', src: 'p' }, hold_frames: 45 }],
+  ['m1', { id: 'm1', weave_master: true, weave: { kind: 'master', src: 'c' } }],
+]);
+const again = w.weavePlan([{ ...picks[0], kind: 'run', b: 14 }, { ...picks[1], b: 50 }], items, sources, newId);
+const derived = w.picksFromItems(['s1', 'r1', 'x1', 'm1'], items);
+const run = w.runFields(clip, 50, 150);
+const split = w.splitRun({ id: 'r', kind: 'run', src: 'c', a: 20, b: 50 }, clip, 12, true, newId);
+console.log(JSON.stringify({ first, again, derived, kfs: run.keyframes, split, ticks: w.pickTicks(picks[1], clip, 30),
+  hold: s.stillHolds({ from: 20, to: 50, every: 12 }, [20, 32, 44], 30), name: w.runName('walk.mp4', 20, new Set(['walk__run00020.mp4'])) }));
+""", "w=weave.js", "s=stills.js")
+    first = out["first"]
+    assert [p["id"] for p in first["make"]["stills"]] == ["s1"] and [p["id"] for p in first["make"]["runs"]] == ["r1"]
+    assert first["make"]["masters"] == ["c"] and first["order"] == ["s1", "r1", "x1"] and first["drop"] == []
+    again = out["again"]
+    new_id = again["ids"]["s1"]
+    assert [p["id"] for p in again["make"]["runs"]] == [new_id] and again["order"] == [new_id, "r1"]
+    assert again["patch"] == [{"id": "r1", "run": [20, 50]}]
+    assert sorted(again["drop"]) == ["s1", "x1"] and again["make"]["masters"] == []  # the master stays
+    assert [(p["id"], p["kind"], p["a"], p["b"], p["hold"]) for p in out["derived"]] == [
+        ("s1", "still", 10, 10, None), ("r1", "run", 20, 60, None), ("x1", "single", 0, 0, 45)]
+    kfs = out["kfs"]
+    assert [k["frame"] for k in kfs] == [50, 100, 150]
+    assert kfs[0]["focal_x"] == pytest.approx(50) and kfs[0]["crop_scale"] == pytest.approx(1.5)
+    assert kfs[2]["focal_x"] == pytest.approx(100)
+    assert [p["a"] for p in out["split"]] == [20, 32, 44] and [p["hold"] for p in out["split"]] == out["hold"]
+    assert out["ticks"] == round(41 / 30 * 60)
+    assert out["name"] == "walk__run00020_2.mp4"
+
+
+def test_phone_weave_loads_in_core(tmp_path):
+    """A weave sent to the Mac: stills and photos load in the weave's order, the master clip is
+    set aside (discarded, its entry kept), a run without a file of its own is left out until
+    the desktop can link it to the master."""
+    folder = tmp_path / "Weave"
+    folder.mkdir()
+    _vfr_clip(folder / "walk.mp4")
+    data = run_node("""
+const clip = { id: 'c', name: 'walk.mp4', media_kind: 'video', width: 160, height: 120, fps: 8.333, frame_count: 80,
+  in_frame: 0, out_frame: 79, work_frame: 40, keyframes: [], crop_scale: 1 };
+const master = { ...w.copyFields(clip), id: 'm', name: 'walk.mp4', weave_master: true, weave: { kind: 'master', src: 'c' } };
+const st = { id: 's', name: 'walk__f00010.jpg', width: 160, height: 120, focal_x: 80, focal_y: 60, from_clip: 'walk.mp4', from_frame: 10, thread: 'walk' };
+const run = { ...w.runFields(clip, 20, 40), id: 'r', name: 'walk__run00020.mp4', from_clip: 'walk.mp4', weave: { kind: 'run', src: 'c' } };
+const ph = { id: 'p', name: 'door.jpg', width: 160, height: 120, hold_frames: 30 };
+const set = { target_width: 160, target_height: 120, order: ['s', 'r', 'p'], arrangements: { original: ['s', 'r', 'p'] }, arrangement_active: 'original' };
+console.log(JSON.stringify(f.buildFocalPoints(set, [master, st, run, ph])));
+""", "f=focalJson.js", "w=weave.js")
+    assert data["discarded"] == ["walk.mp4"] and data["walk.mp4"]["media_kind"] == "video"
+    assert data["walk__run00020.mp4"]["from_clip"] == "walk.mp4"
+    assert (data["walk__run00020.mp4"]["in_frame"], data["walk__run00020.mp4"]["out_frame"]) == (20, 40)
+    for name in ("walk__f00010.jpg", "door.jpg"):
+        cv2.imwrite(str(folder / name), np.full((120, 160, 3), 90, np.uint8))
+    # As Add from phone opens it: state kept apart from the media, so a discard is by name.
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "focal_points.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
+    core = FocalPointAlignerCore({"input_folder": str(folder), "state_folder": str(state),
+                                  "output_folder": str(tmp_path / "out"), "target_width": 160, "target_height": 120})
+    assert [p.name for p in core.image_files] == ["walk__f00010.jpg", "door.jpg"]
+    assert "walk.mp4" in core.discarded
+    assert core.hold_of(1) == 30

@@ -8,17 +8,42 @@ import { lookKey, mediaBitmap, readerFor, shownItem } from './store.js'
 import { Btn } from './ui.jsx'
 import { PACES, holdMs, readPace, writePace } from '../hold.js'
 
-export default function Player({ set, items, start, onClose }) {
+// A clip plays its trim; a weave's still not made yet is a one-frame clip that holds like a picture.
+const playsClip = (item) => isVideo(item) && !item.still
+
+/** The window's size, kept current when the phone turns. */
+function useViewport() {
+  const [vp, setVp] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }))
+  useEffect(() => {
+    const fn = () => setVp({ w: window.innerWidth, h: window.innerHeight })
+    window.addEventListener('resize', fn)
+    window.addEventListener('orientationchange', fn)
+    return () => { window.removeEventListener('resize', fn); window.removeEventListener('orientationchange', fn) }
+  }, [])
+  return vp
+}
+
+export default function Player({ set, items, start, onClose, title = 'Play the sequence' }) {
   const order = set.order
   const [pos, setPos] = useState(start)
   const [playing, setPlaying] = useState(true)
   const [pace, setPace] = useState(readPace)
   const [urls, setUrls] = useState({})
   const made = useRef(new Map())
+  const vp = useViewport()
+  const bar = useRef(null)
+  const [barH, setBarH] = useState(0)
+  useEffect(() => { if (bar.current) setBarH(bar.current.offsetHeight) }, [vp])
 
-  const w = Math.min(window.innerWidth, window.innerHeight * (set.target_width / set.target_height))
-  const h = w * (set.target_height / set.target_width)
+  const aspect = set.target_width / set.target_height
+  // Shown as large as fits above the bar, upright or sideways: a portrait set fills an upright phone.
+  const w = Math.min(vp.w, Math.max(1, vp.h - barH) * aspect)
+  const h = w / aspect
   const dpr = Math.min(2, window.devicePixelRatio || 1)
+  // Pictures are made once, big enough for either way the phone is held.
+  const long = Math.max(window.screen?.width || vp.w, window.screen?.height || vp.h, vp.w, vp.h)
+  const rw = aspect >= 1 ? long : long * aspect
+  const rh = rw / aspect
 
   // Render nearest first, two at a time.
   useEffect(() => {
@@ -34,8 +59,8 @@ export default function Player({ set, items, start, onClose }) {
         const bmp = await mediaBitmap(item).catch(() => null)
         if (!alive || !bmp) continue
         const c = document.createElement('canvas')
-        c.width = Math.round(w * dpr)
-        c.height = Math.round(h * dpr)
+        c.width = Math.round(rw * dpr)
+        c.height = Math.round(rh * dpr)
         drawFramed(c.getContext('2d'), bmp, shownItem(item), set, set.target_width, set.target_height, c.width, c.height)
         const url = URL.createObjectURL(await canvasBlob(c, 'image/jpeg', 0.88))
         made.current.set(key, url)
@@ -57,7 +82,7 @@ export default function Player({ set, items, start, onClose }) {
   const ready = !!urls[order[pos]]
   const clip = useRef(null)
   const posItem = items.get(order[pos])
-  const clipOn = playing && isVideo(posItem)
+  const clipOn = playing && playsClip(posItem)
   // A clip plays its trim on a canvas over the still, then the sequence goes on.
   useEffect(() => {
     if (!clipOn) return undefined
@@ -69,8 +94,8 @@ export default function Player({ set, items, start, onClose }) {
       const times = item.frame_times
       const c = clip.current
       if (!c) return
-      c.width = Math.round(w * dpr)
-      c.height = Math.round(h * dpr)
+      c.width = Math.round(rw * dpr)
+      c.height = Math.round(rh * dpr)
       const ctx = c.getContext('2d')
       const t0 = performance.now()
       for await (const [n, frame] of reader.frames(inF, outF)) {
@@ -88,7 +113,7 @@ export default function Player({ set, items, start, onClose }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clipOn, pos])
   useEffect(() => {
-    if (!playing || !ready || order.length < 2 || isVideo(posItem)) return undefined
+    if (!playing || !ready || order.length < 2 || playsClip(posItem)) return undefined
     // A photo's own length, else the pace.
     const t = setTimeout(() => setPos((p) => (p + 1) % order.length), holdMs(items.get(order[pos]), pace))
     return () => clearTimeout(t)
@@ -97,7 +122,7 @@ export default function Player({ set, items, start, onClose }) {
   const step = (d) => { setPlaying(false); setPos((p) => (p + d + order.length) % order.length) }
 
   return (
-    <div className="player" role="dialog" aria-label="Play the sequence">
+    <div className="player" role="dialog" aria-label={title}>
       <div className="player-stage" onClick={() => setPlaying((p) => !p)}
         aria-label={playing ? 'Pause' : 'Play'} title={playing ? 'Tap to pause' : 'Tap to play'}>
         <div className="player-frame checker" style={{ width: w, height: h }}>
@@ -105,7 +130,7 @@ export default function Player({ set, items, start, onClose }) {
           {clipOn && <canvas ref={clip} className="player-clip" style={{ width: w, height: h }} />}
         </div>
       </div>
-      <div className="player-bar">
+      <div className="player-bar" ref={bar}>
         <Btn icon="close" label="Close the player" onClick={() => onClose(pos)} />
         <Btn icon="left" label="Previous picture" onClick={() => step(-1)} />
         <Btn icon={playing ? 'pause' : 'play'} label={playing ? 'Pause' : 'Play'} className="accent" onClick={() => setPlaying((p) => !p)} />
