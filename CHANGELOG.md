@@ -12,6 +12,9 @@ What changed for the person who uses the Focal Point Aligner, newest first.
   the new pick slides under Take so you can drag its edge straight away. After a Take the playhead sits just past it,
   so the next selection carries on from there. The preview is bigger, the pick panel tidier, and **Split into 4
   stills** says what it does.
+- Phone Weave: leave it any time (the arrow at the top left, also when the phone is upright); the picks wait for you.
+  Weave sets carry a badge and say which set they came from. The two buttons by the row are now one-tap switches. Tap
+  a pick in the row to slip it to another part of its clip, or trim its ends, right on the lane.
 - Phone: **Play** in Arrange turns with the phone, so portrait pictures fill the screen held upright.
 - Stills play at the player's pace (6f, 12f, ½ s…) like any picture. Before, each still kept the length of its step in
   the clip, so stills taken every 120 frames stayed about 4 seconds whatever pace you chose. Tick **Keep the clip's

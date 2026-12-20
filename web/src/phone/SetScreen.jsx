@@ -28,7 +28,6 @@ export default function SetScreen({ setId, onClose, onOpenSet }) {
   const s = useSet(setId)
   const { set, items, updateSet, updateItem, addItems, removeItems, insertStills, applyWeave, flush } = s
   const [weaving, setWeaving] = useState(() => sessionStorage.getItem(WEAVE_KEY) === setId)
-  const weaveChecked = useRef(false)
   const [tab, setTab] = useState(() => sessionStorage.getItem('fpa-phone-tab') || 'focal')
   const [sheet, setSheet] = useState(null) // 'size' | 'export'
   const [stillsFor, setStillsFor] = useState(null) // {clip, head}: the Stills sheet
@@ -43,13 +42,6 @@ export default function SetScreen({ setId, onClose, onOpenSet }) {
     if (weaving) sessionStorage.setItem(WEAVE_KEY, setId)
     else if (sessionStorage.getItem(WEAVE_KEY) === setId) sessionStorage.removeItem(WEAVE_KEY)
   }, [weaving, setId])
-  // A weave left before Done opens again where it was.
-  useEffect(() => {
-    if (!set || weaveChecked.current) return
-    weaveChecked.current = true
-    if (set.weave?.picks?.length) setWeaving(true)
-  }, [set])
-
   /** Weave: in a weave set, its screen; elsewhere a new weave set from this one. */
   const startWeave = async () => {
     if (set.weave) { setWeaving(true); return }
@@ -136,7 +128,7 @@ export default function SetScreen({ setId, onClose, onOpenSet }) {
     return (
       <>
         <WeaveScreen set={set} items={items} updateSet={updateSet} applyWeave={applyWeave} showToast={showToast}
-          onClose={() => { setWeaving(false); setTab('arrange') }} />
+          onClose={(made) => { setWeaving(false); if (made) setTab('arrange') }} />
         <Toast toast={toast} />
       </>
     )
@@ -159,7 +151,10 @@ export default function SetScreen({ setId, onClose, onOpenSet }) {
           <button type="button" className="topbar-title as-button" title="Rename the set" aria-label={`Set name: ${set.name}. Tap to rename`}
             onClick={() => setRenaming(true)}>
             {set.name}
-            <span className="topbar-sub">{focalCount}/{order.length} focal</span>
+            <span className="topbar-sub">
+              {set.weave ? `Weave of ${set.weave.source_name || 'another set'} · ` : ''}
+              {set.weave?.picks && order.length ? 'changes not made yet' : `${focalCount}/${order.length} focal`}
+            </span>
           </button>
         )}
         <div className="topbar-side end">
@@ -175,7 +170,9 @@ export default function SetScreen({ setId, onClose, onOpenSet }) {
       <main className="content">
         {!order.length ? (
           <div className="empty">
-            <p>{set.weave ? 'This weave has no picks yet.' : 'This set has no photos.'}</p>
+            <p>{!set.weave ? 'This set has no photos.' : set.weave.picks?.length
+              ? `A weave of ${set.weave.source_name || 'another set'} with ${set.weave.picks.length} pick${set.weave.picks.length === 1 ? '' : 's'}, not made yet. Done in the weave makes its pictures and clips here.`
+              : `A weave of ${set.weave.source_name || 'another set'}, with no picks yet.`}</p>
             {set.weave ? (
               <button type="button" className="primary" onClick={startWeave}><Icon name="weave" /> Open the weave</button>
             ) : (

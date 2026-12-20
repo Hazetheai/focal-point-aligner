@@ -25,6 +25,7 @@ const ZOOMS = [1, 2, 4, 8, 16, 32, 64, 128]
 const STRIP_TILE = 32
 const HOLD_MS = 350
 const HEAD_GRAB = 16
+const SLIP_GRAB = 14
 const paceFramesOf = (pace) => Math.max(1, Math.round((pace.ms * HOLD_FPS) / 1000))
 
 function tc(seconds) {
@@ -112,6 +113,7 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
   const [paint, setPaint] = useState(null) // {from, to} while painting a run on the strip
   const [range, setRange] = useState(null) // {src, a, b}: the painted selection, waiting for Take
   const [reveal, setReveal] = useState(null) // {id}: scroll Result so this pick sits under Take
+  const [slipId, setSlipId] = useState(null) // a pick tapped in Result: its box on the lane slips and trims
   const takeRef = useRef(null)
   const [full, setFull] = useState(false)
   const [busy, setBusy] = useState(null)
@@ -167,6 +169,7 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
     setPicks((ps) => [...ps.slice(0, at), p, ...ps.slice(at)])
     setSel(at)
     setReveal({ id: p.id })
+    setSlipId(null)
   }
   // Take: the painted selection as a run, else the frame under the playhead. Then the playhead
   // sits on the frame after it, wherever it was, so the next selection carries on from there.
@@ -198,6 +201,7 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
     setSel(i)
     const p = picks[i]
     if (!p) return
+    setSlipId(isClipPick(p) ? p.id : null)
     if (isClipPick(p)) {
       setActive(p.src)
       setHead(p.src, p.a)
@@ -300,7 +304,7 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
       const out = await makeWeave(set, picks, items, sources, (d, t) => setBusy((b) => (b ? { ...b, done: d, total: t } : b)), cancel)
       applyWeave(out)
       setBusy(null)
-      onClose()
+      onClose(true)
     } catch (e) {
       setBusy(null)
       showToast(e.message === 'Cancelled' ? 'Stopped; the weave is as it was' : `The weave was not made: ${e.message}`)
@@ -330,9 +334,15 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
   }
 
   const summary = loaded ? weaveSummary(picks, sources, paceFrames) : '…'
+  const leaveLabel = 'Leave the weave: your picks are kept, and Weave brings you back'
+  const leave = async () => { await halt(); onClose(false) }
   const header = (
     <header className="wv-head">
-      <h1 className="wv-title">Weave <span className="wv-sub">{summary}</span></h1>
+      <Btn icon="left" label={leaveLabel} onClick={leave} />
+      <h1 className="wv-title">
+        <span className="wv-name">Weave of {source?.name || set.weave.source_name || 'a deleted set'}</span>
+        <span className="wv-sub">{summary}</span>
+      </h1>
       <Btn icon="fullScreen" label="Play the weave full screen (turn the phone to match the picture)" disabled={!picks.length}
         onClick={async () => { await halt(); setFull(true) }} />
       <button type="button" className="primary wv-done" title="Make the weave's pictures and clips, then go back to the set"
@@ -350,6 +360,9 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
           <Icon name="rotate" size={48} />
           <p>Turn the phone sideways to weave.</p>
           <p className="hint">Full screen plays the weave upright too, so a portrait picture fills the screen.</p>
+          <button type="button" className="secondary" title={leaveLabel} aria-label={leaveLabel} onClick={leave}>
+            <Icon name="left" size={20} /> Leave the weave
+          </button>
         </div>
         {busy && <Progress {...busy} />}
       </div>
@@ -362,7 +375,7 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
       <div className="wv-body">
         <Library lib={lib} setLib={setLib} library={library} active={view ? null : active} colorOf={colorOf} picks={picks} loaded={loaded}
           source={source} place={opts.place}
-          onOpen={(id) => { halt(); setActive(id); setView(null); setZoom(0) }} onSingle={addSingle} />
+          onOpen={(id) => { halt(); setActive(id); setView(null); setZoom(0); setSlipId(null) }} onSingle={addSingle} />
         <div className="wv-mid">
           <Preview item={previewItem} frame={previewFrame} set={set} play={play} title={previewTitle} tag={previewTag} />
         </div>
@@ -372,7 +385,8 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
       </div>
       <Lane clip={clip} clipId={active} color={colorOf(active)} n={n} ph={ph} setPh={(f) => { if (play?.kind === 'clip') halt(); setView(null); setHead(active, f) }}
         mode={mode} zoom={zoom} setZoom={setZoom} picks={picks} sel={sel} paint={paint} setPaint={setPaint} onPainted={painted}
-        range={shownRange}
+        range={shownRange} slipPick={sp && sp.id === slipId && sp.src === active && isClipPick(sp) ? sp : null}
+        onSlip={(patch, show) => { patchPick(sel, patch); setHead(active, show); setView(null) }}
         tools={(
           <>
             <Segmented label="Dragging on the clip" value={mode} onChange={setMode} options={[
@@ -561,7 +575,7 @@ function PickPanel({ sp, sel, kind, src, color, paceFrames, opts, setOpts, split
 
 // ------------------------------------------------------------------ the open clip
 
-function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, sel, paint, setPaint, onPainted, range, tools, take }) {
+function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, sel, paint, setPaint, onPainted, range, slipPick, onSlip, tools, take }) {
   const box = useRef(null)
   const { w: W } = useSize(box)
   const z = ZOOMS[zoom]
@@ -582,6 +596,16 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
   // A new clip or zoom: the playhead in the middle.
   useEffect(() => { if (W) setOff(z === 1 ? 0 : ph * ppf - W / 2) }, [clipId, zoom, W]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const slipZone = (x) => {
+    const x1 = slipPick.a * ppf - offNow
+    const x2 = (slipPick.b + 1) * ppf - offNow
+    if (x < x1 - SLIP_GRAB || x > x2 + SLIP_GRAB) return null
+    if (slipPick.b === slipPick.a) return 'slip'
+    const inner = Math.min(10, (x2 - x1) / 4)
+    if (x <= x1 + inner) return 'trimA'
+    if (x >= x2 - inner) return 'trimB'
+    return 'slip'
+  }
   const frameAtX = (x, o = offNow) => Math.max(0, Math.min(n - 1, Math.round((x + o) / ppf)))
   const localX = (e) => e.clientX - box.current.getBoundingClientRect().left
 
@@ -607,11 +631,16 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
     if (!clip) return
     try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* gone */ }
     const x = localX(e)
+    // The selected pick's box: drag it to slip (same length, other frames), its ends to trim.
+    const slip = slipPick && slipZone(x)
     // On the playhead (a finger's width either side): drag the playhead itself, in either mode.
-    const onHead = Math.abs(x - (ph * ppf - offNow)) <= HEAD_GRAB
-    const d = { mode: onHead ? 'head' : mode, x, x0: x, t0: e.timeStamp, ph0: ph, off: offNow, phx: ph * ppf - offNow, moved: false }
+    const onHead = !slip && Math.abs(x - (ph * ppf - offNow)) <= HEAD_GRAB
+    const d = { mode: slip || (onHead ? 'head' : mode), x, x0: x, t0: e.timeStamp, ph0: ph, off: offNow, phx: ph * ppf - offNow, moved: false,
+      a0: slipPick?.a, b0: slipPick?.b }
     drag.current = d
-    if (d.mode === 'head') {
+    if (slip) {
+      // waits for the finger to move
+    } else if (d.mode === 'head') {
       // stays where it is until the finger moves
     } else if (mode === 'paint') {
       const f = frameAtX(x)
@@ -628,7 +657,20 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
     d.x = localX(e)
     const dx = d.x - d.x0
     if (Math.abs(dx) > 4) d.moved = true
-    if (d.mode === 'head') {
+    if (d.mode === 'slip' || d.mode === 'trimA' || d.mode === 'trimB') {
+      const df = Math.round(dx / ppf)
+      const { a0, b0 } = d
+      let a = a0
+      let b = b0
+      if (d.mode === 'slip') { a = Math.max(0, Math.min(n - 1 - (b0 - a0), a0 + df)); b = a + (b0 - a0) }
+      else if (d.mode === 'trimA') a = Math.max(0, Math.min(b0, a0 + df))
+      else b = Math.max(a0, Math.min(n - 1, b0 + df))
+      if (a !== d.a || b !== d.b) {
+        d.a = a
+        d.b = b
+        onSlip({ a, b, kind: b > a ? 'run' : 'still' }, d.mode === 'trimB' ? b : a)
+      }
+    } else if (d.mode === 'head') {
       setPh(frameAtX(d.x, d.off))
     } else if (d.mode === 'paint') {
       const f = frameAtX(d.x, d.off)
@@ -656,7 +698,7 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
       if (f != null) onPainted(d.from, f)
       return
     }
-    if (d.mode === 'head') return
+    if (d.mode === 'head' || d.mode === 'slip' || d.mode === 'trimA' || d.mode === 'trimB') return
     if (z > 1 && !d.moved && e.timeStamp - d.t0 < 300) setPh(frameAtX(d.x))
   }
 
@@ -679,7 +721,8 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
         <span className="wv-lanename">{clip?.name || 'No clip open'}</span>
         <span className="wv-mono">{info}</span>
         <span className="wv-flex" />
-        <span className="wv-mono wv-dim">{mode === 'paint' ? (range ? 'Take adds the frames' : 'paint frames, then Take') : z > 1 ? 'drag moves the film' : 'drag to look'}</span>
+        <span className="wv-mono wv-dim">{slipPick ? 'drag the white box to slip it, its ends to trim'
+          : mode === 'paint' ? (range ? 'Take adds the frames' : 'paint frames, then Take') : z > 1 ? 'drag moves the film' : 'drag to look'}</span>
       </div>
       <div className="wv-lanerow">
         {tools}
@@ -689,7 +732,7 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
           {marks.map(({ p, i }) => {
             const run = p.b > p.a
             return (
-              <div key={p.id} className={`wv-mark${run ? ' run' : ''}${i === sel ? ' sel' : ''}`}
+              <div key={p.id} className={`wv-mark${run ? ' run' : ''}${i === sel ? ' sel' : ''}${slipPick?.id === p.id ? ' slip' : ''}`}
                 style={{ left: p.a * ppf - offNow, width: Math.max(run ? 4 : 2, (p.b - p.a + 1) * ppf) }}>
                 <span className="wv-markn">{i + 1}</span>
               </div>
@@ -846,12 +889,12 @@ function ResultRow({ picks, vitems, sources, sel, sizes, paceFrames, colorOf, se
 
   return (
     <div className="wv-result">
-      <Segmented label="New picks go" value={place} onChange={(v) => setOpts((o) => ({ ...o, place: v }))} options={[
-        { value: 'before', icon: 'insertBefore', title: 'New picks go before the selected one' },
-        { value: 'after', icon: 'insertAfter', title: 'New picks go after the selected one' }]} />
-      <Segmented label="Tile sizes" value={sizes} onChange={(v) => setOpts((o) => ({ ...o, sizes: v }))} options={[
-        { value: 'even', icon: 'sizesEven', title: 'Even sizes: more picks at once' },
-        { value: 'timed', icon: 'sizesTimed', title: 'Sized by how long each plays (photos and stills at their hold or the pace)' }]} />
+      <Btn className="wv-switch" icon={place === 'before' ? 'insertBefore' : 'insertAfter'}
+        label={place === 'before' ? 'New picks go before the selected one (tap: after)' : 'New picks go after the selected one (tap: before)'}
+        onClick={() => setOpts((o) => ({ ...o, place: o.place === 'before' ? 'after' : 'before' }))} />
+      <Btn className="wv-switch" icon={sizes === 'timed' ? 'sizesTimed' : 'sizesEven'}
+        label={sizes === 'timed' ? 'Tiles sized by how long each plays (tap: even sizes)' : 'Tiles all the same size (tap: sized by how long each plays)'}
+        onClick={() => setOpts((o) => ({ ...o, sizes: o.sizes === 'timed' ? 'even' : 'timed' }))} />
       <div ref={scroller} className="wv-rscroll" onPointerMove={pmove} onPointerUp={(e) => pup(e, null)} onPointerCancel={(e) => pup(e, null)}>
         <div className="wv-rrow">
           {!picks.length && <span className="hint">Picks appear here in the order they play.</span>}

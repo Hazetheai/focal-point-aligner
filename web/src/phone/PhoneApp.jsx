@@ -95,11 +95,20 @@ function Home({ onOpen }) {
             return (
               <li key={s.id} className="set-card">
                 <button type="button" className="set-open" onClick={() => onOpen(s.id)} aria-label={`Open ${s.name}`}>
-                  <span className="set-cover">{st?.cover && <img src={st.cover} alt="" />}</span>
+                  <span className="set-cover">
+                    {st?.cover && <img src={st.cover} alt="" />}
+                    {s.weave && <span className="set-badge" title="A weave" aria-hidden="true"><Icon name="weave" size={16} /></span>}
+                  </span>
                   <span className="set-text">
                     <span className="set-name">{s.name}</span>
                     <span className="set-meta">
-                      {s.weave && 'Weave · '}{st ? `${st.count} photo${st.count === 1 ? '' : 's'} · ${st.focal}/${st.count} focal` : '…'}
+                      {s.weave && (
+                        <span className="set-weave">
+                          Weave of {s.weave.source_name || sets.find((o) => o.id === s.weave.source)?.name || 'a deleted set'}
+                          {st && !st.count && s.weave.picks?.length ? ` · draft, ${s.weave.picks.length} pick${s.weave.picks.length === 1 ? '' : 's'}` : ''}
+                        </span>
+                      )}
+                      {st ? `${st.count} picture${st.count === 1 ? '' : 's'} · ${st.focal}/${st.count} focal` : '…'}
                       {' · '}{s.target_width}×{s.target_height}
                     </span>
                   </span>

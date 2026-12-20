@@ -54,7 +54,7 @@ export function newWeaveSet(source) {
     target_width: source.target_width,
     target_height: source.target_height,
     default_framing: source.default_framing || 'fill',
-    weave: { source: source.id, picks: [], place: 'after', sizes: 'even', every: 6, timing: 'pace' },
+    weave: { source: source.id, source_name: source.name, picks: [], place: 'after', sizes: 'even', every: 6, timing: 'pace' },
   }
 }
 
