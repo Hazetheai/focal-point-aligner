@@ -291,7 +291,7 @@ export function useSet(id) {
   }, [])
 
   /** A weave made (makeWeave): new items in, changed ones patched, dropped ones out; Original = the weave. */
-  const applyWeave = useCallback(({ added, patch, drop, order }) => {
+  const applyWeave = useCallback(({ added, patch, drop, order, patterns = {} }) => {
     const gone = new Set(drop)
     const fresh = added.filter((it) => !it.weave_master).map((it) => it.id)
     dirty.current.set = true
@@ -316,7 +316,7 @@ export function useSet(id) {
       const list = arrangements[active]
       const current = list.includes(cur.set.current_id) ? cur.set.current_id : list[0] ?? null
       return {
-        set: { ...cur.set, arrangements, arrangement_active: active, order: list, current_id: current, weave: { ...cur.set.weave, picks: null } },
+        set: { ...cur.set, arrangements, arrangement_active: active, order: list, current_id: current, weave: { ...cur.set.weave, picks: null, patterns } },
         items,
       }
     })
@@ -826,7 +826,7 @@ export async function makeWeave(set, picks, items, sources, onProgress, cancel =
       const master = masterName.get(p.src)
       const item = {
         ...runFields(clip, p.a, p.b), id: p.id, set_id: set.id, name: runName(master, p.a, taken), file_id: db.fileKey(clip),
-        from_clip: master, weave: { kind: 'run', src: p.src }, added: Date.now(),
+        from_clip: master, weave: { kind: 'run', src: p.src, ...(p.pattern ? { pattern: p.pattern } : p.piece ? { piece: true } : {}) }, added: Date.now(),
       }
       const bmp = await frameBitmap(item, p.a, THUMB_SIDE).catch(() => null)
       await db.addItemRef(item, bmp ? await thumbFrom(bmp) : await db.getThumb(clip.id))
@@ -851,5 +851,5 @@ export async function makeWeave(set, picks, items, sources, onProgress, cancel =
     if (added.length) await db.deleteItems(added.map((it) => it.id))
     throw e
   }
-  return { added, patch: plan.patch, drop: plan.drop, order: plan.order }
+  return { added, patch: plan.patch, drop: plan.drop, order: plan.order, patterns: plan.patterns }
 }

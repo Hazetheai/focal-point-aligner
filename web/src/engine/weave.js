@@ -2,11 +2,13 @@
 // A weave is a set of its own; while it is edited the picks are a light list, and "Done"
 // turns them into the set's items (see store.makeWeave). UI-free, so node can test it.
 //
-// A pick: {id, kind: 'still' | 'run' | 'single' | 'item', src, a, b, hold}
-//   still  – frame `a` of clip `src`; becomes a JPEG still (from_clip / from_frame / thread)
-//   run    – frames a..b of clip `src`; becomes a clip item that shares the master's file
-//   single – photo `src`; becomes a picture that shares the photo's file
-//   item   – an item added to the weave set some other way; kept as it is
+// A pick: {id, kind: 'still' | 'run' | 'single' | 'item' | 'pattern', src, a, b, hold}
+//   still   – frame `a` of clip `src`; becomes a JPEG still (from_clip / from_frame / thread)
+//   run     – frames a..b of clip `src`; becomes a clip item that shares the master's file
+//   single  – photo `src`; becomes a picture that shares the photo's file
+//   item    – an item added to the weave set some other way; kept as it is
+//   pattern – clips woven by a rule: {id, kind, steps: [{src, n}], reps, clock, runout, starts: {src: frame}};
+//             it becomes runs (one per step played, `piece: true`), see patternPieces
 // `hold` = hold_frames (60 fps) for stills and singles, null = the player's pace.
 // The pick's id is the id of the item it becomes, so edits made later in Focal stay.
 
@@ -31,10 +33,103 @@ export function copyFields(src) {
 
 export const isClipPick = (p) => p.kind === 'still' || p.kind === 'run'
 
-/** A run of one frame is a still; a still painted out is a run. */
+/** A run of one frame is a still; a still painted out is a run. A pattern's pieces stay runs. */
 export function pickKind(p) {
-  if (p.kind === 'run' && p.b <= p.a) return 'still'
+  if (p.kind === 'run' && p.b <= p.a && !p.piece) return 'still'
   return p.kind
+}
+
+// ------------------------------------------------------------------ patterns
+
+export const isPattern = (p) => p?.kind === 'pattern'
+export const PATTERN_CAP = 300 // pieces one pattern makes at most, as with stills
+export const PATTERN_STEPS_MAX = 6
+export const PATTERN_STEP_MAX = 24
+export const PATTERN_REPS_MAX = 99
+export const CLOCKS = ['carry', 'clock']
+export const RUNOUTS = ['loop', 'stop', 'skip']
+
+/** A new pattern of `srcs` (clip ids), one frame each, from `starts` ({src: frame}). */
+export function newPattern(id, srcs, starts) {
+  return { id, kind: 'pattern', steps: srcs.map((src) => ({ src, n: 1 })), reps: 10, clock: 'carry', runout: 'loop', starts: { ...starts } }
+}
+
+/**
+ * What a pattern plays, frame by frame: [{src, f, step, occ, r}] (`occ` counts the steps played).
+ * carry – each clip picks up where it stopped the last time it played;
+ * clock – one clock for every clip, like cutting between cameras: a step shows what its clip
+ *         has at that moment, so a clip's frames while another plays are passed over.
+ * When a clip runs out: loop (back to its start), stop (the pattern ends), skip (it drops out).
+ * `frameCount(src)` = the clip's frames (0 = gone: its steps are left out). At most PATTERN_CAP pieces.
+ */
+export function patternFrames(p, frameCount) {
+  const out = []
+  const pos = { ...p.starts }
+  const gone = {}
+  for (const s of p.steps) if (!(frameCount(s.src) > 0)) gone[s.src] = true
+  const allGone = () => p.steps.every((s) => gone[s.src])
+  let t = 0
+  let occ = 0
+  let stopped = false
+  let capped = false
+  outer: for (let r = 0; r < p.reps; r += 1) { // eslint-disable-line no-labels
+    for (let si = 0; si < p.steps.length; si += 1) {
+      if (allGone()) break outer // eslint-disable-line no-labels
+      const s = p.steps[si]
+      if (gone[s.src]) continue
+      if (occ >= PATTERN_CAP) { capped = true; break outer } // eslint-disable-line no-labels
+      const n = frameCount(s.src)
+      const start = Math.max(0, Math.min(n - 1, Math.trunc(p.starts[s.src] ?? 0)))
+      let emitted = false
+      for (let k = 0; k < s.n; k += 1) {
+        let f = p.clock === 'clock' ? start + t : (pos[s.src] ?? start)
+        if (f > n - 1) {
+          if (p.runout === 'stop') { stopped = true; break outer } // eslint-disable-line no-labels
+          if (p.runout === 'skip') { gone[s.src] = true; break }
+          f = start + ((f - start) % Math.max(1, n - start))
+        }
+        out.push({ src: s.src, f, step: si, occ, r })
+        emitted = true
+        pos[s.src] = f + 1
+        t += 1
+      }
+      if (emitted) occ += 1
+    }
+  }
+  return { out, stopped, capped }
+}
+
+/**
+ * A pattern as the runs it becomes: one per step played (split where a loop wraps), kind
+ * 'run' even for one frame. Ids are `<pattern id>~<n>~<src>`, so Done again keeps a piece
+ * that is still there (its frames patched) and makes only new ones.
+ */
+export function patternPieces(p, frameCount) {
+  const res = []
+  let prev = null
+  for (const x of patternFrames(p, frameCount).out) {
+    if (prev && prev.occ === x.occ && prev.f + 1 === x.f) res[res.length - 1].b = x.f
+    else res.push({ id: `${p.id}~${res.length}~${x.src}`, kind: 'run', piece: true, pattern: p.id, src: x.src, a: x.f, b: x.f, hold: null })
+    prev = x
+  }
+  return res
+}
+
+/** The picks with every pattern spelled out as its pieces; `owner[k]` = the index of the pick piece k comes from. */
+export function flattenPicks(picks, frameCount) {
+  const flat = []
+  const owner = []
+  picks.forEach((p, i) => {
+    const list = isPattern(p) ? patternPieces(p, frameCount) : [p]
+    for (const x of list) { flat.push(x); owner.push(i) }
+  })
+  return { flat, owner }
+}
+
+/** "canal1·market2 ×20": a short name for a pattern from its clips' names. */
+export function patternLabel(p, nameOf) {
+  const short = (src) => stemOf(nameOf(src) || '?').replace(/^(walk|clip|img|mov|video)[_-]/i, '').slice(0, 8)
+  return `${p.steps.map((s) => `${short(s.src)}${s.n}`).join('·')} ×${p.reps}`
 }
 
 /** Keyframes of a run a..b of a clip: the clip's keys inside, plus its look at a and b. */
@@ -106,17 +201,22 @@ export function matches(pick, made) {
   return true
 }
 
-/** The weave's picks from the weave set's items, in its Original order. */
-export function picksFromItems(ids, items) {
+/** The weave's picks from the weave set's items, in its Original order; a pattern's pieces fold back into it. */
+export function picksFromItems(ids, items, patterns = {}) {
   const out = []
+  const seen = new Set()
   for (const id of ids) {
     const it = items.get(id)
     if (!it || it.weave_master) continue
     const w = it.weave
     if (!w) { out.push({ id, kind: 'item', src: null, a: 0, b: 0, hold: normalizeHold(it.hold_frames) }); continue }
+    if (w.pattern && patterns[w.pattern]) {
+      if (!seen.has(w.pattern)) { seen.add(w.pattern); out.push(patterns[w.pattern]) }
+      continue
+    }
     if (w.kind === 'run') {
       const { inF, outF } = rangeOf(it)
-      out.push({ id, kind: 'run', src: w.src, a: inF, b: outF, hold: null })
+      out.push({ id, kind: 'run', src: w.src, a: inF, b: outF, hold: null, ...(w.pattern || w.piece ? { piece: true } : {}) })
     } else {
       out.push({ id, kind: w.kind, src: w.src, a: w.a ?? 0, b: w.a ?? 0, hold: normalizeHold(it.hold_frames) })
     }
@@ -133,15 +233,20 @@ export function runSeconds(clip, a, b) {
 }
 
 /** How long a pick plays, in 60 fps frames (`paceFrames` for a hold left to the pace). */
-export function pickTicks(pick, src, paceFrames) {
+export function pickTicks(pick, src, paceFrames, sources) {
+  if (isPattern(pick)) {
+    if (!sources) return paceFrames
+    const pieces = patternPieces(pick, (id) => sources(id)?.frame_count || 0)
+    return pieces.reduce((n, x) => n + pickTicks(x, sources(x.src), paceFrames), 0) || paceFrames
+  }
   if (pickKind(pick) === 'run' && src) return Math.max(1, Math.round(runSeconds(src, pick.a, pick.b) * HOLD_FPS))
   return normalizeHold(pick.hold) || paceFrames
 }
 
-/** Tile width in Result: even, or by how long it plays. */
-export function tileWidth(pick, src, sizes, paceFrames) {
-  if (sizes !== 'timed') return EVEN_PX
-  return Math.max(14, pickTicks(pick, src, paceFrames) * TICK_PX)
+/** Tile width in Result: even, or by how long it plays (a pattern: wider when even). */
+export function tileWidth(pick, src, sizes, paceFrames, sources) {
+  if (sizes !== 'timed') return isPattern(pick) ? EVEN_PX * 2 + 12 : EVEN_PX
+  return Math.max(14, pickTicks(pick, src, paceFrames, sources) * TICK_PX)
 }
 
 /** Pixels per clip frame when a run is painted out in Result (its own speed at TICK_PX). */
@@ -176,10 +281,13 @@ export function stepHold(hold, dir, paceFrames) {
  * `items` = the weave set's items (Map), `sources(id)` = the source clip / photo.
  * A pick whose item no longer stands for it (another kind or frame) is made again under a
  * new id (`newId`), so an item and its file are never overwritten in place.
- * Returns {make: {stills, runs, singles, masters}, patch: [{id, run?: [a, b], patch?}], drop, order, ids}.
- * `ids` maps a pick's id to its item's id when they differ.
+ * Returns {make: {stills, runs, singles, masters}, patch: [{id, run?: [a, b], patch?}], drop, order, ids, patterns}.
+ * `ids` maps a pick's id to its item's id when they differ. Patterns are made as their pieces
+ * (runs); `patterns` keeps their rules by id, so the weave can fold the pieces back into them.
  */
-export function weavePlan(picks, items, sources, newId) {
+export function weavePlan(allPicks, items, sources, newId) {
+  const patterns = Object.fromEntries(allPicks.filter(isPattern).map((p) => [p.id, p]))
+  const picks = flattenPicks(allPicks, (id) => sources(id)?.frame_count || 0).flat
   const make = { stills: [], runs: [], singles: [], masters: [] }
   const patch = []
   const keep = new Set()
@@ -219,14 +327,15 @@ export function weavePlan(picks, items, sources, newId) {
   for (const src of used) if (!masters.has(src) && sources(src)) make.masters.push(src)
   for (const [src, id] of masters) if (used.has(src)) keep.add(id)
   const drop = [...items.keys()].filter((id) => !keep.has(id))
-  return { make, patch, drop, order, ids }
+  return { make, patch, drop, order, ids, patterns }
 }
 
-/** "4 picks · 2 runs · 12.5 s". */
+/** "4 picks · 2 runs · 1 pattern · 12.5 s". */
 export function weaveSummary(picks, sources, paceFrames) {
   const runs = picks.filter((p) => pickKind(p) === 'run').length
-  const ticks = picks.reduce((n, p) => n + pickTicks(p, sources(p.src), paceFrames), 0)
-  return `${picks.length} pick${picks.length === 1 ? '' : 's'}${runs ? ` · ${runs} run${runs === 1 ? '' : 's'}` : ''} · ${(ticks / HOLD_FPS).toFixed(1)} s`
+  const pats = picks.filter(isPattern).length
+  const ticks = picks.reduce((n, p) => n + pickTicks(p, sources(p.src), paceFrames, sources), 0)
+  return `${picks.length} pick${picks.length === 1 ? '' : 's'}${runs ? ` · ${runs} run${runs === 1 ? '' : 's'}` : ''}${pats ? ` · ${pats} pattern${pats === 1 ? '' : 's'}` : ''} · ${(ticks / HOLD_FPS).toFixed(1)} s`
 }
 
 export const isWeaveSet = (set) => !!set?.weave

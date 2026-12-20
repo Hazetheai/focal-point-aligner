@@ -3,19 +3,21 @@
 // a selection (or leave the playhead on a frame) and Take → Result row (press and hold, then
 // drag to move; drag the amber edge to paint more frames or hold longer). After a Take the
 // playhead sits just past it, so the next selection starts there. Done turns the picks into
-// the weave set's items.
+// the weave set's items. A pattern (tick clips, then Pattern) weaves clips by a rule: so many
+// frames of each, repeated; it is one pick in Result and becomes runs when Done makes it.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as db from '../engine/db.js'
 import { isVideo, itemAt, rangeOf } from '../engine/clip.js'
 import { drawFramed } from '../engine/render.js'
 import { HOLD_FPS, PACE_EVENT, holdLabel, normalizeHold, readPace } from '../hold.js'
 import {
-  SPLIT_EVERY_MAX, TICK_PX, insertIndex, isClipPick, pickItem, pickKind, pickTicks, picksFromItems, pxPerFrame,
+  PATTERN_CAP, PATTERN_REPS_MAX, PATTERN_STEPS_MAX, PATTERN_STEP_MAX, SPLIT_EVERY_MAX, TICK_PX, flattenPicks, insertIndex,
+  isClipPick, isPattern, newPattern, patternFrames, patternLabel, pickItem, pickKind, pickTicks, picksFromItems, pxPerFrame,
   runSeconds, splitRun, stepHold, tileWidth, weaveSummary,
 } from '../engine/weave.js'
 import { playClip } from './clipHooks.js'
 import Player from './Player.jsx'
-import { holdBitmap, makeWeave, useThumbUrl } from './store.js'
+import { frameBitmap, holdBitmap, makeWeave, useThumbUrl } from './store.js'
 import { Btn, Progress, Segmented } from './ui.jsx'
 import { Icon } from '../icons.jsx'
 import { READ_SIDE, drawCover, useLatestFrame, useTile } from './weaveTiles.js'
@@ -98,7 +100,7 @@ function useSource(sourceId, items) {
 export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose, showToast }) {
   const landscape = useLandscape()
   const { loaded, source, sources, library } = useSource(set.weave.source, items)
-  const [picks, setPicks] = useState(() => set.weave.picks || picksFromItems(set.arrangements.original || [], items))
+  const [picks, setPicks] = useState(() => set.weave.picks || picksFromItems(set.arrangements.original || [], items, set.weave.patterns || {}))
   const [sel, setSel] = useState(() => (picks.length ? picks.length - 1 : -1))
   const [opts, setOpts] = useState(() => ({
     place: set.weave.place || 'after', sizes: set.weave.sizes || 'even', every: set.weave.every || 6, timing: set.weave.timing || 'pace',
@@ -114,6 +116,7 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
   const [range, setRange] = useState(null) // {src, a, b}: the painted selection, waiting for Take
   const [reveal, setReveal] = useState(null) // {id}: scroll Result so this pick sits under Take
   const [slipId, setSlipId] = useState(null) // a pick tapped in Result: its box on the lane slips and trims
+  const [ticked, setTicked] = useState({}) // clips ticked in the library for the next pattern
   const takeRef = useRef(null)
   const [full, setFull] = useState(false)
   const [busy, setBusy] = useState(null)
@@ -145,7 +148,15 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
     return i < 0 ? 'var(--dim)' : LANE_COLORS[i % LANE_COLORS.length]
   }, [clipEntries])
 
-  const vitems = useMemo(() => picks.map((p) => pickItem(p, sources(p.src), items.get(p.id), db.fileKey)), [picks, sources, items])
+  const frameCount = useCallback((id) => sources(id)?.frame_count || 0, [sources])
+  const nameOf = useCallback((id) => sources(id)?.name || '?', [sources])
+  // Patterns spelled out as their pieces: what full screen plays and Done makes.
+  const flatInfo = useMemo(() => flattenPicks(picks, frameCount), [picks, frameCount])
+  const flatItems = useMemo(() => flatInfo.flat.map((x) => pickItem(x, sources(x.src), items.get(x.id), db.fileKey)), [flatInfo, sources, items])
+  const vitems = useMemo(() => picks.map((p, i) => {
+    if (!isPattern(p)) return pickItem(p, sources(p.src), items.get(p.id), db.fileKey)
+    return flatItems[flatInfo.owner.indexOf(i)] || null
+  }), [picks, sources, items, flatItems, flatInfo])
   const clip = active ? sources(active) : null
   const n = clip ? Math.max(1, clip.frame_count || 1) : 1
   const ph = clip ? Math.max(0, Math.min(n - 1, heads[active] ?? rangeOf(clip).work)) : 0
@@ -158,7 +169,7 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
     stopPlay.current = null
     if (!s) return null
     const last = await s()
-    setPlay((p) => { p?.bmp?.close?.(); return null })
+    setPlay((p) => { if (!p?.shared) p?.bmp?.close?.(); return null })
     return last
   }, [])
   useEffect(() => () => { stopPlay.current?.() }, [])
@@ -202,7 +213,12 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
     const p = picks[i]
     if (!p) return
     setSlipId(isClipPick(p) ? p.id : null)
-    if (isClipPick(p)) {
+    if (isPattern(p)) {
+      const src = p.steps.some((s) => s.src === active) ? active : p.steps[0]?.src
+      if (src) { setActive(src); setHead(src, p.starts[src] ?? 0) }
+      setView(null)
+      setLib('clips')
+    } else if (isClipPick(p)) {
       setActive(p.src)
       setHead(p.src, p.a)
       setView(null)
@@ -266,6 +282,43 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
     if (clipPick) { setLib('clips'); setActive(sp.src); setHead(sp.src, sp.a); setView(null) } else { setLib('singles'); setView(sp.id) }
   }
 
+  // ------------------------------------------------------------------ patterns
+  const headOf = (id) => heads[id] ?? (sources(id) ? rangeOf(sources(id)).work : 0)
+  const tickedIds = clipEntries.map((e) => e.id).filter((id) => ticked[id])
+  const makePattern = () => {
+    if (!tickedIds.length) return
+    halt()
+    const p = newPattern(db.newId(), tickedIds, Object.fromEntries(tickedIds.map((id) => [id, headOf(id)])))
+    addPick(p)
+    setTicked({})
+    if (!tickedIds.includes(active)) setActive(tickedIds[0])
+    setView(null)
+  }
+  const pat = sp && isPattern(sp) ? sp : null
+  const patInfo = useMemo(() => {
+    if (!pat) return null
+    const fr = patternFrames(pat, frameCount)
+    let pieces = 0
+    fr.out.forEach((x, k) => { const pr = fr.out[k - 1]; if (!pr || pr.occ !== x.occ || pr.f + 1 !== x.f) pieces += 1 })
+    const secs = pickTicks(pat, null, paceFrames, sources) / HOLD_FPS
+    const lane = fr.out.filter((x) => x.src === active).map((x) => x.f)
+    return { frames: fr.out.length, pieces, secs, stopped: fr.stopped, capped: fr.capped, lane: [...new Set(lane)].sort((a, b) => a - b) }
+  }, [pat, frameCount, paceFrames, sources, active])
+  const patchPattern = (fn) => setPicks((ps) => ps.map((p, j) => (j === sel && isPattern(p) ? fn(p) : p)))
+  const addStep = () => {
+    if (!pat || !clip || pat.steps.length >= PATTERN_STEPS_MAX) return
+    patchPattern((p) => ({ ...p, steps: [...p.steps, { src: active, n: 1 }], starts: p.starts[active] == null ? { ...p.starts, [active]: ph } : p.starts }))
+  }
+  const breakApart = () => {
+    if (!pat) return
+    halt()
+    const parts = flatInfo.flat.filter((_, k) => flatInfo.owner[k] === sel)
+      .map((x) => ({ id: db.newId(), kind: 'run', piece: true, src: x.src, a: x.a, b: x.b, hold: null }))
+    if (!parts.length) return
+    setPicks((ps) => [...ps.slice(0, sel), ...parts, ...ps.slice(sel + 1)])
+    showToast(`Broken apart into ${parts.length} picks`, { action: { label: 'Undo', run: () => setPicks(picks) } })
+  }
+
   // ------------------------------------------------------------------ playing
   const playOn = (item, from, kind) => {
     stopPlay.current = playClip(item, from, (frame, bmp) => {
@@ -288,9 +341,62 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
     setView(null)
     playOn({ ...openItem, weave_src: active }, ph, 'clip')
   }
+  // A pattern loops in the preview at its clips' speed; frames read once are kept for the next round.
+  const playPattern = (p) => {
+    const list = patternFrames(p, frameCount).out
+    if (!list.length) return
+    const whole = {}
+    for (const s of p.steps) {
+      const c = sources(s.src)
+      if (c) whole[s.src] = { ...c, in_frame: 0, out_frame: Math.max(0, (c.frame_count || 1) - 1), work_frame: 0 }
+    }
+    const kept = new Map()
+    let loose = null
+    let stopped = false
+    const done = (async () => {
+      let due = performance.now()
+      for (let i = 0; !stopped; i = (i + 1) % list.length) {
+        const x = list[i]
+        const item = whole[x.src]
+        if (!item) continue
+        const key = `${x.src}@${x.f}`
+        let bmp = kept.get(key)
+        if (!bmp) {
+          const shared = await frameBitmap(item, x.f, READ_SIDE).catch(() => null)
+          if (shared?.width) {
+            const release = holdBitmap(shared)
+            bmp = await createImageBitmap(shared)
+            release()
+            if (kept.size < 240) kept.set(key, bmp)
+          }
+        }
+        if (stopped) break
+        if (performance.now() - due > 250) due = performance.now()
+        const wait = due - performance.now()
+        if (wait > 1) await new Promise((r) => setTimeout(r, wait))
+        due += 1000 / (item.fps || 30)
+        if (stopped || !bmp) continue
+        const tag = `step ${x.step + 1}/${p.steps.length} · ×${x.r + 1}/${p.reps}`
+        setPlay({ kind: 'pattern', shared: true, frame: x.f, bmp, item, tag })
+        if (loose && loose !== bmp) loose.close?.()
+        loose = kept.has(key) ? null : bmp
+      }
+      return null
+    })()
+    stopPlay.current = () => {
+      stopped = true
+      return done.catch(() => null).then(() => {
+        for (const b of kept.values()) b.close?.()
+        loose?.close?.()
+        return null
+      })
+    }
+    setPlay({ kind: 'pattern', shared: true, frame: list[0].f, bmp: null, item: whole[list[0].src], tag: '' })
+  }
   const loopRun = async () => {
     if (!sp) return
-    if (play?.kind === 'loop') { await halt(); return }
+    if (play?.kind === 'loop' || play?.kind === 'pattern') { await halt(); return }
+    if (pat) { await halt(); setView(null); playPattern(pat); return }
     await halt()
     if (isRun && spItem) { setActive(sp.src); setView(null); playOn(spItem, sp.a, 'loop') } else setFull(true)
   }
@@ -318,18 +424,19 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
   const previewTitle = play
     ? `${play.item.name} · frame ${play.frame}`
     : shownPick >= 0 ? (vitems[shownPick]?.name || '') : clip ? `${clip.name} · frame ${ph}` : 'Pick a clip'
-  const previewTag = paint ? `${Math.abs(paint.to - paint.from) + 1} frames`
+  const previewTag = play?.tag ? play.tag : paint ? `${Math.abs(paint.to - paint.from) + 1} frames`
     : shownRange && shownPick < 0 && !play ? `${shownRange.b - shownRange.a + 1} frames chosen`
       : clip && shownPick < 0 ? tc(timeOf(clip, ph)) : ''
   const takeLabel = shownRange ? `Take frames ${shownRange.a}–${shownRange.b} as a run` : 'Take the frame under the playhead'
 
-  const fullSet = useMemo(() => ({ ...set, order: vitems.filter(Boolean).map((v) => v.id) }), [set, vitems])
-  const fullItems = useMemo(() => new Map(vitems.filter(Boolean).map((v) => [v.id, v])), [vitems])
+  const fullList = useMemo(() => flatItems.map((v, k) => ({ v, owner: flatInfo.owner[k] })).filter((x) => x.v), [flatItems, flatInfo])
+  const fullSet = useMemo(() => ({ ...set, order: fullList.map((x) => x.v.id) }), [set, fullList])
+  const fullItems = useMemo(() => new Map(fullList.map((x) => [x.v.id, x.v])), [fullList])
 
   if (full) {
     return (
-      <Player set={fullSet} items={fullItems} start={Math.max(0, sel)} title="Play the weave"
-        onClose={(pos) => { setFull(false); setPace(readPace()); if (pos != null && picks[pos]) select(pos) }} />
+      <Player set={fullSet} items={fullItems} start={Math.max(0, fullList.findIndex((x) => x.owner >= sel))} title="Play the weave"
+        onClose={(pos) => { setFull(false); setPace(readPace()); if (pos != null && fullList[pos]) select(fullList[pos].owner) }} />
     )
   }
 
@@ -374,19 +481,27 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
       {header}
       <div className="wv-body">
         <Library lib={lib} setLib={setLib} library={library} active={view ? null : active} colorOf={colorOf} picks={picks} loaded={loaded}
-          source={source} place={opts.place}
+          source={source} place={opts.place} ticked={ticked} onTick={(id) => setTicked((t) => ({ ...t, [id]: !t[id] }))} onPattern={makePattern}
           onOpen={(id) => { halt(); setActive(id); setView(null); setZoom(0); setSlipId(null) }} onSingle={addSingle} />
         <div className="wv-mid">
           <Preview item={previewItem} frame={previewFrame} set={set} play={play} title={previewTitle} tag={previewTag} />
         </div>
-        <PickPanel sp={sp} sel={sel} kind={spKind} src={spSrc} color={sp && isClipPick(sp) ? colorOf(sp.src) : 'var(--dim)'}
-          paceFrames={paceFrames} opts={opts} setOpts={setOpts} splitCount={splitCount} looping={play?.kind === 'loop'}
-          onLoop={loopRun} onFind={find} onRemove={remove} onStep={stepLength} onResetHold={resetHold} onSplit={split} />
+        {pat ? (
+          <PatternPanel p={pat} sel={sel} info={patInfo} colorOf={colorOf} nameOf={nameOf} active={active} looping={play?.kind === 'pattern'}
+            onLoop={loopRun} onBreak={breakApart} onRemove={remove} onChange={patchPattern} onAddStep={addStep}
+            onOpenStep={(src) => { halt(); setActive(src); setHead(src, pat.starts[src] ?? 0); setView(null) }} />
+        ) : (
+          <PickPanel sp={sp} sel={sel} kind={spKind} src={spSrc} color={sp && isClipPick(sp) ? colorOf(sp.src) : 'var(--dim)'}
+            paceFrames={paceFrames} opts={opts} setOpts={setOpts} splitCount={splitCount} looping={play?.kind === 'loop'}
+            onLoop={loopRun} onFind={find} onRemove={remove} onStep={stepLength} onResetHold={resetHold} onSplit={split} />
+        )}
       </div>
       <Lane clip={clip} clipId={active} color={colorOf(active)} n={n} ph={ph} setPh={(f) => { if (play?.kind === 'clip') halt(); setView(null); setHead(active, f) }}
         mode={mode} zoom={zoom} setZoom={setZoom} picks={picks} sel={sel} paint={paint} setPaint={setPaint} onPainted={painted}
         range={shownRange} slipPick={sp && sp.id === slipId && sp.src === active && isClipPick(sp) ? sp : null}
         onSlip={(patch, show) => { patchPick(sel, patch); setHead(active, show); setView(null) }}
+        patFrames={pat?.steps.some((x) => x.src === active) ? patInfo?.lane || [] : null} patStart={pat?.starts[active] ?? 0}
+        onPatternStart={(f) => { patchPattern((p) => ({ ...p, starts: { ...p.starts, [active]: f } })); setHead(active, f); setView(null) }}
         tools={(
           <>
             <Segmented label="Dragging on the clip" value={mode} onChange={setMode} options={[
@@ -401,7 +516,7 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
             <Icon name="take" size={20} /><span className="wv-mono">{shownRange ? `${shownRange.b - shownRange.a + 1}f` : 'Take'}</span>
           </button>
         )} />
-      <ResultRow picks={picks} vitems={vitems} sources={sources} sel={sel} sizes={opts.sizes} paceFrames={paceFrames} colorOf={colorOf}
+      <ResultRow picks={picks} vitems={vitems} sources={sources} sel={sel} sizes={opts.sizes} paceFrames={paceFrames} colorOf={colorOf} nameOf={nameOf}
         set={set} place={opts.place} setOpts={setOpts} onSelect={select} onMove={movePick} reveal={reveal} anchor={takeRef}
         onStretch={(i, patch) => {
           patchPick(i, patch)
@@ -415,8 +530,12 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
 
 // ------------------------------------------------------------------ library
 
-function Library({ lib, setLib, library, active, colorOf, picks, loaded, source, place, onOpen, onSingle }) {
-  const used = (id) => picks.filter((p) => p.src === id).length
+function Library({ lib, setLib, library, active, colorOf, picks, loaded, source, place, ticked, onTick, onPattern, onOpen, onSingle }) {
+  const used = (id) => picks.filter((p) => (isPattern(p) ? p.steps.some((s) => s.src === id) : p.src === id)).length
+  const names = library.clips.filter((e) => ticked[e.id]).map((e) => e.item.name)
+  const patLabel = names.length
+    ? `Make a pattern of ${names.join(' and ')}: one frame of each in turn, repeated; it goes ${place} the selected pick`
+    : 'Tick the clips a pattern should weave together, then press Pattern'
   return (
     <div className="wv-lib">
       <div className="segmented wv-libtabs" role="tablist" aria-label="Library">
@@ -432,7 +551,8 @@ function Library({ lib, setLib, library, active, colorOf, picks, loaded, source,
         {loaded && !source && <p className="hint">The set this weave came from was deleted; its clips stay here.</p>}
         {lib === 'clips' ? (
           library.clips.length ? library.clips.map((e) => (
-            <ClipRow key={e.id} entry={e} on={e.id === active} color={colorOf(e.id)} used={used(e.id)} onOpen={() => onOpen(e.id)} />
+            <ClipRow key={e.id} entry={e} on={e.id === active} color={colorOf(e.id)} used={used(e.id)} onOpen={() => onOpen(e.id)}
+              ticked={!!ticked[e.id]} onTick={() => onTick(e.id)} />
           )) : loaded && <p className="hint">No clips in this set.</p>
         ) : (
           <div className="wv-singles">
@@ -442,23 +562,34 @@ function Library({ lib, setLib, library, active, colorOf, picks, loaded, source,
           </div>
         )}
       </div>
+      {lib === 'clips' && (
+        <button type="button" className={`secondary wv-patbtn${names.length ? ' on' : ''}`} title={patLabel} aria-label={patLabel} onClick={onPattern}>
+          <Icon name="pattern" size={18} />{names.length ? `Pattern from ${names.length}` : 'Tick clips: Pattern'}
+        </button>
+      )}
     </div>
   )
 }
 
-const ClipRow = memo(function ClipRow({ entry, on, color, used, onOpen }) {
+const ClipRow = memo(function ClipRow({ entry, on, color, used, onOpen, ticked, onTick }) {
   const url = useThumbUrl(entry.item.weave_master ? entry.item.id : entry.id)
   const c = entry.item
   const secs = c.duration_ms ? c.duration_ms / 1000 : (c.frame_count || 0) / (c.fps || 30)
   const label = `Open ${c.name} (${tc(secs)}, ${used} pick${used === 1 ? '' : 's'})`
+  const tickLabel = ticked ? `Leave ${c.name} out of the next pattern` : `Put ${c.name} in the next pattern`
   return (
-    <button type="button" className={`wv-cliprow${on ? ' on' : ''}`} title={label} aria-label={label} onClick={onOpen}>
-      <span className="wv-clipthumb" style={{ borderLeftColor: color }}>{url && <img src={url} alt="" />}</span>
-      <span className="wv-cliptext">
-        <span className="wv-clipname">{c.name}</span>
-        <span className="wv-mono">{tc(secs)} · {used}</span>
-      </span>
-    </button>
+    <div className="wv-clipitem">
+      <button type="button" className={`wv-cliprow${on ? ' on' : ''}`} title={label} aria-label={label} onClick={onOpen}>
+        <span className="wv-clipthumb" style={{ borderLeftColor: color }}>{url && <img src={url} alt="" />}</span>
+        <span className="wv-cliptext">
+          <span className="wv-clipname">{c.name}</span>
+          <span className="wv-mono">{tc(secs)} · {used}</span>
+        </span>
+      </button>
+      <button type="button" role="checkbox" aria-checked={ticked} className={`wv-tick${ticked ? ' on' : ''}`} title={tickLabel} aria-label={tickLabel} onClick={onTick}>
+        <span>{ticked && <Icon name="check" size={14} />}</span>
+      </button>
+    </div>
   )
 })
 
@@ -573,9 +704,86 @@ function PickPanel({ sp, sel, kind, src, color, paceFrames, opts, setOpts, split
   )
 }
 
+// ------------------------------------------------------------------ a pattern
+
+const RUNOUT = {
+  loop: { icon: 'endLoop', text: 'End: loop', title: 'At its end a clip loops back to where it started', next: 'stop' },
+  stop: { icon: 'endStop', text: 'End: stop', title: 'At a clip’s end the whole pattern stops', next: 'skip' },
+  skip: { icon: 'endSkip', text: 'End: skip', title: 'At its end a clip drops out and the others carry on', next: 'loop' },
+}
+
+function PatternPanel({ p, sel, info, colorOf, nameOf, active, looping, onLoop, onBreak, onRemove, onChange, onAddStep, onOpenStep }) {
+  const one = p.steps.length === 1
+  const full = p.steps.length >= PATTERN_STEPS_MAX
+  const setStep = (k, patch) => onChange((x) => ({ ...x, steps: x.steps.map((s, j) => (j === k ? { ...s, ...patch } : s)) }))
+  const detail = info ? `${info.frames}f · ${info.secs.toFixed(1)} s · makes ${info.pieces}${info.capped ? ` (at most ${PATTERN_CAP})` : ''}${info.stopped ? ' · stops early' : ''}` : ''
+  const swatch = `linear-gradient(90deg, ${p.steps.map((s) => colorOf(s.src)).join(', ')})`
+  const clock = p.clock === 'clock'
+  const clockLabel = clock
+    ? 'One clock: every clip runs on the same clock, like cutting between cameras; a clip’s frames while another plays are passed over (tap: carry on)'
+    : 'Carry on: each clip picks up where it stopped last time, so none of its frames are passed over (tap: one clock)'
+  const end = RUNOUT[p.runout] || RUNOUT.loop
+  const endLabel = `${end.title} (tap: ${RUNOUT[end.next].text.toLowerCase()})`
+  const addLabel = full ? `A pattern has ${PATTERN_STEPS_MAX} steps at most` : `Add a step of ${nameOf(active)}, the clip on the lane, from its playhead`
+  const breakLabel = `Break apart into ${info?.pieces || 0} ordinary picks you can slip and trim one by one`
+  return (
+    <div className="wv-panel">
+      <div className="wv-pickhead">
+        <div className="wv-pickname">
+          <div className="wv-picktitle"><span className="wv-swatch" style={{ background: swatch }} aria-hidden="true" />{sel + 1} · Pattern</div>
+          <div className={`wv-mono wv-pickdetail${info?.capped ? ' wv-warn' : ''}`}>{detail}</div>
+        </div>
+        <Btn icon={looping ? 'pause' : 'play'} label={looping ? 'Stop the loop' : 'Loop the pattern in the preview'} pressed={looping} onClick={onLoop} />
+        <Btn icon="breakApart" label={breakLabel} onClick={onBreak} />
+        <Btn icon="trash" label="Delete this pattern" className="danger-quiet" onClick={onRemove} />
+      </div>
+      <div className="wv-steps">
+        {p.steps.map((s, k) => {
+          const name = nameOf(s.src)
+          return (
+            <div key={`${k}-${s.src}`} className="wv-steprow">
+              <button type="button" className={`wv-stepname${s.src === active ? ' on' : ''}`} title={`Show ${name} on the lane: drag its white box there to start it elsewhere`}
+                aria-label={`Step ${k + 1}: ${name}, from frame ${p.starts[s.src] ?? 0}. Show it on the lane`} onClick={() => onOpenStep(s.src)}>
+                <span className="wv-stepcolor" style={{ background: colorOf(s.src) }} aria-hidden="true" />
+                <span className="wv-steptext"><span>{name}</span><span className="wv-mono">from f{p.starts[s.src] ?? 0}</span></span>
+              </button>
+              <div className="wv-stepper small" role="group" aria-label={`Frames of ${name} in this step`}>
+                <button type="button" title="One frame fewer from this clip" aria-label="One frame fewer from this clip" onClick={() => setStep(k, { n: Math.max(1, s.n - 1) })}>−</button>
+                <span className="wv-mono">{s.n}f</span>
+                <button type="button" title="One frame more from this clip" aria-label="One frame more from this clip" onClick={() => setStep(k, { n: Math.min(PATTERN_STEP_MAX, s.n + 1) })}>+</button>
+              </div>
+              <Btn icon="close" label={one ? 'A pattern needs one step at least' : `Take this ${name} step out of the pattern`} disabled={one}
+                className="wv-stepx" onClick={() => onChange((x) => ({ ...x, steps: x.steps.filter((_, j) => j !== k) }))} />
+            </div>
+          )
+        })}
+        <button type="button" className="wv-addstep" disabled={full} title={addLabel} aria-label={addLabel} onClick={onAddStep}>
+          <Icon name="add" size={16} />{full ? `${PATTERN_STEPS_MAX} steps at most` : `Add ${nameOf(active)}`}
+        </button>
+      </div>
+      <div className="wv-row wv-patrow">
+        <div className="wv-stepper small" role="group" aria-label="How many times the pattern repeats">
+          <button type="button" title="Repeat the pattern fewer times" aria-label="Repeat the pattern fewer times" onClick={() => onChange((x) => ({ ...x, reps: Math.max(1, x.reps - 1) }))}>−</button>
+          <span className="wv-mono">×{p.reps}</span>
+          <button type="button" title="Repeat the pattern more times" aria-label="Repeat the pattern more times" onClick={() => onChange((x) => ({ ...x, reps: Math.min(PATTERN_REPS_MAX, x.reps + 1) }))}>+</button>
+        </div>
+        <button type="button" className="secondary wv-patswitch" title={clockLabel} aria-label={clockLabel}
+          onClick={() => onChange((x) => ({ ...x, clock: x.clock === 'clock' ? 'carry' : 'clock' }))}>
+          <Icon name={clock ? 'oneClock' : 'carryOn'} size={16} />{clock ? 'One clock' : 'Carry on'}
+        </button>
+        <button type="button" className="secondary wv-patswitch" title={endLabel} aria-label={endLabel}
+          onClick={() => onChange((x) => ({ ...x, runout: (RUNOUT[x.runout] || RUNOUT.loop).next }))}>
+          <Icon name={end.icon} size={16} />{end.text}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 // ------------------------------------------------------------------ the open clip
 
-function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, sel, paint, setPaint, onPainted, range, slipPick, onSlip, tools, take }) {
+function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, sel, paint, setPaint, onPainted, range, slipPick, onSlip,
+  patFrames, patStart, onPatternStart, tools, take }) {
   const box = useRef(null)
   const { w: W } = useSize(box)
   const z = ZOOMS[zoom]
@@ -631,6 +839,15 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
     if (!clip) return
     try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* gone */ }
     const x = localX(e)
+    // The selected pattern's box: drag it to start this clip elsewhere in the pattern.
+    if (patFrames?.length) {
+      const x1 = patFrames[0] * ppf - offNow
+      const x2 = (patFrames[patFrames.length - 1] + 1) * ppf - offNow
+      if (x >= x1 - SLIP_GRAB && x <= x2 + SLIP_GRAB) {
+        drag.current = { mode: 'pstart', x, x0: x, s0: patStart, s: patStart, off: offNow, moved: false }
+        return
+      }
+    }
     // The selected pick's box: drag it to slip (same length, other frames), its ends to trim.
     const slip = slipPick && slipZone(x)
     // On the playhead (a finger's width either side): drag the playhead itself, in either mode.
@@ -657,6 +874,11 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
     d.x = localX(e)
     const dx = d.x - d.x0
     if (Math.abs(dx) > 4) d.moved = true
+    if (d.mode === 'pstart') {
+      const s = Math.max(0, Math.min(n - 1, d.s0 + Math.round(dx / ppf)))
+      if (s !== d.s) { d.s = s; onPatternStart(s) }
+      return
+    }
     if (d.mode === 'slip' || d.mode === 'trimA' || d.mode === 'trimB') {
       const df = Math.round(dx / ppf)
       const { a0, b0 } = d
@@ -698,7 +920,7 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
       if (f != null) onPainted(d.from, f)
       return
     }
-    if (d.mode === 'head' || d.mode === 'slip' || d.mode === 'trimA' || d.mode === 'trimB') return
+    if (d.mode === 'head' || d.mode === 'slip' || d.mode === 'trimA' || d.mode === 'trimB' || d.mode === 'pstart') return
     if (z > 1 && !d.moved && e.timeStamp - d.t0 < 300) setPh(frameAtX(d.x))
   }
 
@@ -714,6 +936,13 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
   }
   const marks = picks.map((p, i) => ({ p, i })).filter(({ p }) => p.src === clipId && isClipPick(p))
   const info = clip ? `${n} frames · ${tc(timeOf(clip, n - 1))} · ×${z}` : ''
+  // The frames the selected pattern plays from this clip, as stripes (runs of frames joined).
+  const stripes = []
+  for (const f of patFrames || []) {
+    const last = stripes[stripes.length - 1]
+    if (last && f <= last.b + 1) last.b = f
+    else stripes.push({ a: f, b: f })
+  }
   return (
     <div className="wv-lane">
       <div className="wv-laneinfo">
@@ -721,7 +950,8 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
         <span className="wv-lanename">{clip?.name || 'No clip open'}</span>
         <span className="wv-mono">{info}</span>
         <span className="wv-flex" />
-        <span className="wv-mono wv-dim">{slipPick ? 'drag the white box to slip it, its ends to trim'
+        <span className="wv-mono wv-dim">{patFrames ? (patFrames.length ? 'stripes: what the pattern plays · drag the white box to start it elsewhere' : 'the pattern plays nothing of this clip')
+          : slipPick ? 'drag the white box to slip it, its ends to trim'
           : mode === 'paint' ? (range ? 'Take adds the frames' : 'paint frames, then Take') : z > 1 ? 'drag moves the film' : 'drag to look'}</span>
       </div>
       <div className="wv-lanerow">
@@ -743,6 +973,12 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
             const b = paint ? Math.max(paint.from, paint.to) : range.b
             return <div className="wv-paint" style={{ left: a * ppf - offNow, width: Math.max(2, (b - a + 1) * ppf) }} />
           })()}
+          {stripes.map((st) => (
+            <div key={st.a} className="wv-pstripe" style={{ left: st.a * ppf - offNow, width: Math.max(2, (st.b - st.a + 1) * ppf), '--c': color }} />
+          ))}
+          {patFrames?.length > 0 && (
+            <div className="wv-pbox" style={{ left: patFrames[0] * ppf - offNow, width: Math.max(4, (patFrames[patFrames.length - 1] - patFrames[0] + 1) * ppf) }} />
+          )}
           {clip && <div className="wv-playhead" style={{ left: ph * ppf - offNow }} />}
         </div>
         <Btn icon="zoomOut" label="Zoom out: more of the clip" disabled={zoom <= 0} onClick={() => setZoom(Math.max(0, zoom - 1))} />
@@ -762,12 +998,12 @@ const StripTile = memo(function StripTile({ item, frame, x }) {
 
 // ------------------------------------------------------------------ result
 
-function ResultRow({ picks, vitems, sources, sel, sizes, paceFrames, colorOf, set, place, setOpts, onSelect, onMove, onStretch, reveal, anchor }) {
+function ResultRow({ picks, vitems, sources, sel, sizes, paceFrames, colorOf, nameOf, set, place, setOpts, onSelect, onMove, onStretch, reveal, anchor }) {
   const scroller = useRef(null)
   const press = useRef(null)
   const [move, setMove] = useState(null) // {i, dx, target, xs, ws}
   const [stretch, setStretch] = useState(null) // {i, w}
-  const widths = picks.map((p, i) => (stretch?.i === i ? stretch.w : tileWidth(p, sources(p.src), sizes, paceFrames)))
+  const widths = picks.map((p, i) => (stretch?.i === i ? stretch.w : tileWidth(p, sources(p.src), sizes, paceFrames, sources)))
 
   // While a tile is lifted or stretched the row must not scroll (iOS decides at touchstart).
   useEffect(() => {
@@ -855,7 +1091,7 @@ function ResultRow({ picks, vitems, sources, sel, sizes, paceFrames, colorOf, se
     e.stopPropagation()
     const pk = picks[i]
     const src = sources(pk.src)
-    if (isVideo(vitems[i]) && !isClipPick(pk)) return
+    if (isPattern(pk) || (isVideo(vitems[i]) && !isClipPick(pk))) return
     try { scroller.current.setPointerCapture(e.pointerId) } catch { /* gone */ }
     press.current = { stretch: true, i, x0: e.clientX, w0: widths[i], pick0: pk, src }
     setStretch({ i, w: widths[i] })
@@ -899,9 +1135,11 @@ function ResultRow({ picks, vitems, sources, sel, sizes, paceFrames, colorOf, se
         <div className="wv-rrow">
           {!picks.length && <span className="hint">Picks appear here in the order they play.</span>}
           {picks.map((p, i) => (
-            <ResultTile key={p.id} i={i} pick={p} item={vitems[i]} w={widths[i]} color={isClipPick(p) ? colorOf(p.src) : 'var(--faint)'}
+            <ResultTile key={p.id} i={i} pick={p} item={vitems[i]} w={widths[i]}
+              color={isPattern(p) ? patternBand(p, colorOf) : isClipPick(p) ? colorOf(p.src) : 'var(--faint)'}
+              patLabel={isPattern(p) ? patternLabel(p, nameOf) : null}
               selected={i === sel} lifted={move?.i === i} shift={shift(i)} moving={!!move} set={set}
-              grip={i === sel && !move && !(isVideo(vitems[i]) && !isClipPick(p))}
+              grip={i === sel && !move && !isPattern(p) && !(isVideo(vitems[i]) && !isClipPick(p))}
               onDown={(e) => down(e, i)} onUp={(e) => { e.stopPropagation(); pup(e, i) }} onGrip={(e) => gripDown(e, i)} />
           ))}
         </div>
@@ -910,10 +1148,22 @@ function ResultRow({ picks, vitems, sources, sel, sizes, paceFrames, colorOf, se
   )
 }
 
-const ResultTile = memo(function ResultTile({ i, pick, item, w, color, selected, lifted, shift, moving, set, grip, onDown, onUp, onGrip }) {
+/** A pattern's colour band: its steps three times over, each as wide as its frames. */
+function patternBand(p, colorOf) {
+  const steps = [...p.steps, ...p.steps, ...p.steps]
+  const total = steps.reduce((n, s) => n + s.n, 0) || 1
+  let acc = 0
+  return `linear-gradient(90deg, ${steps.map((s) => {
+    const a = (acc / total) * 100
+    acc += s.n
+    return `${colorOf(s.src)} ${a.toFixed(1)}% ${((acc / total) * 100).toFixed(1)}%`
+  }).join(', ')})`
+}
+
+const ResultTile = memo(function ResultTile({ i, pick, item, w, color, patLabel, selected, lifted, shift, moving, set, grip, onDown, onUp, onGrip }) {
   const ref = useRef(null)
   const kind = pickKind(pick)
-  const frame = item && isVideo(item) ? pick.a : 0
+  const frame = item && isVideo(item) ? (isPattern(pick) ? rangeOf(item).inF : pick.a) : 0
   const bmp = useTile(item, frame)
   useEffect(() => {
     const c = ref.current
@@ -928,12 +1178,12 @@ const ResultTile = memo(function ResultTile({ i, pick, item, w, color, selected,
     drawFramed(off.getContext('2d'), bmp, isVideo(item) ? itemAt(item, frame) : item, set, set.target_width, set.target_height, off.width, off.height)
     drawCover(c, off, w, h)
   }, [bmp, item, frame, set, w])
-  const label = kind === 'run' ? `${pick.b - pick.a + 1}f` : kind === 'still' ? `f${pick.a}` : (item?.name || '?')
+  const label = patLabel || (kind === 'run' ? `${pick.b - pick.a + 1}f` : kind === 'still' ? `f${pick.a}` : (item?.name || '?'))
   const what = kind === 'run' ? `frames ${pick.a}–${pick.b}` : kind === 'still' ? `frame ${pick.a}` : 'photo'
-  const aria = `${i + 1}: ${item?.name || 'missing'} · ${what}. Press and hold, then drag to move.`
+  const aria = patLabel ? `${i + 1}: pattern ${patLabel}. Press and hold, then drag to move.` : `${i + 1}: ${item?.name || 'missing'} · ${what}. Press and hold, then drag to move.`
   return (
     <div data-i={i} data-id={pick.id} role="button" tabIndex={0} aria-label={aria} title={aria}
-      className={`wv-rtile${selected ? ' sel' : ''}${lifted ? ' lifted' : ''}${kind === 'run' ? ' run' : ''}${moving && !lifted ? ' shifting' : ''}`}
+      className={`wv-rtile${selected ? ' sel' : ''}${lifted ? ' lifted' : ''}${kind === 'run' || kind === 'pattern' ? ' run' : ''}${kind === 'pattern' ? ' pattern' : ''}${moving && !lifted ? ' shifting' : ''}`}
       style={{ width: w, transform: `translateX(${shift}px)${lifted ? ' translateY(-4px)' : ''}` }}
       onPointerDown={onDown} onPointerUp={onUp} onContextMenu={(e) => e.preventDefault()}>
       <canvas ref={ref} style={{ width: w, height: 44 }} />

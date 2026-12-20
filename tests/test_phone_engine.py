@@ -470,6 +470,70 @@ console.log(JSON.stringify({ first, again, derived, kfs: run.keyframes, split, t
     assert out["name"] == "walk__run00020_2.mp4"
 
 
+
+def test_weave_pattern_rules():
+    """weave.js patterns: carry on vs one clock, loop / stop / skip at a clip's end, the 300 cap,
+    pieces are runs with stable ids, Done makes / patches / drops pieces, and the pieces fold back."""
+    out = run_node("""
+const counts = { a: 100, b: 50 };
+const fc = (id) => counts[id] || 0;
+const pat = (extra) => ({ id: 'P', kind: 'pattern', steps: [{ src: 'a', n: 1 }, { src: 'b', n: 2 }], reps: 4, clock: 'carry', runout: 'loop', starts: { a: 10, b: 20 }, ...extra });
+const frames = (p) => w.patternFrames(p, fc).out.map((x) => `${x.src}${x.f}`);
+const carry = frames(pat());
+const clock = frames(pat({ clock: 'clock' }));
+const loopEnd = frames(pat({ starts: { a: 10, b: 47 } }));
+const stopEnd = w.patternFrames(pat({ starts: { a: 10, b: 47 }, runout: 'stop' }), fc);
+const skipEnd = frames(pat({ starts: { a: 10, b: 47 }, runout: 'skip' }));
+const cap = w.patternFrames(pat({ steps: [{ src: 'a', n: 1 }], reps: 99, starts: { a: 0 }, ...{} }), (id) => 100000);
+const big = w.patternFrames({ ...pat(), reps: 99, steps: [{ src: 'a', n: 1 }, { src: 'b', n: 1 }, { src: 'a', n: 1 }, { src: 'b', n: 1 }] }, () => 100000);
+const gone = frames(pat({ steps: [{ src: 'a', n: 1 }, { src: 'x', n: 2 }] }));
+const pieces = w.patternPieces(pat(), fc);
+const clip = (id, n) => ({ id, name: `walk_${id}.mp4`, media_kind: 'video', width: 160, height: 120, fps: 30, frame_count: n,
+  frame_times: Array.from({ length: n }, (_, i) => i / 30), in_frame: 0, out_frame: n - 1, work_frame: 0, crop_scale: 1 });
+const src = { a: clip('a', 100), b: clip('b', 50) };
+const sources = (id) => src[id] || null;
+let k = 0;
+const newId = () => `new${++k}`;
+const still = { id: 's1', kind: 'still', src: 'a', a: 5, b: 5, hold: null };
+const first = w.weavePlan([still, pat()], new Map(), sources, newId);
+// Made: the pieces carry weave.pattern. Then one fewer repeat and b gets 3 frames a step.
+const made = new Map([['s1', { id: 's1', weave: { kind: 'still', src: 'a', a: 5 } }],
+  ...pieces.map((x) => [x.id, { id: x.id, media_kind: 'video', frame_count: counts[x.src], in_frame: x.a, out_frame: x.b, weave: { kind: 'run', src: x.src, pattern: 'P' } }])]);
+const second = w.weavePlan([still, pat({ reps: 3, steps: [{ src: 'a', n: 1 }, { src: 'b', n: 3 }] })], made, sources, newId);
+const folded = w.picksFromItems(['s1', ...pieces.map((x) => x.id)], made, first.patterns);
+const unfolded = w.picksFromItems(['s1', ...pieces.map((x) => x.id)], made, {});
+console.log(JSON.stringify({ carry, clock, loopEnd, stop: stopEnd.out.length, stopped: stopEnd.stopped, skipEnd,
+  capLen: cap.out.length, capOcc: big.out.length, capped: big.capped, gone, pieces, first, second, folded, unfolded,
+  ticks: w.pickTicks(pat(), null, 6, sources), width: w.tileWidth(pat(), null, 'even', 6, sources),
+  label: w.patternLabel(pat(), (id) => src[id].name), flat: w.flattenPicks([still, pat()], fc).owner }));
+""", "w=weave.js")
+    # Carry on: each clip carries on from where it stopped; one clock: a clip passes over what it missed.
+    assert out["carry"] == ["a10", "b20", "b21", "a11", "b22", "b23", "a12", "b24", "b25", "a13", "b26", "b27"]
+    assert out["clock"] == ["a10", "b21", "b22", "a13", "b24", "b25", "a16", "b27", "b28", "a19", "b30", "b31"]
+    # b has frames 0..49: from 47 it loops back to 47, stops the pattern, or drops out.
+    assert out["loopEnd"][:9] == ["a10", "b47", "b48", "a11", "b49", "b47", "a12", "b48", "b49"]
+    assert out["stop"] == 5 and out["stopped"] is True
+    assert out["skipEnd"] == ["a10", "b47", "b48", "a11", "b49", "a12", "a13"]
+    assert out["capLen"] == 99 and out["capOcc"] == 300 and out["capped"] is True
+    assert out["gone"] == ["a10", "a11", "a12", "a13"]  # a clip that is gone is left out
+    pieces = out["pieces"]
+    assert len(pieces) == 8 and pieces[0]["id"] == "P~0~a" and pieces[1]["id"] == "P~1~b"
+    assert all(p["kind"] == "run" and p["piece"] and p["pattern"] == "P" for p in pieces)
+    assert (pieces[1]["a"], pieces[1]["b"]) == (20, 21) and (pieces[0]["a"], pieces[0]["b"]) == (10, 10)
+    first = out["first"]
+    assert [p["id"] for p in first["make"]["runs"]] == [p["id"] for p in pieces]
+    assert first["order"] == ["s1"] + [p["id"] for p in pieces] and first["make"]["masters"] == ["a", "b"]
+    assert set(first["patterns"]) == {"P"}
+    second = out["second"]
+    assert second["make"]["runs"] == []  # same ids, same clips: only patched
+    assert {"id": "P~1~b", "run": [20, 22]} in second["patch"]
+    assert sorted(second["drop"]) == ["P~6~a", "P~7~b"]
+    assert [p["kind"] for p in out["folded"]] == ["still", "pattern"] and out["folded"][1]["reps"] == 4
+    assert [p["kind"] for p in out["unfolded"]][:3] == ["still", "run", "run"]
+    assert out["ticks"] == 12 * 2 and out["width"] == 132
+    assert out["label"] == "a1·b2 ×4"
+    assert out["flat"] == [0, 1, 1, 1, 1, 1, 1, 1, 1]
+
 def test_phone_weave_loads_in_core(tmp_path):
     """A weave sent to the Mac: stills and photos load in the weave's order, the master clip is
     set aside (discarded, its entry kept), a run without a file of its own is left out until

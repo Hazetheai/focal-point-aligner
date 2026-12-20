@@ -15,6 +15,10 @@ What changed for the person who uses the Focal Point Aligner, newest first.
 - Phone Weave: leave it any time (the arrow at the top left, also when the phone is upright); the picks wait for you.
   Weave sets carry a badge and say which set they came from. The two buttons by the row are now one-tap switches. Tap
   a pick in the row to slip it to another part of its clip, or trim its ends, right on the lane.
+- Phone Weave: **patterns**. Tick clips and press **Pattern** to weave them by a rule (say one frame of this clip, two
+  of that, twenty times over), as one pick among the others. Each clip carries on where it stopped, or all run on one
+  clock; choose what happens when a clip runs out. Stripes on the lane show what it plays, and dragging them moves
+  where a clip starts. Done makes the pieces; the weave keeps the rules, so you can change them later.
 - Phone: **Play** in Arrange turns with the phone, so portrait pictures fill the screen held upright.
 - Stills play at the player's pace (6f, 12f, ½ s…) like any picture. Before, each still kept the length of its step in
   the clip, so stills taken every 120 frames stayed about 4 seconds whatever pace you chose. Tick **Keep the clip's

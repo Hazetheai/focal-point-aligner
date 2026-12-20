@@ -122,6 +122,15 @@ const P = {
   fullScreen: <path d="M3 7.5V3h4.5M12.5 3H17v4.5M17 12.5V17h-4.5M7.5 17H3v-4.5" />,
   find: <g><circle cx="8.5" cy="8.5" r="5" /><path d="M12.3 12.3L17 17" /></g>,
   rotate: <g><path d="M6 2.5h8v15H6z" /><path d="M2.5 10a7.5 7.5 0 0 1 5-7M17.5 10a7.5 7.5 0 0 1-5 7" /></g>,
+  // Weave patterns: clips woven by a rule (steps repeated), and the rule's switches.
+  pattern: <path d="M2.5 5.5h3v9h-3zM7.5 5.5h5v9h-5zM14.5 5.5h3v9h-3z" />,
+  breakApart: <g><path d="M2.5 6.5h5v7h-5zM12.5 6.5h5v7h-5z" /><path d="M10 3v2M10 9v2M10 15v2" /></g>,
+  carryOn: <g><path d="M3 7h11M3 13h11" /><path d="M12 5l3 2-3 2M12 11l3 2-3 2" /></g>,
+  oneClock: <g><circle cx="10" cy="10" r="7" /><path d="M10 6v4l3 2" /></g>,
+  endLoop: <g><path d="M4 8h9a3 3 0 0 1 0 6H7" /><path d="M9 12l-2 2 2 2" /></g>,
+  endStop: <path d="M5.5 5.5h9v9h-9z" />,
+  endSkip: <path d="M4 5l7 5-7 5zM14.5 5v10" />,
+  check: <path d="M4 10l4 4 8-8" />,
 }
 
 export function Icon({ name, size = 16, className = '' }) {
