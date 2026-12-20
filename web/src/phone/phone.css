@@ -473,7 +473,7 @@ button.slider-value:not(:disabled) { color: var(--text); border-color: var(--lin
 .wv-swatch { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: var(--r); }
 
 .wv-body { flex: 1; min-height: 0; display: flex; gap: var(--space-2); padding: var(--space-2) var(--space-2) 0; }
-.wv-lib { flex: none; width: 176px; display: flex; flex-direction: column; gap: var(--space-1); min-height: 0; }
+.wv-lib { flex: none; width: clamp(140px, 21vw, 176px); display: flex; flex-direction: column; gap: var(--space-1); min-height: 0; }
 .wv-libtabs { display: grid; grid-template-columns: 1fr 1fr; }
 .wv-libtabs button { justify-content: center; min-height: 36px; padding: 0 var(--space-1); font-size: 12.5px; }
 .wv-libscroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-1); }
@@ -491,7 +491,7 @@ button.slider-value:not(:disabled) { color: var(--text); border-color: var(--lin
 .wv-single { height: 52px; padding: 0; background: var(--bg2); border: 1px solid var(--edge); border-radius: var(--r); overflow: hidden; }
 .wv-single img { width: 100%; height: 100%; object-fit: cover; }
 
-.wv-mid { flex: none; width: clamp(184px, 32vw, 260px); display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; }
+.wv-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .wv-preview {
   position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
   background: var(--bg1); border-radius: var(--r); overflow: hidden;
@@ -503,33 +503,36 @@ button.slider-value:not(:disabled) { color: var(--text); border-color: var(--lin
 }
 .wv-tag { left: var(--space-1); top: var(--space-1); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .wv-caption { left: var(--space-1); right: var(--space-1); bottom: var(--space-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wv-tools { flex: none; display: flex; gap: var(--space-1); align-items: center; }
-.wv-tools .segmented button { min-height: 42px; padding: 0 var(--space-2); }
-.wv-take { flex: 1; min-height: var(--touch); padding: 0 var(--space-2); }
+.wv-take { flex: none; width: 96px; min-height: var(--touch); padding: 0 var(--space-2); gap: var(--space-1); }
+.wv-take .wv-mono { font: 600 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 .wv-panel {
-  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1);
-  background: var(--bg1); border-radius: var(--r); padding: var(--space-1) var(--space-2); overflow: hidden;
+  flex: none; width: clamp(232px, 34vw, 300px); display: flex; flex-direction: column; gap: 6px;
+  background: var(--bg1); border-radius: var(--r); padding: var(--space-2); overflow: hidden;
 }
 .wv-panel.empty { align-items: center; justify-content: center; text-align: center; }
-.wv-pickhead { flex: none; min-height: 32px; }
-.wv-picktitle { display: flex; align-items: center; gap: var(--space-1); font-weight: 600; white-space: nowrap; overflow: hidden; }
-.wv-pickdetail { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wv-row { flex: none; display: flex; align-items: center; gap: var(--space-1); }
-.wv-row .secondary { padding: 0 var(--space-2); gap: var(--space-1); font-weight: 400; }
-.wv-row .segmented button { min-height: 42px; padding: 0 var(--space-2); }
-.wv-grow { flex: 1; min-width: 0; }
+.wv-pickhead { flex: none; display: flex; align-items: center; gap: 2px; }
+.wv-pickname { flex: 1; min-width: 0; padding-right: var(--space-1); }
+.wv-pickhead .btn { min-width: 36px; height: 36px; padding: 0; }
+.wv-picktitle { display: flex; align-items: center; gap: var(--space-1); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wv-pickdetail { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+.wv-row { flex: none; display: flex; align-items: center; gap: var(--space-2); }
+.wv-row .segmented button { min-height: 36px; padding: 0 9px; }
 .wv-label { flex: 1; color: var(--dim); font-size: 12px; }
-.wv-stepper { display: flex; align-items: center; background: var(--bg2); border: 1px solid var(--edge); border-radius: var(--r); }
-.wv-stepper > button { width: 40px; height: 42px; background: none; border: 0; font-size: 18px; }
-.wv-stepper > span, .wv-stepper .wv-value { min-width: 64px; text-align: center; }
-.wv-stepper .wv-value { width: auto; font-size: 11.5px; color: var(--amber-text); }
+.wv-stepper { flex: none; display: flex; align-items: center; height: 36px; background: var(--bg2); border: 1px solid var(--edge); border-radius: var(--r); }
+.wv-stepper > button { width: 38px; height: 100%; background: none; border: 0; font-size: 18px; color: var(--text); }
+.wv-stepper > span, .wv-stepper .wv-value { min-width: 76px; text-align: center; }
+.wv-stepper .wv-value { width: auto; height: 100%; padding: 0; background: none; border: 0; font-size: 11.5px; color: var(--amber-text); }
+.wv-stepper.small > button { width: 30px; font-size: 16px; }
+.wv-stepper.small > span { min-width: 32px; font-size: 11.5px; }
+.wv-split { flex: none; width: 100%; min-height: 36px; padding: 0 var(--space-2); gap: 6px; white-space: nowrap; }
 .wv-pickhint { font-size: 12px; }
 
 .wv-lane { flex: none; padding: var(--space-1) var(--space-2) 0; display: flex; flex-direction: column; gap: 2px; }
 .wv-laneinfo { height: 18px; display: flex; align-items: center; gap: var(--space-1); font-size: 12px; white-space: nowrap; overflow: hidden; }
 .wv-lanename { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .wv-lanerow { display: flex; align-items: center; gap: var(--space-1); }
+.wv-lanerow > .segmented button { min-height: 42px; padding: 0 10px; }
 .wv-strip {
   position: relative; flex: 1; min-width: 0; height: 44px; overflow: hidden; background: var(--line); border-radius: var(--r);
   touch-action: none; cursor: col-resize;
@@ -544,7 +547,7 @@ button.slider-value:not(:disabled) { color: var(--text); border-color: var(--lin
   color: var(--amber-ink); background: var(--amber); border-radius: 1px;
 }
 .wv-mark.sel .wv-markn { background: #fff; }
-.wv-paint { position: absolute; top: 0; bottom: 0; background: rgba(242, 169, 59, 0.25); outline: 1px dashed var(--amber); pointer-events: none; }
+.wv-paint { position: absolute; top: 0; bottom: 0; background: rgba(242, 169, 59, 0.3); outline: 2px dashed var(--amber); outline-offset: -2px; pointer-events: none; }
 .wv-playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6); pointer-events: none; }
 .wv-playhead::before {
   content: ''; position: absolute; top: 0; left: -4px; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 6px solid #fff;
@@ -555,9 +558,9 @@ button.slider-value:not(:disabled) { color: var(--text); border-color: var(--lin
   padding: 0 var(--space-2) var(--safe-b); margin-top: var(--space-1); background: var(--bg1); border-top: 1px solid var(--line);
 }
 .wv-result > .segmented button { min-height: 40px; padding: 0 var(--space-2); }
-.wv-rscroll { flex: 1; min-width: 0; height: 60px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.wv-rscroll { flex: 1; min-width: 0; height: 60px; display: flex; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .wv-rscroll::-webkit-scrollbar { display: none; }
-.wv-rrow { position: relative; height: 60px; display: flex; align-items: center; gap: 6px; padding: 0 24px 0 var(--space-1); width: max-content; }
+.wv-rrow { position: relative; flex: none; height: 60px; display: flex; align-items: center; gap: 6px; padding: 0 72px 0 100%; width: max-content; }
 .wv-rrow .hint { white-space: nowrap; }
 .wv-rtile {
   flex: none; position: relative; height: 44px; border: 2px solid transparent; border-radius: var(--r); background: var(--bg2);
@@ -574,10 +577,10 @@ button.slider-value:not(:disabled) { color: var(--text); border-color: var(--lin
   font: 10px ui-monospace, SFMono-Regular, Menlo, monospace; color: #f2f2f2; background: rgba(0, 0, 0, 0.6); pointer-events: none;
 }
 .wv-grip {
-  position: absolute; top: -4px; bottom: -4px; right: -14px; width: 22px; display: flex; align-items: center; justify-content: center;
+  position: absolute; top: -8px; bottom: -8px; right: -24px; width: 40px; display: flex; align-items: center; justify-content: center;
   touch-action: none; cursor: ew-resize; z-index: 4;
 }
-.wv-grip > span { width: 6px; height: 28px; border-radius: var(--r); background: var(--amber); box-shadow: 0 0 0 2px var(--bg1); }
+.wv-grip > span { width: 8px; height: 32px; border-radius: var(--r); background: var(--amber); box-shadow: 0 0 0 2px var(--bg1); }
 
 .weave.portrait .wv-rotate { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-2); padding: var(--space-5); text-align: center; color: var(--dim); }
 .weave.portrait .wv-rotate p { margin: 0; max-width: 280px; }

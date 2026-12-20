@@ -1,7 +1,9 @@
 // Weave (phone, landscape): picks from several clips and photos in one order, like comping
-// takes. Library (clips · singles) → one clip as a zoomable filmstrip with a playhead → Take
-// a frame or paint a run → Result row (press and hold, then drag to move; drag the amber edge
-// to paint more frames or hold longer). Done turns the picks into the weave set's items.
+// takes. Library (clips · singles) → one clip as a zoomable filmstrip with a playhead → paint
+// a selection (or leave the playhead on a frame) and Take → Result row (press and hold, then
+// drag to move; drag the amber edge to paint more frames or hold longer). After a Take the
+// playhead sits just past it, so the next selection starts there. Done turns the picks into
+// the weave set's items.
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as db from '../engine/db.js'
 import { isVideo, itemAt, rangeOf } from '../engine/clip.js'
@@ -22,6 +24,7 @@ const LANE_COLORS = ['#4da3ff', '#6fcf6f', '#b39ddb', '#4dd0e1', '#f48fb1', '#ff
 const ZOOMS = [1, 2, 4, 8, 16, 32, 64, 128]
 const STRIP_TILE = 32
 const HOLD_MS = 350
+const HEAD_GRAB = 16
 const paceFramesOf = (pace) => Math.max(1, Math.round((pace.ms * HOLD_FPS) / 1000))
 
 function tc(seconds) {
@@ -107,6 +110,9 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
   const [zoom, setZoom] = useState(0)
   const [play, setPlay] = useState(null) // {kind: 'clip' | 'loop', frame, bmp, item}
   const [paint, setPaint] = useState(null) // {from, to} while painting a run on the strip
+  const [range, setRange] = useState(null) // {src, a, b}: the painted selection, waiting for Take
+  const [reveal, setReveal] = useState(null) // {id}: scroll Result so this pick sits under Take
+  const takeRef = useRef(null)
   const [full, setFull] = useState(false)
   const [busy, setBusy] = useState(null)
   const [pace, setPace] = useState(readPace)
@@ -142,6 +148,7 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
   const n = clip ? Math.max(1, clip.frame_count || 1) : 1
   const ph = clip ? Math.max(0, Math.min(n - 1, heads[active] ?? rangeOf(clip).work)) : 0
   const setHead = useCallback((id, f) => setHeads((h) => ({ ...h, [id]: f })), [])
+  const shownRange = range && range.src === active ? range : null
   const openItem = useMemo(() => (clip ? { ...clip, in_frame: 0, out_frame: n - 1, work_frame: 0 } : null), [clip, n])
 
   const halt = useCallback(async () => {
@@ -159,17 +166,25 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
     const at = insertIndex(picks.length, sel, opts.place)
     setPicks((ps) => [...ps.slice(0, at), p, ...ps.slice(at)])
     setSel(at)
+    setReveal({ id: p.id })
   }
+  // Take: the painted selection as a run, else the frame under the playhead. Then the playhead
+  // sits on the frame after it, wherever it was, so the next selection carries on from there.
   const take = () => {
     if (!clip) return
     halt()
-    addPick({ id: db.newId(), kind: 'still', src: active, a: ph, b: ph, hold: null })
+    const a = shownRange ? shownRange.a : ph
+    const b = shownRange ? shownRange.b : ph
+    addPick({ id: db.newId(), kind: b > a ? 'run' : 'still', src: active, a, b, hold: null })
+    setRange(null)
     setView(null)
+    setHead(active, Math.min(n - 1, b + 1))
   }
+  // Painting chooses frames; Take adds them. A tap clears the choice and moves the playhead.
   const painted = (a, b) => {
     const lo = Math.min(a, b)
     const hi = Math.max(a, b)
-    addPick(hi > lo ? { id: db.newId(), kind: 'run', src: active, a: lo, b: hi, hold: null } : { id: db.newId(), kind: 'still', src: active, a: hi, b: hi, hold: null })
+    setRange(hi > lo ? { src: active, a: lo, b: hi } : null)
     setView(null)
   }
   const addSingle = (entry) => {
@@ -299,7 +314,10 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
   const previewTitle = play
     ? `${play.item.name} · frame ${play.frame}`
     : shownPick >= 0 ? (vitems[shownPick]?.name || '') : clip ? `${clip.name} · frame ${ph}` : 'Pick a clip'
-  const previewTag = paint ? `${Math.abs(paint.to - paint.from) + 1} frames` : clip && shownPick < 0 ? tc(timeOf(clip, ph)) : ''
+  const previewTag = paint ? `${Math.abs(paint.to - paint.from) + 1} frames`
+    : shownRange && shownPick < 0 && !play ? `${shownRange.b - shownRange.a + 1} frames chosen`
+      : clip && shownPick < 0 ? tc(timeOf(clip, ph)) : ''
+  const takeLabel = shownRange ? `Take frames ${shownRange.a}–${shownRange.b} as a run` : 'Take the frame under the playhead'
 
   const fullSet = useMemo(() => ({ ...set, order: vitems.filter(Boolean).map((v) => v.id) }), [set, vitems])
   const fullItems = useMemo(() => new Map(vitems.filter(Boolean).map((v) => [v.id, v])), [vitems])
@@ -347,26 +365,30 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
           onOpen={(id) => { halt(); setActive(id); setView(null); setZoom(0) }} onSingle={addSingle} />
         <div className="wv-mid">
           <Preview item={previewItem} frame={previewFrame} set={set} play={play} title={previewTitle} tag={previewTag} />
-          <div className="wv-tools">
-            <Segmented label="Dragging on the clip" value={mode} onChange={setMode} options={[
-              { value: 'scrub', icon: 'scrub', title: 'Drag on the clip moves the playhead' },
-              { value: 'paint', icon: 'paint', title: 'Drag on the clip paints a run of frames' }]} />
-            <Btn icon={play?.kind === 'clip' ? 'pause' : 'play'} label={play?.kind === 'clip' ? 'Pause the clip' : 'Play the clip from the playhead'}
-              pressed={play?.kind === 'clip'} disabled={!clip} onClick={toggleClip} />
-            <button type="button" className="primary wv-take" disabled={!clip} title="Take the frame under the playhead"
-              aria-label="Take the frame under the playhead" onClick={take}>
-              <Icon name="take" size={20} /> Take
-            </button>
-          </div>
         </div>
         <PickPanel sp={sp} sel={sel} kind={spKind} src={spSrc} color={sp && isClipPick(sp) ? colorOf(sp.src) : 'var(--dim)'}
           paceFrames={paceFrames} opts={opts} setOpts={setOpts} splitCount={splitCount} looping={play?.kind === 'loop'}
           onLoop={loopRun} onFind={find} onRemove={remove} onStep={stepLength} onResetHold={resetHold} onSplit={split} />
       </div>
       <Lane clip={clip} clipId={active} color={colorOf(active)} n={n} ph={ph} setPh={(f) => { if (play?.kind === 'clip') halt(); setView(null); setHead(active, f) }}
-        mode={mode} zoom={zoom} setZoom={setZoom} picks={picks} sel={sel} paint={paint} setPaint={setPaint} onPainted={painted} />
+        mode={mode} zoom={zoom} setZoom={setZoom} picks={picks} sel={sel} paint={paint} setPaint={setPaint} onPainted={painted}
+        range={shownRange}
+        tools={(
+          <>
+            <Segmented label="Dragging on the clip" value={mode} onChange={setMode} options={[
+              { value: 'scrub', icon: 'scrub', title: 'Drag on the clip moves the playhead' },
+              { value: 'paint', icon: 'paint', title: 'Drag on the clip chooses frames for a run; Take adds them' }]} />
+            <Btn icon={play?.kind === 'clip' ? 'pause' : 'play'} label={play?.kind === 'clip' ? 'Pause the clip' : 'Play the clip from the playhead'}
+              pressed={play?.kind === 'clip'} disabled={!clip} onClick={toggleClip} />
+          </>
+        )}
+        take={(
+          <button ref={takeRef} type="button" className="primary wv-take" disabled={!clip} title={takeLabel} aria-label={takeLabel} onClick={take}>
+            <Icon name="take" size={20} /><span className="wv-mono">{shownRange ? `${shownRange.b - shownRange.a + 1}f` : 'Take'}</span>
+          </button>
+        )} />
       <ResultRow picks={picks} vitems={vitems} sources={sources} sel={sel} sizes={opts.sizes} paceFrames={paceFrames} colorOf={colorOf}
-        set={set} place={opts.place} setOpts={setOpts} onSelect={select} onMove={movePick}
+        set={set} place={opts.place} setOpts={setOpts} onSelect={select} onMove={movePick} reveal={reveal} anchor={takeRef}
         onStretch={(i, patch) => {
           patchPick(i, patch)
           const p = picks[i]
@@ -472,7 +494,13 @@ function Preview({ item, frame, set, play, title, tag }) {
 // ------------------------------------------------------------------ selected pick
 
 function PickPanel({ sp, sel, kind, src, color, paceFrames, opts, setOpts, splitCount, looping, onLoop, onFind, onRemove, onStep, onResetHold, onSplit }) {
-  if (!sp) return <div className="wv-panel empty"><p className="hint">Take a frame, paint a run, or tap a photo. Tap a pick in the row below to change it.</p></div>
+  if (!sp) {
+    return (
+      <div className="wv-panel empty">
+        <p className="hint">Paint frames on the clip (or leave the playhead on one), then Take. Tap a photo to add it. Tap a pick in the row below to change it.</p>
+      </div>
+    )
+  }
   const clipPick = kind === 'still' || kind === 'run'
   const isRun = kind === 'run'
   const hold = normalizeHold(sp.hold)
@@ -483,20 +511,18 @@ function PickPanel({ sp, sel, kind, src, color, paceFrames, opts, setOpts, split
       : hold ? `holds ${holdLabel(hold)}` : `holds the pace (${paceFrames}f)`
   const lenText = clipPick ? `${sp.b - sp.a + 1} frame${sp.b > sp.a ? 's' : ''}` : hold ? `${hold}f` : 'pace'
   const loopLabel = isRun ? (looping ? 'Stop the loop' : 'Loop this run in the preview') : 'Play the weave full screen from here'
+  const findLabel = clipPick ? 'Show this pick in its clip' : 'Show this photo'
+  const splitLabel = `Split this run into ${splitCount} stills, one every ${opts.every} frames`
+  const every = (d) => setOpts((o) => ({ ...o, every: Math.max(1, Math.min(SPLIT_EVERY_MAX, o.every + d)) }))
   return (
     <div className="wv-panel">
       <div className="wv-pickhead">
-        <div className="wv-picktitle"><span className="wv-swatch" style={{ background: color }} aria-hidden="true" />{sel + 1} · {name}</div>
-        <div className="wv-mono wv-pickdetail">{detail}</div>
-      </div>
-      <div className="wv-row">
-        <button type="button" className="secondary wv-grow" title={loopLabel} aria-label={loopLabel} onClick={onLoop}>
-          <Icon name={isRun ? (looping ? 'pause' : 'play') : 'fullScreen'} size={20} />{isRun ? 'Loop' : 'From here'}
-        </button>
-        <button type="button" className="secondary wv-grow" title={clipPick ? 'Show this pick in its clip' : 'Show this photo'}
-          aria-label={clipPick ? 'Show this pick in its clip' : 'Show this photo'} onClick={onFind}>
-          <Icon name="find" size={20} />{clipPick ? 'In clip' : 'Show'}
-        </button>
+        <div className="wv-pickname">
+          <div className="wv-picktitle"><span className="wv-swatch" style={{ background: color }} aria-hidden="true" />{sel + 1} · {name}</div>
+          <div className="wv-mono wv-pickdetail">{detail}</div>
+        </div>
+        <Btn icon={isRun ? (looping ? 'pause' : 'play') : 'fullScreen'} label={loopLabel} pressed={isRun && looping} onClick={onLoop} />
+        <Btn icon="find" label={findLabel} onClick={onFind} />
         <Btn icon="trash" label="Delete this pick" className="danger-quiet" onClick={onRemove} />
       </div>
       <div className="wv-row">
@@ -510,19 +536,22 @@ function PickPanel({ sp, sel, kind, src, color, paceFrames, opts, setOpts, split
         </div>
       </div>
       {isRun ? (
+        <>
         <div className="wv-row">
-          <div className="wv-stepper" role="group" aria-label="Split every so many frames">
-            <button type="button" title="Split more often" aria-label="Split more often" onClick={() => setOpts((o) => ({ ...o, every: Math.max(1, o.every - 1) }))}>−</button>
-            <span className="wv-mono">every {opts.every}f</span>
-            <button type="button" title="Split less often" aria-label="Split less often" onClick={() => setOpts((o) => ({ ...o, every: Math.min(SPLIT_EVERY_MAX, o.every + 1) }))}>+</button>
+          <span className="wv-label">Stills apart</span>
+          <div className="wv-stepper small" role="group" aria-label="Frames between the stills">
+            <button type="button" title="Fewer frames between the stills" aria-label="Fewer frames between the stills" onClick={() => every(-1)}>−</button>
+            <span className="wv-mono">{opts.every}f</span>
+            <button type="button" title="More frames between the stills" aria-label="More frames between the stills" onClick={() => every(1)}>+</button>
           </div>
           <Segmented label="How long the stills hold" value={opts.timing} onChange={(v) => setOpts((o) => ({ ...o, timing: v }))} options={[
             { value: 'pace', icon: 'hold', title: 'The stills hold for the player’s pace' },
             { value: 'clip', icon: 'clipTiming', title: 'The stills keep the clip’s timing: each lasts until the next' }]} />
-          <button type="button" className="secondary wv-grow" title={`Split into ${splitCount} stills`} aria-label={`Split into ${splitCount} stills`} onClick={onSplit}>
-            <Icon name="split" size={20} /><span className="wv-mono">{splitCount}</span>
-          </button>
         </div>
+        <button type="button" className="secondary wv-split" title={splitLabel} aria-label={splitLabel} onClick={onSplit}>
+          <Icon name="split" size={18} />Split into {splitCount} stills
+        </button>
+        </>
       ) : (
         <p className="hint wv-pickhint">{clipPick ? 'Drag the amber edge in the row below to paint more frames in at the clip’s speed.' : 'Drag the amber edge in the row below to hold it longer.'}</p>
       )}
@@ -532,7 +561,7 @@ function PickPanel({ sp, sel, kind, src, color, paceFrames, opts, setOpts, split
 
 // ------------------------------------------------------------------ the open clip
 
-function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, sel, paint, setPaint, onPainted }) {
+function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, sel, paint, setPaint, onPainted, range, tools, take }) {
   const box = useRef(null)
   const { w: W } = useSize(box)
   const z = ZOOMS[zoom]
@@ -578,9 +607,13 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
     if (!clip) return
     try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* gone */ }
     const x = localX(e)
-    const d = { mode, x, x0: x, t0: e.timeStamp, ph0: ph, off: offNow, phx: ph * ppf - offNow, moved: false }
+    // On the playhead (a finger's width either side): drag the playhead itself, in either mode.
+    const onHead = Math.abs(x - (ph * ppf - offNow)) <= HEAD_GRAB
+    const d = { mode: onHead ? 'head' : mode, x, x0: x, t0: e.timeStamp, ph0: ph, off: offNow, phx: ph * ppf - offNow, moved: false }
     drag.current = d
-    if (mode === 'paint') {
+    if (d.mode === 'head') {
+      // stays where it is until the finger moves
+    } else if (mode === 'paint') {
       const f = frameAtX(x)
       d.from = f
       setPaint({ from: f, to: f })
@@ -595,7 +628,9 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
     d.x = localX(e)
     const dx = d.x - d.x0
     if (Math.abs(dx) > 4) d.moved = true
-    if (d.mode === 'paint') {
+    if (d.mode === 'head') {
+      setPh(frameAtX(d.x, d.off))
+    } else if (d.mode === 'paint') {
       const f = frameAtX(d.x, d.off)
       setPaint({ from: d.from, to: f })
       setPh(f)
@@ -621,6 +656,7 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
       if (f != null) onPainted(d.from, f)
       return
     }
+    if (d.mode === 'head') return
     if (z > 1 && !d.moved && e.timeStamp - d.t0 < 300) setPh(frameAtX(d.x))
   }
 
@@ -643,9 +679,10 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
         <span className="wv-lanename">{clip?.name || 'No clip open'}</span>
         <span className="wv-mono">{info}</span>
         <span className="wv-flex" />
-        <span className="wv-mono wv-dim">{mode === 'paint' ? 'drag to paint a run' : z > 1 ? 'drag moves the film' : 'drag to look'}</span>
+        <span className="wv-mono wv-dim">{mode === 'paint' ? (range ? 'Take adds the frames' : 'paint frames, then Take') : z > 1 ? 'drag moves the film' : 'drag to look'}</span>
       </div>
       <div className="wv-lanerow">
+        {tools}
         <div ref={box} className="wv-strip" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
           aria-label={clip ? `${clip.name}: drag to ${mode === 'paint' ? 'paint a run of frames' : 'move the playhead'}` : 'No clip open'}>
           {clip && tiles.map((t) => <StripTile key={`${t.x + offNow}`} item={clip} frame={t.f} x={t.x} />)}
@@ -658,13 +695,16 @@ function Lane({ clip, clipId, color, n, ph, setPh, mode, zoom, setZoom, picks, s
               </div>
             )
           })}
-          {paint && (
-            <div className="wv-paint" style={{ left: Math.min(paint.from, paint.to) * ppf - offNow, width: Math.max(2, (Math.abs(paint.to - paint.from) + 1) * ppf) }} />
-          )}
+          {(paint || range) && (() => {
+            const a = paint ? Math.min(paint.from, paint.to) : range.a
+            const b = paint ? Math.max(paint.from, paint.to) : range.b
+            return <div className="wv-paint" style={{ left: a * ppf - offNow, width: Math.max(2, (b - a + 1) * ppf) }} />
+          })()}
           {clip && <div className="wv-playhead" style={{ left: ph * ppf - offNow }} />}
         </div>
         <Btn icon="zoomOut" label="Zoom out: more of the clip" disabled={zoom <= 0} onClick={() => setZoom(Math.max(0, zoom - 1))} />
         <Btn icon="zoomIn" label="Zoom in: closer to single frames" disabled={zoom >= zoomTop} onClick={() => setZoom(Math.min(zoomTop, zoom + 1))} />
+        {take}
       </div>
     </div>
   )
@@ -679,7 +719,7 @@ const StripTile = memo(function StripTile({ item, frame, x }) {
 
 // ------------------------------------------------------------------ result
 
-function ResultRow({ picks, vitems, sources, sel, sizes, paceFrames, colorOf, set, place, setOpts, onSelect, onMove, onStretch }) {
+function ResultRow({ picks, vitems, sources, sel, sizes, paceFrames, colorOf, set, place, setOpts, onSelect, onMove, onStretch, reveal, anchor }) {
   const scroller = useRef(null)
   const press = useRef(null)
   const [move, setMove] = useState(null) // {i, dx, target, xs, ws}
@@ -694,6 +734,20 @@ function ResultRow({ picks, vitems, sources, sel, sizes, paceFrames, colorOf, se
     el.addEventListener('touchmove', stop, { passive: false })
     return () => el.removeEventListener('touchmove', stop)
   }, [])
+
+  // The row has a screen's width of room before the first pick, so any pick can slide under
+  // Take; it opens scrolled to the end.
+  useLayoutEffect(() => { const el = scroller.current; if (el) el.scrollLeft = el.scrollWidth }, [])
+  // A new pick: scroll so its amber edge sits under the Take button, for Take → drag the edge.
+  useLayoutEffect(() => {
+    const el = scroller.current
+    const tile = reveal && el?.querySelector(`[data-id="${reveal.id}"]`)
+    const take = anchor?.current
+    if (!tile || !take) return
+    const tr = take.getBoundingClientRect()
+    const delta = tile.getBoundingClientRect().right - (tr.left + tr.width / 2)
+    el.scrollTo({ left: el.scrollLeft + delta, behavior: 'smooth' })
+  }, [reveal]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const measure = () => {
     const kids = [...scroller.current.querySelectorAll('[data-i]')]
@@ -835,7 +889,7 @@ const ResultTile = memo(function ResultTile({ i, pick, item, w, color, selected,
   const what = kind === 'run' ? `frames ${pick.a}–${pick.b}` : kind === 'still' ? `frame ${pick.a}` : 'photo'
   const aria = `${i + 1}: ${item?.name || 'missing'} · ${what}. Press and hold, then drag to move.`
   return (
-    <div data-i={i} role="button" tabIndex={0} aria-label={aria} title={aria}
+    <div data-i={i} data-id={pick.id} role="button" tabIndex={0} aria-label={aria} title={aria}
       className={`wv-rtile${selected ? ' sel' : ''}${lifted ? ' lifted' : ''}${kind === 'run' ? ' run' : ''}${moving && !lifted ? ' shifting' : ''}`}
       style={{ width: w, transform: `translateX(${shift}px)${lifted ? ' translateY(-4px)' : ''}` }}
       onPointerDown={onDown} onPointerUp={onUp} onContextMenu={(e) => e.preventDefault()}>
