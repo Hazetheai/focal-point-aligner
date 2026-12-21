@@ -34,6 +34,8 @@ async function pump() {
         const release = holdBitmap(big)
         const small = big?.width ? await shrink(big) : null
         release()
+        // Nothing read (a frame let go of while it was copied): forget it so it is asked again.
+        if (!small) cache.delete(job.key)
         job.entry.bmp = small
         job.resolve(small)
       } catch {
@@ -91,9 +93,22 @@ export function useTile(item, frame) {
       photoTile(item).then((b) => { if (alive) setGot({ key, b }) }).catch(() => {})
       return () => { alive = false }
     }
-    const r = requestTile(item, frame)
-    r.p.then((b) => { if (alive && b) setGot({ key, b }) })
-    return () => { alive = false; r.release() }
+    let r = null
+    let tries = 0
+    const ask = () => {
+      r = requestTile(item, frame)
+      const mine = r
+      mine.p.then((b) => {
+        if (!alive) return
+        if (b) { setGot({ key, b }); return }
+        // Not read: try again a little later (a busy reader, a frame let go of meanwhile).
+        mine.release()
+        tries += 1
+        if (tries < 4) setTimeout(() => { if (alive) ask() }, 400 * tries)
+      })
+    }
+    ask()
+    return () => { alive = false; r?.release() }
     // key covers the item's file and the frame
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
@@ -142,7 +157,7 @@ export function useLatestFrame(item, frame) {
 
 /** Draw `bmp` into a canvas so it covers w×h (centre crop). */
 export function drawCover(canvas, bmp, w, h) {
-  const dpr = Math.min(3, window.devicePixelRatio || 1)
+  const dpr = Math.min(2, window.devicePixelRatio || 1)
   canvas.width = Math.max(1, Math.round(w * dpr))
   canvas.height = Math.max(1, Math.round(h * dpr))
   const ctx = canvas.getContext('2d')

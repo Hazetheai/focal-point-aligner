@@ -67,7 +67,7 @@ export default function PreviewTab({ set, items, order, index, current: item, go
   useEffect(() => {
     const c = canvas.current
     if (!c || !bmp || !current || !cw) return
-    const dpr = window.devicePixelRatio || 1
+    const dpr = Math.min(2, window.devicePixelRatio || 1) // 2× is sharp on a phone; 3× draws 2.25× the pixels (battery)
     c.width = Math.round(cw * dpr)
     c.height = Math.round(ch * dpr)
     drawFramed(c.getContext('2d'), bmp, current, set, tw, th, c.width, c.height)
@@ -76,7 +76,7 @@ export default function PreviewTab({ set, items, order, index, current: item, go
   useEffect(() => {
     const c = over.current
     if (!c || !nbBmp || !nbItem || !cw) return
-    const dpr = window.devicePixelRatio || 1
+    const dpr = Math.min(2, window.devicePixelRatio || 1) // 2× is sharp on a phone; 3× draws 2.25× the pixels (battery)
     c.width = Math.round(cw * dpr)
     c.height = Math.round(ch * dpr)
     drawFramed(c.getContext('2d'), nbBmp, nbItem, set, tw, th, c.width, c.height)

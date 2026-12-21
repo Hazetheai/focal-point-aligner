@@ -107,6 +107,9 @@ const P = {
   neighborsOff: <g><path d="M5 6.5h10v7H5z" /><path d="M2.5 7v6M17.5 7v6" strokeDasharray="1.5 1.5" strokeOpacity="0.5" /></g>,
   // Discarded items, and bringing one back.
   trash: <path d="M4 5.5h12M8 5.5v-2h4v2M5.5 5.5l1 11h7l1-11" />,
+  // Sets (phone): put away in the archive / rename.
+  archive: <g><path d="M3 4h14v3.5H3z" /><path d="M4.5 7.5v8.5h11V7.5M8 10.5h4" /></g>,
+  rename: <g><path d="M3 15.5h4l8.5-8.5-4-4L3 11.5z" /><path d="M10 5l4 4" /></g>,
   restore: <path d="M5.5 8.5h7a4 4 0 0 1 0 8H9M8.5 5L5 8.5 8.5 12" />,
   // Weave (phone): picks from several clips in one row, like comping takes.
   weave: <g><path d="M2.5 5h6M11.5 5h6M2.5 10h3M8.5 10h9M2.5 15h9M14.5 15h3" /><path d="M8.5 3.5v3M11.5 3.5v3M5.5 8.5v3M11.5 13.5v3" /></g>,

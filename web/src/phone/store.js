@@ -58,6 +58,65 @@ export function newWeaveSet(source) {
   }
 }
 
+/** The weaves made from `sourceId`, newest first. */
+export const weavesOf = (sets, sourceId) => sets.filter((o) => o.weave?.source === sourceId).sort((a, b) => (b.updated || 0) - (a.updated || 0))
+
+/** "Weave of Canal walk": the source's name now, or the name it had when it was deleted. */
+export function weaveSourceName(set, sets) {
+  const src = sets?.find((o) => o.id === set.weave?.source)
+  return src ? src.name : `${set.weave?.source_name || 'a set'} (deleted)`
+}
+
+/** "Canal walk copy", "Canal walk copy 2": a name no other set has. */
+export function copyName(name, sets) {
+  const taken = new Set(sets.map((o) => o.name))
+  let out = `${name} copy`
+  for (let n = 2; taken.has(out); n += 1) out = `${name} copy ${n}`
+  return out
+}
+
+/**
+ * A copy of a set with items of its own that share the same files (nothing is copied twice)
+ * and the same thumbnails. A weave's copy is a weave of the same set, with new ids for its
+ * picks and patterns (pattern pieces keep their `<pattern>~<n>~<clip>` form).
+ */
+export async function copySet(id, name) {
+  const set = await db.getSet(id)
+  const items = await db.listItems(id)
+  const ids = new Map()
+  const pats = new Map()
+  const patId = (old) => { if (!pats.has(old)) pats.set(old, db.newId()); return pats.get(old) }
+  const newId = (old) => {
+    if (old == null) return old
+    if (old.includes('~')) { const [head, ...rest] = old.split('~'); return [patId(head), ...rest].join('~') }
+    if (!ids.has(old)) ids.set(old, db.newId())
+    return ids.get(old)
+  }
+  const copy = { ...set, id: db.newId(), name, created: Date.now(), updated: Date.now(), archived: false }
+  for (const it of items) {
+    const next = { ...it, id: newId(it.id), set_id: copy.id, file_id: db.fileKey(it) }
+    if (it.weave?.pattern) next.weave = { ...it.weave, pattern: patId(it.weave.pattern) }
+    await db.addItemRef(next, await db.getThumb(it.id))
+  }
+  const mapList = (list) => (list || []).map(newId)
+  copy.arrangements = Object.fromEntries(Object.entries(set.arrangements || {}).map(([k, v]) => [k, mapList(v)]))
+  copy.order = mapList(set.order)
+  copy.current_id = newId(set.current_id)
+  if (set.weave) {
+    const pick = (p) => (p.kind === 'pattern' ? { ...p, id: patId(p.id) } : { ...p, id: newId(p.id) })
+    copy.weave = {
+      ...set.weave,
+      picks: set.weave.picks ? set.weave.picks.map(pick) : set.weave.picks,
+      patterns: Object.fromEntries(Object.entries(set.weave.patterns || {}).map(([k, p]) => [patId(k), { ...p, id: patId(k) }])),
+    }
+  }
+  await db.putSet(copy)
+  return copy
+}
+
+/** A weave with nothing in it (no pictures, no picks): left over from opening Weave and leaving. */
+export const emptyWeave = (set, count) => !!set.weave && !count && !set.weave.picks?.length && !Object.keys(set.weave.patterns || {}).length
+
 // ------------------------------------------------------------------ arrangements
 
 /** Every arrangement gets new ids at the end; order follows the active one. */
@@ -303,7 +362,7 @@ export function useSet(id) {
       for (const p of patch) {
         const it = items.get(p.id)
         if (!it) continue
-        const next = p.run ? { ...it, ...withRange(it, { in_frame: p.run[0], out_frame: p.run[1], work_frame: it.work_frame }) } : { ...it, ...p.patch }
+        const next = p.run ? { ...it, ...withRange(it, { in_frame: p.run[0], out_frame: p.run[1], work_frame: p.run[0] }) } : { ...it, ...p.patch }
         if (p.patch && p.patch.hold_frames === undefined) delete next.hold_frames
         items.set(p.id, next)
       }
@@ -341,7 +400,12 @@ async function thumbFrom(bitmap) {
   const ctx = c.getContext('2d')
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(bitmap, 0, 0, c.width, c.height)
-  return canvasBlob(c, 'image/jpeg', 0.85)
+  try {
+    return await canvasBlob(c, 'image/jpeg', 0.85)
+  } finally {
+    c.width = 0
+    c.height = 0
+  }
 }
 
 const VIDEO_TYPE = { '.mov': 'video/quicktime', '.mp4': 'video/mp4', '.m4v': 'video/x-m4v', '.webm': 'video/webm' }
@@ -447,21 +511,25 @@ export async function importFiles(setId, files, takenNames, onProgress) {
 
 // ------------------------------------------------------------------ media caches
 
+/** Cache a promise; one that fails or gives nothing is forgotten, so the next ask tries again. */
+function remember(map, key, make) {
+  if (map.has(key)) return map.get(key)
+  const p = make()
+  map.set(key, p)
+  p.then((v) => { if (!v && map.get(key) === p) map.delete(key) }, () => { if (map.get(key) === p) map.delete(key) })
+  return p
+}
+
 const thumbUrls = new Map()
 export function thumbUrl(id) {
-  if (!thumbUrls.has(id)) {
-    thumbUrls.set(id, db.getThumb(id).then((b) => (b ? URL.createObjectURL(b) : null)))
-  }
-  return thumbUrls.get(id)
+  return remember(thumbUrls, id, () => db.getThumb(id).then((b) => (b ? URL.createObjectURL(b) : null)))
 }
 
 const thumbBitmaps = new Map()
 export function thumbBitmap(id) {
-  if (!thumbBitmaps.has(id)) {
-    thumbBitmaps.set(id, db.getThumb(id).then((b) => (b ? createImageBitmap(b) : null)))
-    if (thumbBitmaps.size > 400) thumbBitmaps.delete(thumbBitmaps.keys().next().value)
-  }
-  return thumbBitmaps.get(id)
+  const p = remember(thumbBitmaps, id, () => db.getThumb(id).then((b) => (b ? createImageBitmap(b) : null)))
+  if (thumbBitmaps.size > 400) thumbBitmaps.delete(thumbBitmaps.keys().next().value)
+  return p
 }
 
 // A cache drops its oldest bitmaps, but one still on screen must not be closed: drawing a
@@ -543,7 +611,9 @@ export function readerFor(item, side = WORK_SIDE) {
   while (readers.size > READERS_MAX) {
     const [k, old] = readers.entries().next().value
     readers.delete(k)
-    old.then((r) => r.close()).catch(() => {})
+    // Close it after the decodes already queued on it (closing at once failed them: blank tiles).
+    const tail = queues.get(k) || Promise.resolve()
+    old.then((r) => tail.then(() => r.close())).catch(() => {})
   }
   return p
 }
@@ -592,13 +662,18 @@ export const shownItem = (item) => (isVideo(item) ? itemAt(item, rangeOf(item).w
 export async function refreshClipThumb(item) {
   const bmp = await frameBitmap(item, rangeOf(item).work, THUMB_SIDE)
   if (!bmp) return
-  await db.putThumb(item.id, await thumbFrom(bmp))
+  await newThumb(item.id, await thumbFrom(bmp))
+}
+
+/** Store a new thumbnail for `id` and let every cached picture of it go. */
+async function newThumb(id, blob) {
+  await db.putThumb(id, blob)
   for (const m of [thumbUrls, thumbBitmaps]) {
-    const old = m.get(item.id)
-    m.delete(item.id)
+    const old = m.get(id)
+    m.delete(id)
     if (m === thumbUrls) old?.then((u) => u && URL.revokeObjectURL(u)).catch(() => {})
   }
-  bumpThumb(item.id)
+  bumpThumb(id)
 }
 
 export function useMediaBitmap(item) {
@@ -637,7 +712,7 @@ export function useThumbUrl(id, version = 0) {
   const [url, setUrl] = useState(null)
   useEffect(() => {
     let alive = true
-    thumbUrl(id).then((u) => { if (alive) setUrl(u) })
+    thumbUrl(id).then((u) => { if (alive) setUrl(u) }).catch(() => {})
     return () => { alive = false }
   }, [id, version])
   return url
@@ -650,18 +725,40 @@ export function lookKey(item, set) {
     set.target_width, set.target_height].join('|')
 }
 
+/** At most `n` jobs at once (iOS limits canvas memory: many at once left pictures blank). */
+function limiter(n) {
+  let running = 0
+  const waiting = []
+  const next = () => {
+    if (running >= n || !waiting.length) return
+    running += 1
+    const { job, resolve, reject } = waiting.shift()
+    job().then(resolve, reject).finally(() => { running -= 1; next() })
+  }
+  return (job) => new Promise((resolve, reject) => { waiting.push({ job, resolve, reject }); next() })
+}
+const drawing = limiter(2)
+
 const aligned = new Map() // key -> Promise<url>
 export function alignedThumbUrl(item, set, width) {
   const key = `${lookKey(item, set)}|${width}`
   if (!aligned.has(key)) {
-    aligned.set(key, thumbBitmap(item.id).then(async (bmp) => {
+    remember(aligned, key, () => drawing(async () => {
+      const bmp = await thumbBitmap(item.id)
       if (!bmp) return null
       const h = Math.round(width * set.target_height / set.target_width)
       const c = document.createElement('canvas')
       c.width = width
       c.height = h
-      drawFramed(c.getContext('2d'), bmp, shownItem(item), set, set.target_width, set.target_height, width, h)
-      return URL.createObjectURL(await canvasBlob(c, 'image/png'))
+      try {
+        drawFramed(c.getContext('2d'), bmp, shownItem(item), set, set.target_width, set.target_height, width, h)
+        // Fill has no see-through parts: JPEG is quicker to make than PNG.
+        const place = (item.framing || set.default_framing) === 'place'
+        return URL.createObjectURL(await canvasBlob(c, place ? 'image/png' : 'image/jpeg', 0.9))
+      } finally {
+        c.width = 0 // give the canvas memory back now, not at the next garbage collection
+        c.height = 0
+      }
     }))
     if (aligned.size > 600) {
       const [k, p] = aligned.entries().next().value
@@ -678,7 +775,15 @@ export function useAlignedThumb(item, set, width) {
   useEffect(() => {
     let alive = true
     if (!key) return undefined
-    alignedThumbUrl(item, set, width).then((u) => { if (alive) setUrl(u) })
+    let tries = 0
+    const get = () => alignedThumbUrl(item, set, width).then((u) => {
+      if (!alive) return
+      if (u) { setUrl(u); return }
+      // Not there yet (a thumb still being written) or failed: try again a little later.
+      tries += 1
+      if (tries < 4) setTimeout(get, 600 * tries)
+    }, () => { tries += 1; if (alive && tries < 4) setTimeout(get, 600 * tries) })
+    get()
     return () => { alive = false }
     // key covers every field the picture depends on
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -832,6 +937,12 @@ export async function makeWeave(set, picks, items, sources, onProgress, cancel =
       await db.addItemRef(item, bmp ? await thumbFrom(bmp) : await db.getThumb(clip.id))
       added.push(item)
       step()
+    }
+    // A run slipped or trimmed: its thumbnail shows its new first frame (like a new run).
+    for (const p of plan.patch) {
+      if (!p.run || !items.get(p.id)) continue
+      const bmp = await frameBitmap(items.get(p.id), p.run[0], THUMB_SIDE).catch(() => null)
+      if (bmp) await newThumb(p.id, await thumbFrom(bmp))
     }
     for (const p of singles) {
       check()

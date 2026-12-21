@@ -21,6 +21,7 @@ import { frameBitmap, holdBitmap, makeWeave, useThumbUrl } from './store.js'
 import { Btn, Progress, Segmented } from './ui.jsx'
 import { Icon } from '../icons.jsx'
 import { READ_SIDE, drawCover, useLatestFrame, useTile } from './weaveTiles.js'
+import { HelpButton } from './helpMode.jsx'
 
 const LANE_COLORS = ['#4da3ff', '#6fcf6f', '#b39ddb', '#4dd0e1', '#f48fb1', '#ffb74d', '#e57373', '#aed581']
 const ZOOMS = [1, 2, 4, 8, 16, 32, 64, 128]
@@ -450,6 +451,7 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
         <span className="wv-name">Weave of {source?.name || set.weave.source_name || 'a deleted set'}</span>
         <span className="wv-sub">{summary}</span>
       </h1>
+      <HelpButton />
       <Btn icon="fullScreen" label="Play the weave full screen (turn the phone to match the picture)" disabled={!picks.length}
         onClick={async () => { await halt(); setFull(true) }} />
       <button type="button" className="primary wv-done" title="Make the weave's pictures and clips, then go back to the set"
@@ -459,9 +461,18 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
     </header>
   )
 
+  // "Right now" for help mode, per part of the screen.
+  const pickNow = sp ? `Selected: pick ${sel + 1} of ${picks.length}, ${describePick(sp, nameOf, patInfo)}.` : 'No pick is selected.'
+  const laneNow = clip
+    ? `The lane shows ${clip.name}: playhead on frame ${ph} of ${n}${shownRange ? `; frames ${shownRange.a}–${shownRange.b} painted, waiting for Take` : ''}. Dragging ${mode === 'paint' ? 'paints frames for a run' : 'moves the playhead'}.`
+    : 'No clip is open on the lane: tap a clip in the library.'
+  const tickedNames = library.clips.filter((e) => ticked[e.id]).map((e) => e.item.name)
+  const libNow = `${library.clips.length} clip${library.clips.length === 1 ? '' : 's'} and ${library.photos.length} photo${library.photos.length === 1 ? '' : 's'} to pick from.${tickedNames.length ? ` Ticked for a pattern: ${tickedNames.join(', ')}.` : ''}`
+  const screenNow = `Weave of ${source?.name || set.weave.source_name || 'a deleted set'}: ${summary}. ${pickNow}`
+
   if (!landscape) {
     return (
-      <div className="weave portrait">
+      <div className="weave portrait" data-help-now={screenNow}>
         {header}
         <div className="wv-rotate">
           <Icon name="rotate" size={48} />
@@ -477,15 +488,18 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
   }
 
   return (
-    <div className="weave">
+    <div className="weave" data-help-now={screenNow}>
       {header}
       <div className="wv-body">
+        <div className="help-region" data-help-now={libNow}>
         <Library lib={lib} setLib={setLib} library={library} active={view ? null : active} colorOf={colorOf} picks={picks} loaded={loaded}
           source={source} place={opts.place} ticked={ticked} onTick={(id) => setTicked((t) => ({ ...t, [id]: !t[id] }))} onPattern={makePattern}
           onOpen={(id) => { halt(); setActive(id); setView(null); setZoom(0); setSlipId(null) }} onSingle={addSingle} />
-        <div className="wv-mid">
+        </div>
+        <div className="wv-mid" data-help-now={`${previewTitle || ''}. ${pickNow}`}>
           <Preview item={previewItem} frame={previewFrame} set={set} play={play} title={previewTitle} tag={previewTag} />
         </div>
+        <div className="help-region" data-help-now={pickNow}>
         {pat ? (
           <PatternPanel p={pat} sel={sel} info={patInfo} colorOf={colorOf} nameOf={nameOf} active={active} looping={play?.kind === 'pattern'}
             onLoop={loopRun} onBreak={breakApart} onRemove={remove} onChange={patchPattern} onAddStep={addStep}
@@ -495,7 +509,9 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
             paceFrames={paceFrames} opts={opts} setOpts={setOpts} splitCount={splitCount} looping={play?.kind === 'loop'}
             onLoop={loopRun} onFind={find} onRemove={remove} onStep={stepLength} onResetHold={resetHold} onSplit={split} />
         )}
+        </div>
       </div>
+      <div className="help-region" data-help-now={laneNow}>
       <Lane clip={clip} clipId={active} color={colorOf(active)} n={n} ph={ph} setPh={(f) => { if (play?.kind === 'clip') halt(); setView(null); setHead(active, f) }}
         mode={mode} zoom={zoom} setZoom={setZoom} picks={picks} sel={sel} paint={paint} setPaint={setPaint} onPainted={painted}
         range={shownRange} slipPick={sp && sp.id === slipId && sp.src === active && isClipPick(sp) ? sp : null}
@@ -516,6 +532,8 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
             <Icon name="take" size={20} /><span className="wv-mono">{shownRange ? `${shownRange.b - shownRange.a + 1}f` : 'Take'}</span>
           </button>
         )} />
+      </div>
+      <div className="help-region" data-help-now={`${picks.length} pick${picks.length === 1 ? '' : 's'} in the row, in the order they play. ${pickNow}`}>
       <ResultRow picks={picks} vitems={vitems} sources={sources} sel={sel} sizes={opts.sizes} paceFrames={paceFrames} colorOf={colorOf} nameOf={nameOf}
         set={set} place={opts.place} setOpts={setOpts} onSelect={select} onMove={movePick} reveal={reveal} anchor={takeRef}
         onStretch={(i, patch) => {
@@ -523,6 +541,7 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
           const p = picks[i]
           if (p && isClipPick(p) && patch.b != null) { setActive(p.src); setHead(p.src, patch.b); setView(null) } else if (p) setView(p.id)
         }} />
+      </div>
       {busy && <Progress {...busy} />}
     </div>
   )
@@ -618,7 +637,7 @@ function Preview({ item, frame, set, play, title, tag }) {
     const c = canvas.current
     if (!c || !src?.bmp?.width) return undefined
     const release = holdBitmap(src.bmp)
-    const dpr = Math.min(3, window.devicePixelRatio || 1)
+    const dpr = Math.min(2, window.devicePixelRatio || 1)
     c.width = Math.round(w * dpr)
     c.height = Math.round(h * dpr)
     // The current item's look (its focal may have changed) when the frame is the same file.
@@ -1004,6 +1023,15 @@ function ResultRow({ picks, vitems, sources, sel, sizes, paceFrames, colorOf, na
   const [move, setMove] = useState(null) // {i, dx, target, xs, ws}
   const [stretch, setStretch] = useState(null) // {i, w}
   const widths = picks.map((p, i) => (stretch?.i === i ? stretch.w : tileWidth(p, sources(p.src), sizes, paceFrames, sources)))
+  // A pattern's tile previews it: frames spread over what it plays, side by side.
+  const strips = useMemo(() => picks.map((p) => {
+    if (!isPattern(p)) return null
+    const out = patternFrames(p, (id) => sources(id)?.frame_count || 0).out
+    if (!out.length) return null
+    const n = Math.min(PATTERN_PREVIEW, out.length)
+    return Array.from({ length: n }, (_, j) => out[n === 1 ? 0 : Math.round((j * (out.length - 1)) / (n - 1))])
+      .map((x) => ({ item: sources(x.src), frame: x.f }))
+  }), [picks, sources])
 
   // While a tile is lifted or stretched the row must not scroll (iOS decides at touchstart).
   useEffect(() => {
@@ -1135,7 +1163,7 @@ function ResultRow({ picks, vitems, sources, sel, sizes, paceFrames, colorOf, na
         <div className="wv-rrow">
           {!picks.length && <span className="hint">Picks appear here in the order they play.</span>}
           {picks.map((p, i) => (
-            <ResultTile key={p.id} i={i} pick={p} item={vitems[i]} w={widths[i]}
+            <ResultTile key={p.id} i={i} pick={p} item={vitems[i]} w={widths[i]} strip={strips[i]}
               color={isPattern(p) ? patternBand(p, colorOf) : isClipPick(p) ? colorOf(p.src) : 'var(--faint)'}
               patLabel={isPattern(p) ? patternLabel(p, nameOf) : null}
               selected={i === sel} lifted={move?.i === i} shift={shift(i)} moving={!!move} set={set}
@@ -1160,24 +1188,57 @@ function patternBand(p, colorOf) {
   }).join(', ')})`
 }
 
-const ResultTile = memo(function ResultTile({ i, pick, item, w, color, patLabel, selected, lifted, shift, moving, set, grip, onDown, onUp, onGrip }) {
+const PATTERN_PREVIEW = 4
+
+/** The aligned picture of `item` at `frame`, at the target's shape (a canvas the caller frees). */
+function alignedOff(bmp, item, frame, set, h) {
+  const aspect = set.target_width / set.target_height
+  const off = document.createElement('canvas')
+  off.width = Math.max(1, Math.round(h * aspect)) * 2
+  off.height = h * 2
+  drawFramed(off.getContext('2d'), bmp, isVideo(item) ? itemAt(item, frame) : item, set, set.target_width, set.target_height, off.width, off.height)
+  return off
+}
+
+const ResultTile = memo(function ResultTile({ i, pick, item, w, strip, color, patLabel, selected, lifted, shift, moving, set, grip, onDown, onUp, onGrip }) {
   const ref = useRef(null)
   const kind = pickKind(pick)
   const frame = item && isVideo(item) ? (isPattern(pick) ? rangeOf(item).inF : pick.a) : 0
-  const bmp = useTile(item, frame)
+  const bmp = useTile(strip ? null : item, frame)
+  // A pattern: up to four frames of what it plays (fixed hooks: unused ones ask for nothing).
+  const s0 = useTile(strip?.[0]?.item, strip?.[0]?.frame)
+  const s1 = useTile(strip?.[1]?.item, strip?.[1]?.frame)
+  const s2 = useTile(strip?.[2]?.item, strip?.[2]?.frame)
+  const s3 = useTile(strip?.[3]?.item, strip?.[3]?.frame)
   useEffect(() => {
     const c = ref.current
-    if (!c || !bmp || !item) return
-    // The aligned picture at the target's shape, drawn to cover the tile.
-    const aspect = set.target_width / set.target_height
+    if (!c) return
     const h = 44
-    const tw = Math.max(1, Math.round(h * aspect))
-    const off = document.createElement('canvas')
-    off.width = tw * 2
-    off.height = h * 2
-    drawFramed(off.getContext('2d'), bmp, isVideo(item) ? itemAt(item, frame) : item, set, set.target_width, set.target_height, off.width, off.height)
+    if (strip) {
+      const bmps = [s0, s1, s2, s3].slice(0, strip.length)
+      if (!bmps.some(Boolean)) return
+      const dpr = Math.min(2, window.devicePixelRatio || 1)
+      c.width = Math.max(1, Math.round(w * dpr))
+      c.height = Math.round(h * dpr)
+      const ctx = c.getContext('2d')
+      const sw = c.width / strip.length
+      const slice = document.createElement('canvas')
+      bmps.forEach((b, j) => {
+        if (!b) return
+        const off = alignedOff(b, strip[j].item, strip[j].frame, set, h)
+        drawCover(slice, off, sw / dpr, h)
+        ctx.drawImage(slice, Math.round(j * sw), 0)
+        off.width = 0
+      })
+      slice.width = 0
+      return
+    }
+    if (!bmp || !item) return
+    // The aligned picture at the target's shape, drawn to cover the tile.
+    const off = alignedOff(bmp, item, frame, set, h)
     drawCover(c, off, w, h)
-  }, [bmp, item, frame, set, w])
+    off.width = 0
+  }, [bmp, item, frame, set, w, strip, s0, s1, s2, s3])
   const label = patLabel || (kind === 'run' ? `${pick.b - pick.a + 1}f` : kind === 'still' ? `f${pick.a}` : (item?.name || '?'))
   const what = kind === 'run' ? `frames ${pick.a}–${pick.b}` : kind === 'still' ? `frame ${pick.a}` : 'photo'
   const aria = patLabel ? `${i + 1}: pattern ${patLabel}. Press and hold, then drag to move.` : `${i + 1}: ${item?.name || 'missing'} · ${what}. Press and hold, then drag to move.`
@@ -1197,3 +1258,16 @@ const ResultTile = memo(function ResultTile({ i, pick, item, w, color, patLabel,
     </div>
   )
 })
+
+/** A pick in words, for help mode. */
+function describePick(p, nameOf, patInfo) {
+  if (isPattern(p)) {
+    const steps = p.steps.map((x) => `${x.n} frame${x.n === 1 ? '' : 's'} of ${nameOf(x.src)}`).join(', then ')
+    const made = patInfo ? `; it plays ${patInfo.frames} frames, ${patInfo.secs.toFixed(1)} s, and Done makes ${patInfo.pieces} piece${patInfo.pieces === 1 ? '' : 's'}${patInfo.capped ? ' (the 300 limit cuts it short)' : ''}` : ''
+    return `a pattern: ${steps}, ${p.reps} times; ${p.clock === 'clock' ? 'one clock' : 'each clip carries on'}, at a clip's end it ${p.runout === 'stop' ? 'stops' : p.runout === 'skip' ? 'drops out' : 'loops'}${made}`
+  }
+  const kind = pickKind(p)
+  if (kind === 'run') return `a run of ${nameOf(p.src)}, frames ${p.a}–${p.b} (${p.b - p.a + 1} frames)`
+  if (kind === 'still') return `a still of ${nameOf(p.src)}, frame ${p.a}${normalizeHold(p.hold) ? `, held ${holdLabel(p.hold)}` : ', held for the player’s pace'}`
+  return `a photo, ${nameOf(p.src) !== '?' ? nameOf(p.src) : 'from the set'}${normalizeHold(p.hold) ? `, held ${holdLabel(p.hold)}` : ''}`
+}

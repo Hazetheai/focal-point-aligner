@@ -64,7 +64,7 @@ export default function FocalTab({ set, items, order, index, current, go, update
   useEffect(() => {
     const c = canvas.current
     if (!c || !size.w || !shown) return
-    const dpr = window.devicePixelRatio || 1
+    const dpr = Math.min(2, window.devicePixelRatio || 1) // 2× is sharp on a phone; 3× draws 2.25× the pixels (battery)
     c.width = Math.round(size.w * dpr)
     c.height = Math.round(size.h * dpr)
     const ctx = c.getContext('2d')

@@ -8,7 +8,17 @@ The phone app frames photos and video clips the same way as the desktop app, on 
 2. Tap **Share**, then **Add to Home Screen**, and open the app from there. Only then does the iPhone keep your photos and focal points for good; in Safari alone it may clear them after a while.
 3. Tap **New set from Photos** and pick photos and clips. The app keeps its own copy; your Photos library is never changed.
 
-Your sets are listed on the first screen. Tap a set to open it, the bin to delete it from the app.
+Your sets are listed on the first screen. Tap a set to open it. Its **⋯** button renames, copies, archives or deletes it:
+
+- **Copy** makes a second set with its own order, focal points and tags. Both share the same photo and clip files, so a copy takes almost no space.
+- **Archive** moves the set to **Archive** at the bottom of the list, out of the way; nothing is deleted. **Unarchive** brings it back.
+- **Delete** removes the set from the app. A weave that uses its clips keeps them.
+
+A weave sits under the set it was made from, with the weave badge, and says *Weave of* that set (with *(deleted)* if the set is gone). The **⋯** of a set lists its weaves.
+
+## Help mode
+
+Tap **?** at the top left of any screen, then tap anything: a note says what it does and, under *Right now*, what it would do at the moment (the set, the selected picture or pick, the clip on the lane). While help mode is on a tap only explains; tap **?** again or **Done** to leave it.
 
 ## Focal
 
@@ -57,7 +67,7 @@ The size button at the top (for example `1920×1080`) changes the picture size o
 
 ## Weave
 
-Weave several clips into one sequence: frames and short runs from each clip, in any order, like picking the best parts of several takes. **Weave** (in Arrange, when the set has clips) makes a new set, *Weave · your set*, and opens it. Your set stays as it is. Hold the phone sideways; upright, the screen asks you to turn it. The arrow at the top left (or **Leave the weave**) leaves without making anything: your picks are kept, and **Weave** in that set brings you back to them. In the list of sets a weave has the weave badge on its picture and says which set it is a weave of (and *draft* until you press Done).
+Weave several clips into one sequence: frames and short runs from each clip, in any order, like picking the best parts of several takes. **Weave** (in Arrange, when the set has clips) makes a new set, *Weave · your set*, and opens it; when the set already has weaves, it lists them (the button says how many) with **New weave** underneath. A weave left with nothing in it is not kept. Your set stays as it is. Hold the phone sideways; upright, the screen asks you to turn it. The arrow at the top left (or **Leave the weave**) leaves without making anything: your picks are kept, and **Weave** in that set brings you back to them. In the list of sets a weave has the weave badge on its picture and says which set it is a weave of (and *draft* until you press Done).
 
 - **Library** (left): the set's clips, and its photos under **Photos**. Tap a clip to open it on the lane at the bottom. The number beside a clip is how many picks come from it. Tap a photo to add it after the chosen pick.
 - **Lane**: the clip's frames in a row with the white playhead. Drag to look through the clip; the picture above shows the aligned frame. The magnifier buttons zoom in until each frame has its own tile; zoomed in, the frames move under the playhead. ▶ plays the clip from the playhead.

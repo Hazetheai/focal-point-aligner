@@ -11,10 +11,11 @@ import StillsSheet from './StillsSheet.jsx'
 import WeaveScreen from './WeaveScreen.jsx'
 import * as db from '../engine/db.js'
 import { isVideo } from '../engine/clip.js'
-import { hasFocal, importFiles, makeStills, mediaBitmap, newWeaveSet, stillsStorageProblem, useSet } from './store.js'
+import { emptyWeave, hasFocal, importFiles, makeStills, mediaBitmap, newWeaveSet, stillsStorageProblem, useSet, weavesOf } from './store.js'
 import { STILLS_MAX, stillPlan, wholeTrim } from '../engine/stills.js'
-import { Btn, Progress, Toast } from './ui.jsx'
+import { Btn, Progress, Sheet, Toast } from './ui.jsx'
 import { useToast } from './useToast.js'
+import { HelpButton } from './helpMode.jsx'
 
 const TABS = [
   { id: 'focal', label: 'Focal', icon: 'viewOriginal', title: 'Focal: tap the subject of each photo' },
@@ -42,14 +43,37 @@ export default function SetScreen({ setId, onClose, onOpenSet }) {
     if (weaving) sessionStorage.setItem(WEAVE_KEY, setId)
     else if (sessionStorage.getItem(WEAVE_KEY) === setId) sessionStorage.removeItem(WEAVE_KEY)
   }, [weaving, setId])
-  /** Weave: in a weave set, its screen; elsewhere a new weave set from this one. */
-  const startWeave = async () => {
-    if (set.weave) { setWeaving(true); return }
+  // This set's weaves: Weave opens one of them (a choice when there are several) instead of
+  // making another each time.
+  const [weaves, setWeaves] = useState([])
+  const [weavePick, setWeavePick] = useState(false)
+  useEffect(() => {
+    let alive = true
+    db.listSets().then((all) => { if (alive) setWeaves(weavesOf(all, setId)) }).catch(() => {})
+    return () => { alive = false }
+  }, [setId])
+  const openWeave = (id) => {
+    sessionStorage.setItem(WEAVE_KEY, id)
+    onOpenSet(id)
+  }
+  const newWeave = async () => {
     await flush()
     const ws = newWeaveSet(set)
     await db.putSet(ws)
-    sessionStorage.setItem(WEAVE_KEY, ws.id)
-    onOpenSet(ws.id)
+    openWeave(ws.id)
+  }
+  /** Weave: in a weave set, its screen; elsewhere this set's weave, a choice, or a new one. */
+  const startWeave = async () => {
+    if (set.weave) { setWeaving(true); return }
+    await flush()
+    if (!weaves.length) { newWeave(); return }
+    setWeavePick(true)
+  }
+  /** Back to all sets; a weave left with nothing in it is not kept. */
+  const leave = async () => {
+    await flush()
+    if (emptyWeave(set, order.length)) await db.deleteSet(setId)
+    onClose()
   }
 
   const order = useMemo(() => set?.order || [], [set?.order])
@@ -136,12 +160,14 @@ export default function SetScreen({ setId, onClose, onOpenSet }) {
 
   const focalCount = order.filter((id) => hasFocal(items.get(id))).length
   const props = { set, items, order, index, current, go, updateSet, updateItem, showToast }
+  const helpNow = setNow({ set, order, current, index, focalCount, tab, weaves })
 
   return (
-    <div className="app">
+    <div className="app" data-help-now={helpNow}>
       <header className="topbar">
         <div className="topbar-side">
-          <Btn icon="left" label="All sets" onClick={async () => { await flush(); onClose() }} />
+          <Btn icon="left" label="All sets" onClick={leave} />
+          <HelpButton />
         </div>
         {renaming ? (
           <input className="topbar-name" autoFocus defaultValue={set.name} aria-label="Set name"
@@ -150,7 +176,7 @@ export default function SetScreen({ setId, onClose, onOpenSet }) {
         ) : (
           <button type="button" className="topbar-title as-button" title="Rename the set" aria-label={`Set name: ${set.name}. Tap to rename`}
             onClick={() => setRenaming(true)}>
-            {set.name}
+            <span className="topbar-main">{set.name}</span>
             <span className="topbar-sub">
               {set.weave ? `Weave of ${set.weave.source_name || 'another set'} · ` : ''}
               {set.weave?.picks && order.length ? 'changes not made yet' : `${focalCount}/${order.length} focal`}
@@ -187,7 +213,7 @@ export default function SetScreen({ setId, onClose, onOpenSet }) {
           <PreviewTab {...props} />
         ) : (
           <ArrangeTab {...props} onAdd={() => pick.current.click()} onPlay={() => setPlaying(true)}
-            onWeave={set.weave || order.some((id) => isVideo(items.get(id))) ? startWeave : null}
+            onWeave={set.weave || order.some((id) => isVideo(items.get(id))) ? startWeave : null} weaveCount={weaves.length}
             onOpen={(id) => { updateSet((st) => ({ ...st, current_id: id })); setTab('focal') }} />
         )}
       </main>
@@ -207,6 +233,18 @@ export default function SetScreen({ setId, onClose, onOpenSet }) {
       {stillsFor && (
         <StillsSheet clip={stillsFor.clip} order={order} head={stillsFor.head} onClose={() => setStillsFor(null)}
           onMake={(sections, keep, clipTiming) => runStills(stillsFor.clip, sections, keep, clipTiming)} />
+      )}
+      {weavePick && (
+        <Sheet title={`Weaves of ${set.name}`} onClose={() => setWeavePick(false)}>
+          <div className="menu-rel">
+            {weaves.map((w) => (
+              <button key={w.id} type="button" className="secondary menu-weave" title={`Open the weave ${w.name}`} aria-label={`Open the weave ${w.name}`}
+                onClick={() => openWeave(w.id)}><Icon name="weave" /> {w.name}</button>
+            ))}
+          </div>
+          <button type="button" className="primary" title="Start a new weave of this set" aria-label="Start a new weave of this set"
+            onClick={newWeave}><Icon name="add" /> New weave</button>
+        </Sheet>
       )}
       {sheet === 'size' && <SizeSheet set={set} updateSet={updateSet} onClose={() => setSheet(null)} />}
       {sheet === 'export' && <ExportSheet set={set} items={items} onClose={() => setSheet(null)} showToast={showToast} />}
@@ -230,4 +268,21 @@ export function NavRow({ order, index, go, children }) {
       <Btn icon="right" label="Next photo" disabled={index >= order.length - 1} onClick={() => go(index + 1)} />
     </div>
   )
+}
+
+/** "Right now" for help mode: the set, where you are in it and the picture selected. */
+function setNow({ set, order, current, index, focalCount, tab, weaves }) {
+  const parts = []
+  parts.push(`${set.weave ? `A weave of ${set.weave.source_name || 'another set'}` : `The set "${set.name}"`}: ${order.length} picture${order.length === 1 ? '' : 's'}, ${focalCount} with a focal point, made at ${set.target_width}×${set.target_height}.`)
+  if (!set.weave && weaves.length) parts.push(`It has ${weaves.length} weave${weaves.length === 1 ? '' : 's'}: ${weaves.map((w) => w.name).join(', ')}.`)
+  const slot = set.arrangement_active
+  const method = set.arrangement_methods?.[slot]
+  parts.push(`Order: ${slot === 'original' ? 'Original' : `arrangement ${slot}`}${method && method !== 'manual' ? ` (sorted by ${method}${set.arrangement_modified?.[slot] ? ', then changed by hand' : ''})` : ''}${set.arrangement_reversed?.[slot] ? ', reversed' : ''}.`)
+  if (current) {
+    const clip = isVideo(current)
+    const look = current.focal_x == null ? 'no focal point yet' : `focal point at ${Math.round((100 * current.focal_x) / (current.width || 1))}% across, ${Math.round((100 * current.focal_y) / (current.height || 1))}% down`
+    const framing = (current.framing || set.default_framing) === 'place' ? 'Place' : 'Fill'
+    parts.push(`Selected: ${tab === 'arrange' ? 'picture' : 'photo'} ${index + 1}, ${current.name}${clip ? ` (a clip, frames ${current.in_frame}–${current.out_frame} used)` : ''}; ${look}; ${framing}${current.flip_h || current.flip_v ? ', flipped' : ''}.`)
+  }
+  return parts.join(' ')
 }

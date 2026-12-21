@@ -19,6 +19,16 @@ What changed for the person who uses the Focal Point Aligner, newest first.
   of that, twenty times over), as one pick among the others. Each clip carries on where it stopped, or all run on one
   clock; choose what happens when a clip runs out. Stripes on the lane show what it plays, and dragging them moves
   where a clip starts. Done makes the pieces; the weave keeps the rules, so you can change them later.
+- Phone: each set's **⋯** button renames, copies, archives or deletes it. A copy shares its files, so it takes almost
+  no space. Weaves sit under the set they come from and keep saying which set that is, also after it is renamed or
+  deleted.
+- Phone: **help mode**. Tap **?**, then anything on the screen, to learn what it does and what it would do right now.
+- Phone Weave: **Weave** on Arrange is easier to find, and opens the set's weaves instead of making a new one every
+  time (the cause of the duplicate weaves). A weave left empty is not kept. A pattern's tile shows frames from across
+  it.
+- Phone: pictures that sometimes stayed blank (in Arrange and in the weave) now load: one that failed is tried again
+  instead of staying empty. A slipped or trimmed run gets a new thumbnail. The app draws at most at twice the screen's
+  pixels and makes small pictures two at a time, which uses less battery.
 - Phone: **Play** in Arrange turns with the phone, so portrait pictures fill the screen held upright.
 - Stills play at the player's pace (6f, 12f, ½ s…) like any picture. Before, each still kept the length of its step in
   the clip, so stills taken every 120 frames stayed about 4 seconds whatever pace you chose. Tick **Keep the clip's
