@@ -20,6 +20,10 @@ if [ ! -x "$ROOT/venv/bin/python" ]; then
   "$PY" -m venv "$ROOT/venv"
   "$ROOT/venv/bin/pip" install -U pip
   "$ROOT/venv/bin/pip" install -r "$ROOT/requirements.txt"
+elif ! "$ROOT/venv/bin/python" -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('pillow_heif') is None)"; then
+  # A venv from before HEIC photos were read. Offline this fails; everything else still works.
+  echo "Installing the HEIC reader..."
+  "$ROOT/venv/bin/pip" install -r "$ROOT/requirements.txt" || echo "Could not install it now; HEIC photos are left out until it is."
 fi
 
 if [ ! -d "$ROOT/web/node_modules" ]; then

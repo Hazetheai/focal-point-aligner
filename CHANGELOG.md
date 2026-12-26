@@ -4,6 +4,14 @@ What changed for the person who uses the Focal Point Aligner, newest first.
 
 ## Not released yet
 
+- **Add from phone…** now takes a day's capture by USB cable. Import the iPhone into one folder (Image Capture on the
+  Mac), choose that folder once, and each time the window lists what is new in it, by day. A day's photos and clips
+  become a set in the order they were taken; HEIC photos become JPEG; voice recordings go to a folder for Live. The
+  import folder is only read, and what you added is not offered again.
+- **Add from phone…** also lists new sets from the phone app that are in Downloads, so there is no zip to look for.
+  **Choose a .zip…** still takes one from anywhere.
+- Check setup has a line for iPhone photos (HEIC). The first `npm run dev` after this update installs the reader and
+  needs the internet once.
 - Phone: **Weave** picks frames and short runs from several clips and lays them out in one row, in the order they
   play, like comping takes. Hold to move a pick, drag its edge to make it longer, split a run into stills at the
   player's pace or the clip's own timing. **Done** makes a new set with the weave as its first order; your set stays

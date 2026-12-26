@@ -34,6 +34,7 @@ from pathlib import Path
 import file_versions
 import provenance
 import tags as montage_tags
+from aligner_core import JSON_VERSION
 from data_files import data_file_filter
 from focal_merge import is_entry_key, merge_focal_data
 from batch import (
@@ -343,6 +344,44 @@ class Project:
             pass
         return taken
 
+    def _free_set_name(self, base: str) -> str:
+        """``base``, or ``base-2``, ``base-3``… when that name is taken (case ignored)."""
+        taken = self._taken_names()
+        name, n = base, 2
+        while name.lower() in taken:
+            name = f"{base}-{n}"
+            n += 1
+        return name
+
+    def create_set(self, base: str, write) -> str | None:
+        """Make a new in-workdir set. ``write(folder)`` puts the media into the folder it is given (a hidden
+        temporary one, renamed when it is done, so a failure leaves nothing) and returns their names in the
+        set's order. Returns the set's name (``base``, ``base-2``…), or None when nothing was written."""
+        tmp = self.workdir / f"{ARCHIVE_TMP_PREFIX}{uuid.uuid4().hex[:12]}"
+        tmp.mkdir()
+        state = None
+        try:
+            order = write(tmp)
+            if not order:
+                shutil.rmtree(tmp, ignore_errors=True)
+                return None
+            name = self._free_set_name(_archive_set_name(base))
+            dest, new_state = self.workdir / name, self.state_dir(name)
+            meta = {"version": JSON_VERSION, **provenance.written_meta()}
+            provenance.add_portable(meta, "source_folder", dest, new_state)
+            new_state.parent.mkdir(parents=True, exist_ok=True)
+            new_state.mkdir()
+            state = new_state
+            _write_atomic(state / "focal_points.json",
+                          json.dumps({"_meta": meta, "order": list(order)}, indent=2).encode("utf-8"))
+            os.rename(tmp, dest)
+            return name
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            if state is not None:
+                shutil.rmtree(state, ignore_errors=True)
+            raise
+
     def import_archive(self, zip_path, report: dict | None = None) -> str:
         """Import a set sent from the phone app (a zip) as a new in-workdir set. Returns its name.
 
@@ -366,12 +405,7 @@ class Project:
             media = [m for m in members if m[1] not in ARCHIVE_STATE_FILES]
             if not media:
                 raise ValueError(f"No photos or videos in {label}")
-            taken = self._taken_names()
-            base = _archive_set_name(base)
-            name, n = base, 2
-            while name.lower() in taken:
-                name = f"{base}-{n}"
-                n += 1
+            name = self._free_set_name(_archive_set_name(base))
             dest = self.workdir / name
             state = self.state_dir(name)
             tmp = self.workdir / f"{ARCHIVE_TMP_PREFIX}{uuid.uuid4().hex[:12]}"

@@ -35,11 +35,29 @@ Paste web links to pictures (one per line), or pick a `.txt` file of links, or a
 
 Downloaded files get the right file type for what they really are, even when the link says otherwise.
 
+## From the phone by cable
+
+For a day's photos, clips and voice recordings. It needs no Wi-Fi.
+
+1. Plug the phone in and import into one folder of your own (the **phone folder**): on a Mac with **Image Capture**, on Windows with the Photos app or File Explorer.
+2. Press **Add from phone…** on the start screen. The first time, choose the phone folder; it is remembered on this computer.
+3. What is new is listed by day, with the newest day ticked. Press **Add**.
+
+What you get:
+
+- Each day becomes a set named after it, such as `2026-12-26`, with the photos and clips in the order they were taken. More from the same day later makes `2026-12-26-2` (**Tools → Merge sets…** joins them). A night out counts with the day it began, until 4 in the morning.
+- They are copies. The phone folder is only read, so you can clear it yourself when you like.
+- iPhone photos in the HEIC format become JPEG on the way. The short movies of Live Photos are left out.
+- Voice recordings (put them in the phone folder too) go to the folder **Voice for Live** in the working directory, with their day in front of their name. Add that folder to Places in Live, or choose another folder in the window.
+- Files the app cannot read, such as RAW photos (`.dng`), are left out and counted.
+
+What you added is not offered again. Tick **Show added before** to see it anyway. **Stop** ends a long copy: the day it was busy with is not added, days already finished stay.
+
 ## From the phone app
 
 Pictures framed in the phone app come to the computer as one `.zip` file: on the phone, use **Send to Mac** (AirDrop puts it in your Downloads folder).
 
-- Press **Add from phone…** on the start screen and pick that `.zip`. In the desktop app you can also drag the `.zip` onto the window.
+- Press **Add from phone…** on the start screen. New sets in Downloads and in the phone folder are listed there; press **Add**. For a `.zip` somewhere else, use **Choose a .zip…**. In the desktop app you can also drag the `.zip` onto the window.
 - It becomes a new set in the working directory, named after the set on the phone (a number is added when that name is taken).
 - Your focal points, framing, order, saved arrangements and tags come along, so you can carry on where you left off on the phone.
 - The `.zip` itself is not changed or removed; delete it from Downloads when you no longer need it.

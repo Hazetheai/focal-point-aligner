@@ -26,6 +26,14 @@ if (-not (Test-Path $VenvPython)) {
   }
   & $VenvPip install -U pip
   & $VenvPip install -r (Join-Path $Root "requirements.txt")
+} else {
+  & $VenvPython -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('pillow_heif') is None)"
+  if ($LASTEXITCODE -ne 0) {
+    # A venv from before HEIC photos were read. Offline this fails; everything else still works.
+    Write-Host "Installing the HEIC reader..."
+    & $VenvPython -m pip install -r (Join-Path $Root "requirements.txt")
+    if ($LASTEXITCODE -ne 0) { Write-Host "Could not install it now; HEIC photos are left out until it is." }
+  }
 }
 
 if (-not (Test-Path (Join-Path $Root "web\node_modules"))) {

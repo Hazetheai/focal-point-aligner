@@ -7,6 +7,7 @@ import os
 import platform
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -17,6 +18,7 @@ from pydantic import BaseModel
 
 import montage_home
 import montage_link
+import phone_import
 import provenance
 import tags as montage_tags
 from aligner_core import DEFAULT_MAX_ZOOM, FocalPointAlignerCore, StillsError
@@ -430,6 +432,12 @@ def diagnostics():
         except Exception as e:  # noqa: BLE001
             add(mod, label, "error" if required else "warn", f"Not available ({e.__class__.__name__}). {note}".strip(),
                 f"Reinstall the app's Python packages: {sys.executable} -m pip install -r requirements.txt")
+
+    heic = phone_import.heic_available()
+    add("heic", "iPhone photos (HEIC)", "ok" if heic else "warn",
+        "Converted to JPEG when added from the phone" if heic
+        else "Not available. HEIC photos are left out of Add from phone; JPEG photos and clips still work.",
+        "" if heic else f"Install the app's Python packages: {sys.executable} -m pip install -r requirements.txt")
 
     ffmpeg = shutil.which("ffmpeg")
     ffprobe = shutil.which("ffprobe")
@@ -1600,6 +1608,11 @@ def workdir_import_archive(body: WorkdirArchiveBody):
         name = _proj().import_archive(body.path, report=report)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+    try:  # so Add from phone does not offer it again from Downloads
+        path = Path(body.path).expanduser()
+        _phone_ledger().add([phone_import.Ledger.key(path.name, path.stat().st_size)])
+    except OSError:
+        pass
     return _workdir_payload({
         "added": [name],
         "name": name,
@@ -1608,6 +1621,122 @@ def workdir_import_archive(body: WorkdirArchiveBody):
         "focal_points": report.get("focal_points", False),
         "tags": report.get("tags", False),
     })
+
+
+# ---------- Add from phone: the phone folder and Downloads (phone_import.py) ----------
+
+class PhoneFoldersBody(BaseModel):
+    phone_folder: Optional[str] = None      # "" forgets it
+    voice_folder: Optional[str] = None      # "" = the default inside the working directory
+
+
+class PhoneAddBody(BaseModel):
+    days: list[str] = []
+    zips: list[str] = []
+    everything: bool = False    # also what was added before
+
+
+# One run at a time; its event stops it (POST /workdir/phone/cancel, or the client going away).
+_phone_run = threading.Lock()
+_phone_cancel: Optional[threading.Event] = None
+
+
+def _phone_ledger() -> "phone_import.Ledger":
+    return phone_import.Ledger(PREFS_PATH.with_name(phone_import.LEDGER_NAME))
+
+
+def _phone_places(proj: Project) -> dict:
+    prefs = load_prefs()
+    return {
+        "phone_folder": prefs.get("phone_folder") or None,
+        "voice_folder": prefs.get("voice_folder") or str(phone_import.default_voice_folder(proj.workdir)),
+        # FPA_DOWNLOADS points a second copy (tests, previews) at its own folder.
+        "downloads": os.environ.get("FPA_DOWNLOADS") or str(Path.home() / "Downloads"),
+    }
+
+
+@app.get("/workdir/phone")
+def workdir_phone(everything: bool = False):
+    """What is new in the phone folder (by day) and in Downloads (sets sent by the phone app)."""
+    proj = _proj()
+    places = _phone_places(proj)
+    found = phone_import.scan(places["phone_folder"], proj.workdir, places["voice_folder"], places["downloads"],
+                              _phone_ledger(), everything=everything)
+    return {**places, **found}
+
+
+@app.post("/workdir/phone/folders")
+def workdir_phone_folders(body: PhoneFoldersBody):
+    """Choose the phone folder and / or the voice folder; remembered on this computer."""
+    proj = _proj()
+    changes = {}
+    try:
+        if body.phone_folder is not None:
+            changes["phone_folder"] = body.phone_folder and str(
+                phone_import.check_phone_folder(body.phone_folder, proj.workdir))
+        if body.voice_folder is not None:
+            changes["voice_folder"] = body.voice_folder and str(Path(body.voice_folder).expanduser().resolve())
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    merged = {**load_prefs(), **changes}
+    if merged.get("phone_folder") and merged.get("phone_folder") == merged.get("voice_folder"):
+        raise HTTPException(400, "The voice folder and the phone folder must be two different folders.")
+    save_prefs(changes)
+    return workdir_phone()
+
+
+@app.post("/workdir/phone/add")
+def workdir_phone_add(body: PhoneAddBody):
+    """Add the chosen days and zips, progress in bytes over SSE. The last event carries the report and
+    the ``/workdir`` payload."""
+    from queue import Queue
+
+    global _phone_cancel
+    proj = _proj()
+    if not body.days and not body.zips:
+        raise HTTPException(400, "Choose at least one")
+    if not _phone_run.acquire(blocking=False):
+        raise HTTPException(409, "Already adding from the phone")
+    cancel = _phone_cancel = threading.Event()
+    q: Queue = Queue()
+
+    def worker():
+        try:
+            report = phone_import.add(
+                proj, body.days, body.zips, **_phone_places(proj), ledger=_phone_ledger(),
+                everything=body.everything, cancelled=cancel.is_set,
+                progress=lambda done, total, label: q.put({"phase": "copy", "done": done, "total": total,
+                                                           "label": label}))
+            sets = {"workdir": str(proj.workdir), "mode": proj.mode, "sets": proj.list_sets()}
+            q.put({**sets, **report, "phase": "complete", "complete": True})
+        except phone_import.PhoneImportError as e:
+            q.put({"phase": "error", "error": str(e), "complete": True})
+        except Exception as e:  # noqa: BLE001 - reported to the UI
+            q.put({"phase": "error", "error": f"Could not add from the phone: {e}", "complete": True})
+        finally:
+            _phone_run.release()
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def events():
+        try:
+            while True:
+                event = q.get()
+                yield f"data: {json.dumps(event)}\n\n"
+                if event.get("complete"):
+                    break
+        finally:
+            cancel.set()     # the client went away: stop
+
+    return StreamingResponse(events(), media_type="text/event-stream")
+
+
+@app.post("/workdir/phone/cancel")
+def workdir_phone_cancel():
+    """Stop adding. The day in progress leaves nothing; days already finished stay."""
+    if _phone_cancel is not None:
+        _phone_cancel.set()
+    return {"ok": True}
 
 
 @app.post("/workdir/mode")

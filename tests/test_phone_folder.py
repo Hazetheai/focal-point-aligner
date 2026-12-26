@@ -1,0 +1,468 @@
+"""Add from phone by cable: new photos, clips and voice recordings in the phone folder, by day; HEIC to JPEG;
+sets from the phone app found in Downloads; what was added is offered once. All files are made up here."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import struct
+import zipfile
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image, ImageCms, ImageOps
+
+import phone_import as pi
+from aligner_core import FocalPointAlignerCore
+from project import Project
+
+pillow_heif = pytest.importorskip("pillow_heif")
+
+DAY1, DAY2 = "2026-12-24", "2026-12-26"
+
+
+def _exif(when: str, orientation=None) -> bytes:
+    exif = Image.Exif()
+    if orientation:
+        exif[274] = orientation
+    exif.get_ifd(0x8769)[36867] = when
+    return exif.tobytes()
+
+
+def photo(path: Path, when="2026:12:26 12:00:00", color=(200, 40, 40), size=(80, 60)) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", size, color).save(path, "JPEG", exif=_exif(when))
+    return path
+
+
+def heic(path: Path, when="2026:12:26 12:00:00", im=None, **save) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    im = im or Image.new("RGB", (96, 64), (40, 160, 60))
+    pillow_heif.from_pillow(im).save(path, exif=_exif(when), quality=95, **save)
+    return path
+
+
+def movie(path: Path, when: str, seconds: float, extra=b"") -> Path:
+    """An MP4-like file with only a header (what the scan reads): the date in UTC and the length."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    made = int(datetime.fromisoformat(when).timestamp()) + pi._MP4_EPOCH
+    mvhd = struct.pack(">I4sIIIII", 28, b"mvhd", 0, made, made, 600, int(seconds * 600))
+    body = struct.pack(">I4s", 16, b"ftyp") + b"qt  \0\0\0\0" + struct.pack(">I4s", 12 + len(extra), b"mdat") + b"data" + extra
+    path.write_bytes(body + struct.pack(">I4s", 8 + len(mvhd), b"moov") + mvhd)
+    return path
+
+
+def phone_zip(path: Path, name="Kanal", made_on="phone") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 30), (9, 90, 200)).save(buf, "JPEG")
+    meta = {"version": "2.0", **({"made_on": made_on} if made_on else {})}
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr(f"{name}/a.jpg", buf.getvalue())
+        z.writestr(f"{name}/focal_points.json", json.dumps({"_meta": meta, "order": ["a.jpg"]}))
+    return path
+
+
+class Place:
+    def __init__(self, tmp: Path):
+        self.phone = tmp / "phone"
+        self.downloads = tmp / "Downloads"
+        self.phone.mkdir()
+        self.downloads.mkdir()
+        self.project = Project(tmp / "work")
+        self.voice = pi.default_voice_folder(self.project.workdir)
+        self.ledger_path = tmp / "prefs" / "phone_imports.json"
+
+    @property
+    def ledger(self):
+        return pi.Ledger(self.ledger_path)
+
+    def scan(self, **kw):
+        return pi.scan(self.phone, self.project.workdir, self.voice, self.downloads, self.ledger, **kw)
+
+    def add(self, days=(), zips=(), **kw):
+        return pi.add(self.project, days, zips, phone_folder=self.phone, voice_folder=self.voice,
+                      downloads=self.downloads, ledger=self.ledger, **kw)
+
+
+@pytest.fixture
+def place(tmp_path):
+    return Place(tmp_path)
+
+
+def _names(folder: Path):
+    return sorted(p.name for p in folder.iterdir())
+
+
+def _hidden(place):
+    return [p.name for p in place.project.workdir.iterdir() if p.name.startswith(pi.Path(".fpa-import-").name)]
+
+
+def test_a_day_becomes_a_set_in_the_order_it_was_taken(place):
+    # File names in another order than the times; a camera's file between two from the phone.
+    photo(place.phone / "IMG_0003.JPG", "2026:12:26 10:00:00")
+    photo(place.phone / "DSC01.jpg", "2026:12:26 11:00:00", (1, 2, 200))
+    heic(place.phone / "IMG_0001.HEIC", "2026:12:26 12:30:00")
+    movie(place.phone / "Turmstraße 4.m4a", "2026-12-26T13:00:00", 40)
+    photo(place.phone / "IMG_0000.JPG", "2026:12:24 09:00:00")
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in place.phone.iterdir()}
+
+    found = place.scan()
+    assert [d["day"] for d in found["days"]] == [DAY2, DAY1], "newest first"
+    d = found["days"][0]
+    assert (d["photos"], d["clips"], d["voice"], d["heic"], d["live"]) == (3, 0, 1, 1, 0)
+
+    r = place.add([DAY2])
+    assert r["added"] == [DAY2] and r["failed"] == [] and not r["cancelled"]
+    assert (r["photos"], r["converted"], r["voice"]) == (3, 1, 1)
+    folder = place.project.workdir / DAY2
+    assert _names(folder) == ["DSC01.jpg", "IMG_0001.jpg", "IMG_0003.JPG"]
+    assert _names(place.voice) == [f"{DAY2} Turmstraße 4.m4a"]
+
+    core = FocalPointAlignerCore(place.project.core_config(DAY2, 40, 30))
+    order = ["IMG_0003.JPG", "DSC01.jpg", "IMG_0001.jpg"]
+    assert [f.name for f in core.image_files] == order
+    assert core.arrangements["original"] == order
+    core.save_focal_points()
+
+    # The phone folder is only read, and what was added is not offered again; the other day still is.
+    assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in place.phone.iterdir()} == before
+    again = place.scan()
+    assert [d["day"] for d in again["days"]] == [DAY1] and again["already"] == 4
+    assert [d["day"] for d in place.scan(everything=True)["days"]] == [DAY2, DAY1]
+    assert _hidden(place) == []
+    # Voice recordings are not a set.
+    assert [s["name"] for s in place.project.list_sets()] == [DAY2]
+
+
+def test_written_state_is_a_valid_focal_points_json(place):
+    from tests.test_contracts import CC
+    photo(place.phone / "a.jpg")
+    place.add([DAY2])
+    assert CC.validate("fpa.focal", str(place.project.state_dir(DAY2) / "focal_points.json"), strict=True) == []
+
+
+def test_more_of_the_same_day_makes_a_second_set(place):
+    photo(place.phone / "a.jpg")
+    assert place.add([DAY2])["added"] == [DAY2]
+    photo(place.phone / "b.jpg", color=(3, 3, 3), size=(50, 50))
+    assert place.add([DAY2])["added"] == [f"{DAY2}-2"]
+    assert _names(place.project.workdir / f"{DAY2}-2") == ["b.jpg"]
+
+
+def test_a_night_counts_with_the_day_it_began(place):
+    photo(place.phone / "late.jpg", "2026:12:27 03:30:00")
+    photo(place.phone / "early.jpg", "2026:12:27 05:00:00", (1, 1, 1))
+    assert [d["day"] for d in place.scan()["days"]] == ["2026-12-27", DAY2]
+
+
+@pytest.mark.parametrize("turn", range(1, 9))
+def test_heic_is_upright_srgb_and_keeps_its_date(place, turn):
+    # Four corners; stored as the sensor saw them with the turn beside them, as an iPhone does.
+    a = np.zeros((64, 96, 3), np.uint8)
+    a[:32, :48], a[:32, 48:], a[32:, :48], a[32:, 48:] = (255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)
+    src = place.phone / "IMG_1.HEIC"
+    exif = _exif("2026:12:26 12:00:00", orientation=turn)
+    pillow_heif.from_pillow(Image.fromarray(a)).save(src, quality=95, exif=exif)
+    im = Image.fromarray(a)
+    im.getexif()[274] = turn
+    want = np.asarray(ImageOps.exif_transpose(im)).astype(int)
+    dest = place.phone.parent / "out.jpg"
+    pi.heic_to_jpeg(src, dest)
+    with Image.open(dest) as out:
+        assert out.format == "JPEG" and out.mode == "RGB"
+        assert out.getexif().get(274, 1) == 1, "not turned twice"
+        assert out.getexif().get_ifd(0x8769)[36867] == "2026:12:26 12:00:00"
+        got = np.asarray(out).astype(int)
+        assert got.shape == want.shape and np.abs(got - want).mean() < 6
+        assert "sRGB" in ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(io.BytesIO(out.info["icc_profile"])))
+
+
+def _display_p3() -> bytes:
+    """An sRGB profile with Display P3's primaries put in (same tone curve, as Apple's profile has)."""
+    raw = bytearray(ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes())
+    primaries = {b"rXYZ": (0.51512, 0.2412, -0.00105), b"gXYZ": (0.29198, 0.69225, 0.04189),
+                 b"bXYZ": (0.1571, 0.06657, 0.78407)}
+    for n in range(struct.unpack_from(">I", raw, 128)[0]):
+        tag, at, _ = struct.unpack_from(">4sII", raw, 132 + 12 * n)
+        if tag in primaries:
+            struct.pack_into(">3i", raw, at + 8, *(round(v * 65536) for v in primaries[tag]))
+    return bytes(raw)
+
+
+def test_heic_display_p3_becomes_srgb(place):
+    im = Image.new("RGB", (64, 64), (200, 100, 100))
+    im.info["icc_profile"] = _display_p3()
+    src = place.phone / "p3.heic"
+    pillow_heif.from_pillow(im).save(src, quality=95)
+    out = place.phone.parent / "p3.jpg"
+    pi.heic_to_jpeg(src, out)
+    with Image.open(out) as got:
+        r, g, b = got.getpixel((32, 32))
+    # The same colour needs more red and less green in sRGB: (213, 95, 97) by the matrices.
+    assert abs(r - 213) <= 4 and abs(g - 95) <= 4 and abs(b - 97) <= 4, (r, g, b)
+
+
+def test_mislabelled_files(place):
+    heic(place.phone / "really_heic.JPG")
+    photo(place.phone / "really_jpeg.HEIC", color=(7, 7, 7))
+    r = place.add([DAY2])
+    assert r["failed"] == [] and r["converted"] == 1
+    for p in (place.project.workdir / DAY2).iterdir():
+        with Image.open(p) as im:
+            assert im.format == "JPEG", p.name
+
+
+def test_a_converted_name_that_is_taken(place):
+    photo(place.phone / "IMG_0001.jpg", "2026:12:26 08:00:00")
+    heic(place.phone / "IMG_0001.HEIC", "2026:12:26 09:00:00")
+    (place.phone / "202612").mkdir()
+    photo(place.phone / "202612" / "img_0001.JPG", "2026:12:26 10:00:00", (5, 5, 5), (30, 30))
+    place.add([DAY2])
+    assert _names(place.project.workdir / DAY2) == ["IMG_0001-2.jpg", "IMG_0001.jpg", "img_0001-3.JPG"]
+
+
+def test_live_photo_movies_are_left_out_and_counted(place):
+    heic(place.phone / "IMG_0010.HEIC")
+    movie(place.phone / "IMG_0010.MOV", "2026-12-26T12:00:00", 2.6)
+    movie(place.phone / "IMG_0011.MOV", "2026-12-26T12:01:00", 2.0, b"x")    # a short clip of its own
+    photo(place.phone / "IMG_0012.JPG", color=(8, 8, 8))
+    movie(place.phone / "IMG_0012.MOV", "2026-12-26T12:02:00", 30, b"yy")    # long: not a Live Photo's movie
+    d = place.scan()["days"][0]
+    assert (d["photos"], d["clips"], d["live"]) == (2, 2, 1)
+    r = place.add([DAY2])
+    assert r["live"] == 1
+    assert _names(place.project.workdir / DAY2) == ["IMG_0010.jpg", "IMG_0011.MOV", "IMG_0012.JPG", "IMG_0012.MOV"]
+    assert place.scan()["days"] == []
+    # The movie turns up only later (or again, another size): still not a clip of its own.
+    movie(place.phone / "IMG_0010.MOV", "2026-12-26T12:00:00", 2.6, b"other size")
+    assert place.scan()["days"] == []
+
+
+def test_a_bad_file_is_reported_and_stays_new(place):
+    photo(place.phone / "good.jpg")
+    bad = place.phone / "bad.HEIC"
+    bad.write_bytes(b"\0\0\0\x18ftypheic" + b"\0" * 100)
+    stamp = datetime(2026, 12, 26, 12).timestamp()
+    os.utime(bad, (stamp, stamp))
+    r = place.add([DAY2])
+    assert r["added"] == [DAY2] and r["photos"] == 1
+    assert len(r["failed"]) == 1 and r["failed"][0].startswith("bad.HEIC")
+    assert _names(place.project.workdir / DAY2) == ["good.jpg"]
+    assert place.scan()["days"][0]["photos"] == 1
+    # Only the bad one is left: no empty set, no leftovers.
+    r = place.add([DAY2])
+    assert r["added"] == [] and len(r["failed"]) == 1
+    assert _hidden(place) == [] and [s["name"] for s in place.project.list_sets()] == [DAY2]
+
+
+def test_without_the_heic_reader(place, monkeypatch):
+    photo(place.phone / "a.jpg")
+    src = heic(place.phone / "b.HEIC")
+    stamp = datetime(2026, 12, 26, 12).timestamp()
+    os.utime(src, (stamp, stamp))
+    monkeypatch.setattr(pi, "heic_available", lambda: False)
+    assert place.scan()["heic_available"] is False
+    r = place.add([DAY2])
+    assert r["photos"] == 1 and "pillow-heif" in r["failed"][0]
+    monkeypatch.undo()
+    assert place.add([DAY2])["converted"] == 1, "added once the reader is there"
+
+
+def test_cancel_leaves_no_half_set(place):
+    photo(place.phone / "old.jpg", "2026:12:24 12:00:00")
+    for i in range(6):
+        photo(place.phone / f"n{i}.jpg", color=(i, i, i), size=(60 + i, 60))
+    state = {"stop": False}
+
+    def progress(done, total, label):
+        assert 0 < done <= total
+        if label.startswith("n"):
+            state["stop"] = True
+
+    r = place.add([DAY1, DAY2], progress=progress, cancelled=lambda: state["stop"])
+    assert r["cancelled"] and r["added"] == [DAY1], "the day before it is finished and kept"
+    assert _hidden(place) == [] and not (place.project.workdir / DAY2).exists()
+    assert not place.project.state_dir(DAY2).exists()
+    assert [d["day"] for d in place.scan()["days"]] == [DAY2]
+
+
+def test_file_still_being_copied(place, monkeypatch):
+    p = photo(place.phone / "a.jpg")
+    real = pi._collect
+
+    def grow(*a, **k):
+        out = real(*a, **k)
+        with open(p, "ab") as f:
+            f.write(b"more")
+        return out
+    monkeypatch.setattr(pi, "_collect", grow)
+    r = place.add([DAY2])
+    assert r["added"] == [] and "still being copied" in r["failed"][0]
+
+
+def test_voice_only_day_and_repeats(place):
+    movie(place.phone / "New Recording.m4a", "2026-12-26T12:00:00", 9)
+    r = place.add([DAY2])
+    assert r["added"] == [] and r["voice"] == 1
+    # Added again on purpose: the same file is not copied twice; another one of that name is kept beside it.
+    assert place.add([DAY2], everything=True)["voice"] == 1
+    assert _names(place.voice) == [f"{DAY2} New Recording.m4a"]
+    movie(place.phone / "x" / "New Recording.m4a", "2026-12-26T14:00:00", 9, b"different")
+    place.add([DAY2])
+    assert _names(place.voice) == [f"{DAY2} New Recording-2.m4a", f"{DAY2} New Recording.m4a"]
+
+
+def test_sets_in_downloads(place):
+    good = phone_zip(place.downloads / "Kanal.zip")
+    phone_zip(place.downloads / "other.zip", "Other", made_on=None)
+    (place.downloads / "broken.zip").write_bytes(b"PK nope")
+    photo(place.downloads / "private.jpg")
+    phone_zip(place.phone / "By cable.zip", "By cable")
+    found = place.scan()
+    assert sorted(z["name"] for z in found["zips"]) == ["By cable", "Kanal"]
+    assert found["days"] == [], "loose files in Downloads are nobody's business"
+    r = place.add([], [str(good)])
+    assert r["added"] == ["Kanal"] and r["zip_media"] == 1
+    assert [z["name"] for z in place.scan()["zips"]] == ["By cable"]
+    assert good.is_file()
+
+
+def test_folders_that_are_refused_or_skipped(place, tmp_path):
+    with pytest.raises(pi.PhoneImportError, match="inside the working directory"):
+        pi.check_phone_folder(place.project.workdir, place.project.workdir)
+    with pytest.raises(pi.PhoneImportError, match="missing"):
+        pi.check_phone_folder(tmp_path / "nope")
+    lib = tmp_path / "Photos Library.photoslibrary"
+    photo(lib / "originals" / "a.jpg")
+    with pytest.raises(pi.PhoneImportError, match="Photos library"):
+        pi.check_phone_folder(lib / "originals")
+    photo(place.phone / "Mine.photoslibrary" / "a.jpg")
+    photo(place.phone / ".hidden" / "a.jpg")
+    photo(place.phone / "x_aligned" / "0000.jpg")
+    photo(place.phone / "another project" / "set" / "a.jpg")
+    (place.phone / "another project" / "fpa_project.json").write_text("{}")
+    (place.phone / "raw.DNG").write_bytes(b"raw")
+    (place.phone / "IMG_1.AAE").write_bytes(b"edits")
+    found = place.scan()
+    assert found["days"] == [] and found["unreadable"] == {".dng": 1}
+    shutil.rmtree(place.phone)
+    assert "missing" in place.scan()["problems"][0]
+
+
+def test_not_enough_room(place, monkeypatch):
+    photo(place.phone / "a.jpg")
+    monkeypatch.setattr(pi.shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10, 9, 1))
+    with pytest.raises(pi.PhoneImportError, match="Not enough room"):
+        place.add([DAY2])
+
+
+def test_movie_header(tmp_path):
+    p = movie(tmp_path / "a.mov", "2026-07-01T23:15:00", 12.5)
+    assert pi._movie_header(p) == (datetime(2026, 7, 1, 23, 15), 12.5)
+    (tmp_path / "b.mov").write_bytes(b"\0\0\0\x05junkjunk")
+    assert pi._movie_header(tmp_path / "b.mov") == (None, None)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg")
+def test_movie_header_of_a_real_file(tmp_path):
+    import subprocess
+    p = tmp_path / "c.mov"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=2:s=64x48:r=10",
+                    "-metadata", "creation_time=2026-12-26T12:00:00Z", str(p)], check=True)
+    when, seconds = pi._movie_header(p)
+    assert abs(seconds - 2) < 0.11
+    assert when.astimezone().isoformat()[:10] == "2026-12-26"
+    assert when.timestamp() == datetime.fromisoformat("2026-12-26T12:00:00+00:00").timestamp()
+
+
+def test_ledger_survives_a_damaged_file(tmp_path):
+    path = tmp_path / "phone_imports.json"
+    path.write_text("{oops")
+    led = pi.Ledger(path)
+    led.add(["a|1"])
+    pi.Ledger(path).add(["b|2"])
+    assert set(pi.Ledger(path).files) == {"a|1", "b|2"}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node")
+def test_dialog_wording_and_first_ticks():
+    import subprocess
+    js = (Path(__file__).parent.parent / "web" / "src" / "phoneAdd.js").as_uri()
+    script = f"""
+      import {{ defaultPicks, partsOf, phoneAddMessage, sizeText }} from {json.dumps(js)}
+      const r = {{ added: [], photos: 0, clips: 0, voice: 0, live: 0, voice_folder: '/v', failed: [], cancelled: false }}
+      console.log(JSON.stringify([
+        defaultPicks({{ days: [{{ day: '2026-12-26' }}, {{ day: '2026-12-20' }}],
+                        zips: [{{ day: '2026-12-26', path: 'a' }}, {{ day: '2026-12-25', path: 'b' }}] }}),
+        defaultPicks({{ days: [], zips: [] }}),
+        partsOf({{ photos: 1, clips: 0, voice: 2 }}),
+        phoneAddMessage({{ ...r, added: ['D'], photos: 2, clips: 1, voice: 1 }}),
+        phoneAddMessage({{ ...r, cancelled: true }}),
+        phoneAddMessage({{ ...r, added: ['D'], photos: 1, failed: ['a', 'b', 'c', 'd'] }}),
+        [sizeText(10), sizeText(2.5e9)],
+      ]))"""
+    out = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, encoding="utf-8")
+    assert out.returncode == 0, out.stderr
+    picks, none, parts, info, stopped, failed, sizes = json.loads(out.stdout)
+    assert picks == {"days": ["2026-12-26"], "zips": ["a"]} and none == {"days": [], "zips": []}
+    assert parts == ["1 photo", "2 voice recordings"]
+    assert info == {"info": "Added D from the phone: 3 files \u00b7 1 voice recording in /v"}
+    assert stopped == {"info": "Stopped; nothing was added"}
+    assert failed == {"error": "Added D from the phone: 1 file \u00b7 Could not add a; b; c and 1 more"}
+    assert sizes == ["1 MB", "2.5 GB"]
+
+
+# ---------------------------------------------------------------- API
+
+@pytest.fixture
+def client(place, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import api.app as api_app
+    monkeypatch.setattr(api_app, "PREFS_PATH", tmp_path / "prefs.json")
+    monkeypatch.setenv("FPA_DOWNLOADS", str(place.downloads))
+    c = TestClient(api_app.app)
+    assert c.post("/workdir/open", json={"path": str(place.project.workdir)}).status_code == 200
+    return c
+
+
+def _events(r):
+    return [json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]
+
+
+def test_api_round(place, client, tmp_path):
+    photo(place.phone / "a.jpg")
+    heic(place.phone / "b.HEIC", "2026:12:26 12:01:00")
+    found = client.get("/workdir/phone").json()
+    assert found["phone_folder"] is None and found["days"] == []
+
+    r = client.post("/workdir/phone/folders", json={"phone_folder": str(place.project.workdir)})
+    assert r.status_code == 400 and "inside the working directory" in r.json()["detail"]
+    found = client.post("/workdir/phone/folders", json={"phone_folder": str(place.phone)}).json()
+    assert [d["day"] for d in found["days"]] == [DAY2]
+    r = client.post("/workdir/phone/folders", json={"voice_folder": str(place.phone)})
+    assert r.status_code == 400
+
+    assert client.post("/workdir/phone/add", json={}).status_code == 400
+    ev = _events(client.post("/workdir/phone/add", json={"days": [DAY2]}))
+    assert ev[0]["phase"] == "copy" and ev[-1]["complete"] and ev[-1]["added"] == [DAY2]
+    assert [e["done"] for e in ev[:-1]] == sorted(e["done"] for e in ev[:-1])
+    assert ev[-2]["done"] == ev[-2]["total"]
+    assert [s["name"] for s in ev[-1]["sets"]] == [DAY2]
+    assert client.get("/workdir/phone").json()["already"] == 2
+    session = client.post("/workdir/open-set", json={"name": DAY2}).json()["session"]
+    assert [i["filename"] for i in session["images"]] == ["a.jpg", "b.jpg"]
+
+    # A zip picked by hand is not offered from Downloads afterwards; the run can be repeated.
+    z = phone_zip(place.downloads / "Kanal.zip")
+    assert client.get("/workdir/phone").json()["zips"][0]["name"] == "Kanal"
+    assert client.post("/workdir/import-archive", json={"path": str(z)}).status_code == 200
+    assert client.get("/workdir/phone").json()["zips"] == []
+    ev = _events(client.post("/workdir/phone/add", json={"days": ["2020-01-01"]}))
+    assert ev[-1]["phase"] == "error"
+    assert client.post("/workdir/phone/cancel").json() == {"ok": True}
+    assert "heic" in {c["id"] for c in client.get("/diagnostics").json()["checks"]}
