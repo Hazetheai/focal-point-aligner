@@ -1517,7 +1517,8 @@ button.hotkey.danger:hover:not(:disabled) { background: var(--red-wash); border-
 .phone-add p { margin: 0; }
 .phone-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .phone-add .field-row > .rc { flex-wrap: nowrap; }
-.phone-found { height: 200px; max-height: 32vh; }
+.phone-add { max-height: 80vh; overflow-y: auto; }
+.phone-found { flex: 0 1 200px; min-height: 72px; }
 .phone-found li label { flex: 1; }
 .phone-found li:not(.queue-empty) { min-height: var(--hit-target); }
 .phone-found li .unit { flex: none; color: var(--faint); font: 11px var(--mono); }

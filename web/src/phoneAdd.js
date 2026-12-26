@@ -35,6 +35,8 @@ export function phoneAddMessage(r) {
   }
   if (r.voice) parts.push(`${plural(r.voice, 'voice recording')} in ${r.voice_folder}`)
   if (r.live) parts.push(`${plural(r.live, 'Live Photo movie')} left out`)
+  const skipped = r.skipped || []
+  if (skipped.length) parts.push(`skipped ${skipped.slice(0, 3).join(', ')}${skipped.length > 3 ? ` and ${skipped.length - 3} more` : ''}`)
   if (r.cancelled) parts.push(parts.length ? 'stopped before the rest' : 'Stopped; nothing was added')
   if (!failed.length) return { info: parts.join(' · ') || 'Nothing was added' }
   const more = failed.length > 3 ? ` and ${failed.length - 3} more` : ''

@@ -25,6 +25,7 @@ export default function PhoneAdd({ shortPath, onDone, onClose, onPickZip }) {
   const [progress, setProgress] = useState(null) // while adding: {done, total, label}
   const touched = useRef(false) // ticks changed by hand survive another look
   const latest = useRef(0) // only the newest look counts
+  const choosing = useRef(false) // a folder picker is open, or its answer is on the way
   const adding = progress !== null
 
   const show = useCallback((data) => {
@@ -37,10 +38,10 @@ export default function PhoneAdd({ shortPath, onDone, onClose, onPickZip }) {
       : defaultPicks(data)))
   }, [])
 
-  const attempt = useCallback(async (fn) => {
+  const attempt = useCallback(async (fn, { quiet = false } = {}) => {
     const turn = ++latest.current
     setLooking(true)
-    setError('')
+    if (!quiet) setError('')
     try {
       const data = await fn()
       if (turn === latest.current) show(data)
@@ -57,9 +58,10 @@ export default function PhoneAdd({ shortPath, onDone, onClose, onPickZip }) {
   // Back from the importer: look again.
   useEffect(() => {
     if (adding) return undefined
-    window.addEventListener('focus', look)
-    return () => window.removeEventListener('focus', look)
-  }, [look, adding])
+    const again = () => { if (!choosing.current) attempt(() => api.phoneFind(everything), { quiet: true }) }
+    window.addEventListener('focus', again)
+    return () => window.removeEventListener('focus', again)
+  }, [attempt, everything, adding])
 
   function toggle(kind, id) {
     touched.current = true
@@ -70,18 +72,20 @@ export default function PhoneAdd({ shortPath, onDone, onClose, onPickZip }) {
   }
 
   async function choose(key, title) {
-    let path
+    choosing.current = true
     try {
-      path = await pickFolder(title)
+      const path = await pickFolder(title)
+      if (!path) return
+      await attempt(async () => {
+        const data = await api.phoneFolders({ [key]: path })
+        if (key === 'phone_folder') touched.current = false
+        return everything ? api.phoneFind(true) : data
+      })
     } catch (e) {
       setError(e.message || String(e))
+    } finally {
+      choosing.current = false
     }
-    if (!path) return
-    await attempt(async () => {
-      if (key === 'phone_folder') touched.current = false
-      const data = await api.phoneFolders({ [key]: path })
-      return everything ? api.phoneFind(true) : data
-    })
   }
 
   async function add() {

@@ -8,19 +8,22 @@ Two places are looked at:
 - **Downloads**: sets sent by the phone app (zips whose focal_points.json says ``made_on: phone``).
 
 The phone folder and Downloads are only read. What was added is remembered per computer in a small ledger
-(``phone_imports.json`` beside the prefs), by file name and size, so it is offered once.
+(``phone_imports.json`` beside the prefs), by contents, so it is offered once.
 """
 
 from __future__ import annotations
 
 import json
+import filecmp
 import logging
 import os
 import re
 import shutil
 import struct
 import threading
+import unicodedata
 import zipfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from io import BytesIO
@@ -39,9 +42,12 @@ SILENT_EXTENSIONS = {".aae", ".xmp", ".thm", ".lrv", ".ini", ".db", ".json", ".t
 _HEIC_BRANDS = {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"}
 LEDGER_NAME = "phone_imports.json"
 VOICE_FOLDER_NAME = "Voice for Live"
-MAX_DEPTH = 4                   # how deep the phone folder is searched (some importers make a folder per month)
+MAX_DEPTH = 8                   # how deep the phone folder is searched (some importers make a folder per month)
 DAY_STARTS_AT = timedelta(hours=4)   # a night out counts with the day it began
-LIVE_CLIP_S = 5.0               # the movie of a Live Photo is about 3 s
+LIVE_CLIP_S = 5.0               # the movie of a Live Photo is about 3 s...
+LIVE_APART_S = 60               # ...and taken with its photo
+_SAMPLE = 64 << 10
+_MOOV_MAX = 64 << 20
 JPEG_QUALITY = 95
 WORKERS = 4
 SPARE_BYTES = 200 << 20
@@ -60,18 +66,14 @@ class Cancelled(Exception):
 # ---------------------------------------------------------------- ledger
 
 class Ledger:
-    """What was added already: ``{"version": 1, "files": {"<name>|<bytes>": "<when>"}}``."""
+    """What was added already: ``{"version": 1, "files": {"<bytes>|<fingerprint>": "<when>"}}``. Not by name or
+    date: a tidy-up changes those, phones and recorders use names again, and WAVs are often the same size."""
 
     _lock = threading.Lock()
 
     def __init__(self, path):
         self.path = Path(path)
         self.files = self._read()
-
-    @staticmethod
-    def key(name: str, size: int) -> str:
-        # Not the date or the folder: a sync or a tidy-up changes those, not the picture.
-        return f"{name.lower()}|{size}"
 
     def _read(self) -> dict:
         try:
@@ -135,37 +137,73 @@ def _exif_date(raw) -> datetime | None:
         return None
 
 
+def _boxes(f, pos: int, end: int):
+    """``(kind, start of the contents, end)`` of the boxes in a stretch of an MP4 / MOV file."""
+    while pos + 8 <= end:
+        f.seek(pos)
+        size, kind = struct.unpack(">I4s", f.read(8))
+        head = 8
+        if size == 1:
+            size, head = struct.unpack(">Q", f.read(8))[0], 16
+        elif size == 0:
+            size = end - pos
+        if size < head:
+            return
+        yield kind, pos + head, min(end, pos + size)
+        pos += size
+
+
+# The iPhone's own date: the clock on the wall where it was filmed, with its time zone.
+_CREATION_DATE = re.compile(rb"data\x00\x00\x00\x01.{4}(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)[+-]\d\d:?\d\d", re.S)
+
+
 def _movie_header(path: Path):
-    """``(recorded, seconds)`` from an MP4 / MOV / M4A header (``moov/mvhd``), None where unknown."""
+    """``(recorded, seconds)`` from an MP4 / MOV / M4A header, None where unknown. The date is local time where it
+    was recorded when the file says so (``com.apple.quicktime.creationdate``, as photos have it), else the
+    header's UTC time in this computer's time zone."""
+    when = seconds = None
     try:
         with open(path, "rb") as f:
-            end = os.fstat(f.fileno()).st_size
-            pos = 0
-            while pos + 8 <= end:
-                f.seek(pos)
-                size, kind = struct.unpack(">I4s", f.read(8))
-                head = 8
-                if size == 1:
-                    size, head = struct.unpack(">Q", f.read(8))[0], 16
-                elif size == 0:
-                    size = end - pos
-                if size < head:
-                    break
-                if kind == b"moov":     # go in: mvhd is directly inside
-                    end, pos = min(end, pos + size), pos + head
+            for kind, start, end in _boxes(f, 0, os.fstat(f.fileno()).st_size):
+                if kind != b"moov":
                     continue
-                if kind == b"mvhd":
-                    f.seek(pos + head)
+                for inner, at, _ in _boxes(f, start, end):
+                    if inner != b"mvhd":
+                        continue
+                    f.seek(at)
                     if f.read(4)[0] == 1:
                         made, _, scale, length = struct.unpack(">QQIQ", f.read(28))
                     else:
                         made, _, scale, length = struct.unpack(">IIII", f.read(16))
-                    when = datetime.fromtimestamp(made - _MP4_EPOCH) if made > _MP4_EPOCH else None
-                    return when, (length / scale if scale else None)
-                pos += size
+                    seconds = length / scale if scale else None
+                    if made > _MP4_EPOCH:
+                        when = datetime.fromtimestamp(made - _MP4_EPOCH)
+                    break
+                if end - start <= _MOOV_MAX:
+                    f.seek(start)
+                    moov = f.read(end - start)
+                    said = b"com.apple.quicktime.creationdate" in moov and _CREATION_DATE.search(moov)
+                    if said:
+                        when = datetime.fromisoformat(said[1].decode())
+                break
     except (OSError, struct.error, ValueError, OverflowError, IndexError):
         pass
-    return None, None
+    return when, seconds
+
+
+def _fold(name: str) -> str:
+    """Two names a Mac or Windows disk takes for the same file fold to the same text."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _fingerprint(path: Path, size: int) -> str:
+    """Of the start, middle and end of the file: enough to tell captures apart without reading long clips."""
+    crc = 0
+    with open(path, "rb") as f:
+        for at in sorted({0, max(0, size // 2 - _SAMPLE // 2), max(0, size - _SAMPLE)}):
+            f.seek(at)
+            crc = zlib.crc32(f.read(_SAMPLE), crc)
+    return f"{size}|{crc:08x}"
 
 
 class _Item:
@@ -173,7 +211,7 @@ class _Item:
 
     def __init__(self, path: Path, st, kind: str):
         self.path, self.name, self.size, self.mtime, self.kind = path, path.name, st.st_size, st.st_mtime, kind
-        self.key = Ledger.key(self.name, self.size)
+        self.key = None         # set by _read_key
         self.heic = kind == "photo" and path.suffix.lower() in HEIC_EXTENSIONS
         self.seconds = None
         self.when = datetime.fromtimestamp(st.st_mtime)
@@ -184,6 +222,18 @@ class _Item:
 
 
 _details: dict = {}     # (path, size, mtime) -> (when, heic, seconds): a second look is quick
+_keys: dict = {}        # the same -> ledger key
+
+
+def _read_key(item: _Item) -> None:
+    at = (str(item.path), item.size, item.mtime)
+    if at not in _keys:
+        try:
+            _keys[at] = _fingerprint(item.path, item.size)
+        except OSError:
+            item.key = f"{item.size}|unreadable|{item.name}"     # new until it can be read
+            return
+    item.key = _keys[at]
 
 
 def _read_details(item: _Item) -> None:
@@ -268,7 +318,8 @@ def _phone_zip(path: Path):
             data = json.loads(zf.read(focal).decode("utf-8"))
             if data["_meta"]["made_on"] != "phone":
                 return None
-            return {"name": _archive_set_name(base), "media": media}
+            crcs = repr(sorted((i.filename, i.CRC) for i in zf.infolist()))
+            return {"name": _archive_set_name(base), "media": media, "key": f"zip|{zlib.crc32(crcs.encode()):08x}"}
     except Exception:  # noqa: BLE001 - someone else's zip, or one still arriving
         return None
 
@@ -280,25 +331,44 @@ def _zip_info(path: Path, st):
     return _details[key]
 
 
+def _pair(item: _Item):
+    return item.path.parent, _fold(item.path.stem)
+
+
+def _taken_together(photo: _Item, clip: _Item) -> bool:
+    """Whether a short clip belongs to the photo of the same name: names come round again after IMG_9999 or on
+    a new phone, so the times must agree too, give or take a time zone (some clips only carry UTC)."""
+    _read_details(photo)
+    apart = abs((photo.when - clip.when).total_seconds())
+    off = apart % 900
+    return apart <= 14 * 3600 + LIVE_APART_S and min(off, 900 - off) <= LIVE_APART_S
+
+
+def zip_key(path) -> str | None:
+    """The ledger key of a phone app zip (its contents: the same set sent again after a change is new)."""
+    info = _phone_zip(Path(path))
+    return info and info["key"]
+
+
 def _collect(phone_folder, workdir, voice_folder, downloads, ledger: Ledger, everything: bool):
     """``(items by day, zips, notes)``: what is new (or everything) in both places."""
     items, zips, seen = [], [], set()
-    photos = set()      # (folder, stem) of every photo there, new or not: a Live Photo's movie sits beside it
+    photos: dict = {}   # (folder, stem) -> every photo there, new or not: a Live Photo's movie sits beside it
     notes = {"already": 0, "online_only": 0, "unreadable": {}, "problems": []}
 
     def add_zip(path, st):
-        key = Ledger.key(path.name, st.st_size)
-        if key in seen or is_online_only(path, st):
+        if is_online_only(path, st):
             return
         info = _zip_info(path, st)
-        if info is None:
+        if info is None or info["key"] in seen:
             return
+        key = info["key"]
         seen.add(key)
         if key in ledger and not everything:
             notes["already"] += 1
             return
         day = (datetime.fromtimestamp(st.st_mtime) - DAY_STARTS_AT).date().isoformat()
-        zips.append({"path": str(path), "bytes": st.st_size, "day": day, "at": st.st_mtime, "key": key, **info})
+        zips.append({"path": str(path), "bytes": st.st_size, "day": day, "at": st.st_mtime, **info})
 
     if phone_folder:
         try:
@@ -319,16 +389,12 @@ def _collect(phone_folder, workdir, voice_folder, downloads, ledger: Ledger, eve
                     if ext and ext not in SILENT_EXTENSIONS:
                         notes["unreadable"][ext] = notes["unreadable"].get(ext, 0) + 1
                     continue
-                if kind == "photo":
-                    photos.add((path.parent, path.stem.lower()))
                 if is_online_only(path, st):
                     notes["online_only"] += 1
                     continue
-                item = _Item(path, st, kind)
-                if item.key in ledger and not everything:
-                    notes["already"] += 1
-                    continue
-                items.append(item)
+                items.append(_Item(path, st, kind))
+                if kind == "photo":
+                    photos.setdefault(_pair(items[-1]), []).append(items[-1])
         except PhoneImportError as e:
             notes["problems"].append(str(e))
     if downloads:
@@ -343,14 +409,19 @@ def _collect(phone_folder, workdir, voice_folder, downloads, ledger: Ledger, eve
             notes["problems"].append(f"Cannot look in Downloads ({e.strerror or e}).")
 
     with ThreadPoolExecutor(8) as pool:
+        list(pool.map(_read_key, items))
+        if not everything:
+            new = [i for i in items if i.key not in ledger]
+            notes["already"] += len(items) - len(new)
+            items = new
         list(pool.map(_read_details, items))
     for i in items:
         if (i.kind == "clip" and i.path.suffix.lower() == ".mov" and i.seconds is not None
-                and i.seconds <= LIVE_CLIP_S and (i.path.parent, i.path.stem.lower()) in photos):
+                and i.seconds <= LIVE_CLIP_S and any(_taken_together(p, i) for p in photos.get(_pair(i), ()))):
             i.kind = "live"
-    # Its photo was added before (or is not on this disk yet): nothing to offer.
-    new_photos = {(i.path.parent, i.path.stem.lower()) for i in items if i.kind == "photo"}
-    items = [i for i in items if i.kind != "live" or (i.path.parent, i.path.stem.lower()) in new_photos]
+    # Its photo was added before: nothing to offer.
+    new_photos = {_pair(i) for i in items if i.kind == "photo"}
+    items = [i for i in items if i.kind != "live" or _pair(i) in new_photos]
     days: dict = {}
     for i in sorted(items, key=lambda i: (i.when, i.name.lower())):
         days.setdefault(i.day, []).append(i)
@@ -410,10 +481,10 @@ def _free_name(name: str, taken: set) -> str:
     name = _UNSAFE_NAME.sub("_", name)
     stem, ext = os.path.splitext(name)
     n, out = 2, name
-    while out.lower() in taken:
+    while _fold(out) in taken:
         out = f"{stem}-{n}{ext}"
         n += 1
-    taken.add(out.lower())
+    taken.add(_fold(out))
     return out
 
 
@@ -444,7 +515,7 @@ class _Run:
                 self.step(len(chunk), item.name)
         if copied != item.size or os.stat(item.path).st_size != item.size:
             raise OSError("it is still being copied; look again in a moment")
-        shutil.copystat(item.path, dest)
+        os.utime(dest, (item.mtime, item.mtime))    # not its flags: a read-only copy could not be tidied away
 
     def convert(self, item: _Item, dest: Path):
         self.check()
@@ -477,6 +548,9 @@ def _write_pictures(items, folder: Path, run: _Run, failed: list) -> list:
             return job
         except Cancelled:
             raise
+        except FileExistsError:     # another file's copy: leave it alone
+            failed.append(f"{item.name}: a file of that name is already in the set")
+            return None
         except Exception as e:  # noqa: BLE001 - one bad file never stops the rest
             dest.unlink(missing_ok=True)
             failed.append(f"{item.name}: {_reason(e)}")
@@ -494,30 +568,46 @@ def _write_pictures(items, folder: Path, run: _Run, failed: list) -> list:
 _DATED = re.compile(r"^\d{4}-\d\d-\d\d")
 
 
+def _already_there(item: _Item, name: str, there: dict) -> bool:
+    """Whether this very recording is in the voice folder, as ``name`` or ``name-2``…"""
+    stem, ext = os.path.splitext(_UNSAFE_NAME.sub("_", name))
+    n, path = 2, there.get(_fold(stem + ext))
+    while path is not None:
+        try:
+            if filecmp.cmp(item.path, path, shallow=False):
+                return True
+        except OSError:
+            pass
+        n, path = n + 1, there.get(_fold(f"{stem}-{n}{ext}"))
+    return False
+
+
 def _write_voice(items, folder: Path, run: _Run, failed: list) -> list:
     """Copy voice recordings into the voice folder, their day in front. Returns the items that are there."""
     if not items:
         return []
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        taken = {p.name.lower() for p in folder.iterdir()}
+        there_now = {_fold(p.name): p for p in folder.iterdir()}
     except OSError as e:
         failed.append(f"Voice recordings: cannot write to {folder} ({_reason(e)})")
         return []
     there = []
     for i in items:
         name = i.name if _DATED.match(i.name) else f"{i.day} {i.name}"
-        same = folder / _UNSAFE_NAME.sub("_", name)
-        if same.is_file() and same.stat().st_size == i.size:
+        if _already_there(i, name, there_now):
             there.append(i)     # added before
             run.step(i.size, i.name)
             continue
-        dest = folder / _free_name(name, taken)
+        dest = folder / _free_name(name, set(there_now))
         tmp = folder / f".fpa-{os.getpid()}-{dest.name}"
         try:
             tmp.unlink(missing_ok=True)
             run.copy(i, tmp)
+            if dest.exists():
+                raise OSError("a file of that name just appeared in the voice folder")
             os.rename(tmp, dest)
+            there_now[_fold(dest.name)] = dest
             there.append(i)
         except Cancelled:
             tmp.unlink(missing_ok=True)
@@ -535,15 +625,15 @@ def _size_text(n: int) -> str:
 def add(project: Project, days, zips, *, phone_folder, voice_folder, downloads, ledger: Ledger,
         everything: bool = False, progress=None, cancelled=None) -> dict:
     """Add the chosen days (``YYYY-MM-DD``) and zips (paths). Each day's photos and clips become a set named
-    after it, in the order they were taken; its voice recordings go to ``voice_folder``. A file that fails is
-    reported and stays new. ``cancelled()`` is asked between chunks: the day it stops in leaves no set, days
+    after it, in the order they were taken; its voice recordings go to ``voice_folder``. A file (or a day) that
+    fails is reported in ``failed`` and stays new. ``cancelled()`` is asked between chunks: the day it stops in leaves no set, days
     finished before it stay.
 
     Returns ``{added: [set names], photos, clips, converted, live, voice, voice_folder, failed, cancelled}``.
     """
     voice_folder = Path(voice_folder)
     report = {"added": [], "photos": 0, "clips": 0, "converted": 0, "live": 0, "voice": 0,
-              "voice_folder": str(voice_folder), "failed": [], "cancelled": False}
+              "voice_folder": str(voice_folder), "zip_media": 0, "skipped": [], "failed": [], "cancelled": False}
     found, _, notes = ({}, [], {"problems": []}) if not days else _collect(
         phone_folder, project.workdir, voice_folder, None, ledger, everything)
     chosen = [(d, found[d]) for d in sorted(set(days)) if d in found]
@@ -560,42 +650,61 @@ def add(project: Project, days, zips, *, phone_folder, voice_folder, downloads, 
                                f"{_size_text(free)} is free.")
     run = _Run(total, progress, cancelled)
     failed = report["failed"]
+
+    def remember(keys):
+        try:
+            ledger.add(keys)
+        except OSError as e:
+            failed.append(f"the list of what was added ({_reason(e)}), so it will be offered again")
+
+    def add_day(day, items):
+        pictures = [i for i in items if i.kind in ("photo", "clip")]
+        if pictures:
+            written: list = []
+
+            def write(folder: Path):
+                written[:] = _write_pictures(pictures, folder, run, failed)
+                return [name for _, name in written]
+
+            name = project.create_set(day, write)
+            if name:
+                report["added"].append(name)
+                report["photos"] += sum(1 for i, _ in written if i.kind == "photo")
+                report["clips"] += sum(1 for i, _ in written if i.kind == "clip")
+                report["converted"] += sum(1 for i, _ in written if i.heic)
+                # Live Photos' movies go with their photo; ones whose photo failed stay new.
+                done = {_pair(i) for i, _ in written}
+                live = [i for i in items if i.kind == "live" and _pair(i) in done]
+                report["live"] += len(live)
+                remember([i.key for i, _ in written] + [i.key for i in live])
+        # One at a time, so Stop keeps count of the recordings already in the folder.
+        for i in (i for i in items if i.kind == "voice"):
+            if _write_voice([i], voice_folder, run, failed):
+                report["voice"] += 1
+                remember([i.key])
+
     try:
         for day, items in chosen:
-            pictures = [i for i in items if i.kind in ("photo", "clip")]
-            if pictures:
-                written: list = []
-
-                def write(folder: Path):
-                    written[:] = _write_pictures(pictures, folder, run, failed)
-                    return [name for _, name in written]
-
-                name = project.create_set(day, write)
-                if name:
-                    # Live Photos' movies go with their photo; ones whose photo failed stay new.
-                    done = {(i.path.parent, i.path.stem.lower()) for i, _ in written}
-                    live = [i for i in items if i.kind == "live" and (i.path.parent, i.path.stem.lower()) in done]
-                    ledger.add([i.key for i, _ in written] + [i.key for i in live])
-                    report["added"].append(name)
-                    report["photos"] += sum(1 for i, _ in written if i.kind == "photo")
-                    report["clips"] += sum(1 for i, _ in written if i.kind == "clip")
-                    report["converted"] += sum(1 for i, _ in written if i.heic)
-                    report["live"] += len(live)
-            # One at a time, so a Cancel keeps count of the recordings already in the folder.
-            for i in (i for i in items if i.kind == "voice"):
-                if _write_voice([i], voice_folder, run, failed):
-                    ledger.add([i.key])
-                    report["voice"] += 1
+            try:
+                add_day(day, items)
+            except Cancelled:
+                raise
+            except Exception as e:  # noqa: BLE001 - the days before it are there: say so, and go on
+                logger.exception(f"Adding {day} failed")
+                failed.append(f"{day}: {_reason(e)}")
         for path in zip_paths:
             run.check()
             info: dict = {}
+            key = zip_key(path)
             try:
                 report["added"].append(project.import_archive(path, report=info))
-            except ValueError as e:
+            except (ValueError, OSError) as e:
                 failed.append(str(e))
             else:
-                ledger.add([Ledger.key(path.name, zip_sizes[path])])
-                report["zip_media"] = report.get("zip_media", 0) + info.get("media", 0)
+                report["zip_media"] += info.get("media", 0)
+                report["skipped"] += info.get("skipped", [])
+                if key:
+                    remember([key])
             run.step(zip_sizes.get(path, 0), path.name)
     except Cancelled:
         report["cancelled"] = True

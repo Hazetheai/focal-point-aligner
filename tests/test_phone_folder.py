@@ -46,12 +46,14 @@ def heic(path: Path, when="2026:12:26 12:00:00", im=None, **save) -> Path:
     return path
 
 
-def movie(path: Path, when: str, seconds: float, extra=b"") -> Path:
+def movie(path: Path, when: str, seconds: float, extra=b"", local=None) -> Path:
     """An MP4-like file with only a header (what the scan reads): the date in UTC and the length."""
     path.parent.mkdir(parents=True, exist_ok=True)
     made = int(datetime.fromisoformat(when).timestamp()) + pi._MP4_EPOCH
     mvhd = struct.pack(">I4sIIIII", 28, b"mvhd", 0, made, made, 600, int(seconds * 600))
     body = struct.pack(">I4s", 16, b"ftyp") + b"qt  \0\0\0\0" + struct.pack(">I4s", 12 + len(extra), b"mdat") + b"data" + extra
+    if local:   # what the iPhone writes beside it
+        mvhd += b"keys com.apple.quicktime.creationdate ilst data" + b"\0\0\0\1" + b"\0" * 4 + local.encode()
     path.write_bytes(body + struct.pack(">I4s", 8 + len(mvhd), b"moov") + mvhd)
     return path
 
@@ -243,6 +245,86 @@ def test_live_photo_movies_are_left_out_and_counted(place):
     assert place.scan()["days"] == []
 
 
+def test_names_that_come_round_again_are_not_live_photos(place):
+    photo(place.phone / "IMG_0001.JPG", "2024:05:01 12:00:00")
+    place.add(["2024-05-01"])
+    movie(place.phone / "IMG_0001.MOV", "2026-12-26T12:00:00", 3)      # a new phone counts from 1 again
+    assert place.scan()["days"][0]["clips"] == 1
+    assert place.add([DAY2])["clips"] == 1
+
+
+def test_live_photo_abroad(place):
+    # The movie's header is in UTC; here the photo says 09:00 on a wall some whole hours away.
+    heic(place.phone / "IMG_0002.HEIC", "2026:12:26 09:00:01")
+    movie(place.phone / "IMG_0002.MOV", "2026-12-26T14:00:00", 2.5)
+    assert [(d["day"], d["clips"], d["live"]) for d in place.scan()["days"]][0][1] == 0
+
+
+def test_clips_keep_the_time_of_the_place_they_were_filmed(place):
+    photo(place.phone / "b.jpg", "2026:12:26 12:30:00")
+    movie(place.phone / "a.MOV", "2026-12-26T23:05:00", 20, local="2026-12-26T12:05:00-1000")
+    movie(place.phone / "c.MOV", "2026-12-26T06:00:00", 20, b"c", local="2026-12-26T12:45:00+0545")
+    place.add([DAY2])
+    order = json.loads((place.project.state_dir(DAY2) / "focal_points.json").read_text())["order"]
+    assert order == ["a.MOV", "b.jpg", "c.MOV"]
+
+
+def test_names_a_mac_takes_for_one(place):
+    import unicodedata
+    composed, split = (unicodedata.normalize(f, "Müller.m4a") for f in ("NFC", "NFD"))
+    movie(place.phone / "1" / composed, "2026-12-26T12:00:00", 5)
+    movie(place.phone / "2" / split, "2026-12-26T13:00:00", 5, b"another")
+    assert place.add([DAY2])["voice"] == 2
+    assert len({pi._fold(n) for n in _names(place.voice)}) == 2
+    taken = set()
+    assert pi._fold(pi._free_name(composed, taken)) != pi._fold(pi._free_name(split, taken))
+
+
+def test_same_name_and_size_is_not_the_same_recording(place):
+    for n, byte in ((1, b"\1"), (2, b"\2")):
+        p = place.phone / str(n) / "ZOOM0001.WAV"
+        p.parent.mkdir()
+        p.write_bytes(b"RIFF" + byte * 5000)
+        stamp = datetime(2026, 12, 26, 12 + n).timestamp()
+        os.utime(p, (stamp, stamp))
+        assert place.add([DAY2])["voice"] == 1
+    assert {(place.voice / n).read_bytes()[-1] for n in _names(place.voice)} == {1, 2}
+
+
+def test_a_day_that_fails_does_not_hide_the_others(place, monkeypatch):
+    photo(place.phone / "old.jpg", "2026:12:24 12:00:00")
+    photo(place.phone / "new.jpg")
+    real = place.project.create_set
+
+    def create(day, write):
+        if day == DAY1:
+            raise OSError(28, "No space left on device")
+        return real(day, write)
+    monkeypatch.setattr(place.project, "create_set", create)
+    r = place.add([DAY1, DAY2])
+    assert r["added"] == [DAY2] and r["failed"] == [f"{DAY1}: No space left on device"]
+
+
+def test_a_ledger_that_cannot_be_written_is_said(place, monkeypatch):
+    photo(place.phone / "a.jpg")
+
+    def refuse(self, keys):
+        raise OSError(13, "Permission denied")
+    monkeypatch.setattr(pi.Ledger, "add", refuse)
+    r = place.add([DAY2])
+    assert r["added"] == [DAY2] and "offered again" in r["failed"][0]
+
+
+def test_a_read_only_file_leaves_nothing_behind(place):
+    p = photo(place.phone / "a.jpg")
+    photo(place.phone / "b.jpg", "2026:12:26 13:00:00")
+    os.chmod(p, 0o444)
+    stop = []
+    r = place.add([DAY2], progress=lambda *a: stop.append(1), cancelled=lambda: bool(stop))
+    assert r["cancelled"] and _hidden(place) == []
+    os.chmod(p, 0o644)
+
+
 def test_a_bad_file_is_reported_and_stays_new(place):
     photo(place.phone / "good.jpg")
     bad = place.phone / "bad.HEIC"
@@ -330,6 +412,17 @@ def test_sets_in_downloads(place):
     assert r["added"] == ["Kanal"] and r["zip_media"] == 1
     assert [z["name"] for z in place.scan()["zips"]] == ["By cable"]
     assert good.is_file()
+    # The same set sent again after a new order: same name, same size, still new.
+    size = good.stat().st_size
+    with zipfile.ZipFile(good) as z:
+        parts = {n: z.read(n) for n in z.namelist()}
+    with zipfile.ZipFile(good, "w") as z:
+        for n, raw in parts.items():
+            z.writestr(n, raw.replace(b'"version": "2.0"', b'"version": "2.1"'))
+        z.writestr("Kanal/notes.pdf", b"")
+    assert size <= good.stat().st_size
+    assert "Kanal" in [z["name"] for z in place.scan()["zips"]]
+    assert place.add([], [str(good)])["skipped"] == ["notes.pdf"]
 
 
 def test_folders_that_are_refused_or_skipped(place, tmp_path):
@@ -364,6 +457,8 @@ def test_not_enough_room(place, monkeypatch):
 def test_movie_header(tmp_path):
     p = movie(tmp_path / "a.mov", "2026-07-01T23:15:00", 12.5)
     assert pi._movie_header(p) == (datetime(2026, 7, 1, 23, 15), 12.5)
+    movie(p, "2026-07-01T23:15:00", 12.5, local="2026-07-01T14:15:00-0700")
+    assert pi._movie_header(p) == (datetime(2026, 7, 1, 14, 15), 12.5)
     (tmp_path / "b.mov").write_bytes(b"\0\0\0\x05junkjunk")
     assert pi._movie_header(tmp_path / "b.mov") == (None, None)
 
@@ -378,6 +473,10 @@ def test_movie_header_of_a_real_file(tmp_path):
     assert abs(seconds - 2) < 0.11
     assert when.astimezone().isoformat()[:10] == "2026-12-26"
     assert when.timestamp() == datetime.fromisoformat("2026-12-26T12:00:00+00:00").timestamp()
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=2:s=64x48:r=10", "-movflags",
+                    "use_metadata_tags", "-metadata", "com.apple.quicktime.creationdate=2026-12-26T03:00:00-0900",
+                    str(p)], check=True)
+    assert pi._movie_header(p)[0] == datetime(2026, 12, 26, 3)
 
 
 def test_ledger_survives_a_damaged_file(tmp_path):
@@ -446,6 +545,8 @@ def test_api_round(place, client, tmp_path):
     assert [d["day"] for d in found["days"]] == [DAY2]
     r = client.post("/workdir/phone/folders", json={"voice_folder": str(place.phone)})
     assert r.status_code == 400
+    r = client.post("/workdir/phone/folders", json={"voice_folder": str(place.phone / "voice")})
+    assert r.status_code == 400 and "only read" in r.json()["detail"]
 
     assert client.post("/workdir/phone/add", json={}).status_code == 400
     ev = _events(client.post("/workdir/phone/add", json={"days": [DAY2]}))

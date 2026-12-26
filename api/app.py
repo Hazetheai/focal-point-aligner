@@ -11,7 +11,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
@@ -1609,8 +1609,9 @@ def workdir_import_archive(body: WorkdirArchiveBody):
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     try:  # so Add from phone does not offer it again from Downloads
-        path = Path(body.path).expanduser()
-        _phone_ledger().add([phone_import.Ledger.key(path.name, path.stat().st_size)])
+        key = phone_import.zip_key(Path(body.path).expanduser())
+        if key:
+            _phone_ledger().add([key])
     except OSError:
         pass
     return _workdir_payload({
@@ -1679,17 +1680,20 @@ def workdir_phone_folders(body: PhoneFoldersBody):
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     merged = {**load_prefs(), **changes}
-    if merged.get("phone_folder") and merged.get("phone_folder") == merged.get("voice_folder"):
-        raise HTTPException(400, "The voice folder and the phone folder must be two different folders.")
+    phone, voice = merged.get("phone_folder"), merged.get("voice_folder")
+    if phone and voice and Path(voice).is_relative_to(phone):
+        raise HTTPException(400, "The voice folder is inside the phone folder, which is only read. "
+                                 "Choose a folder outside it.")
     save_prefs(changes)
     return workdir_phone()
 
 
 @app.post("/workdir/phone/add")
-def workdir_phone_add(body: PhoneAddBody):
+def workdir_phone_add(body: PhoneAddBody, request: Request):
     """Add the chosen days and zips, progress in bytes over SSE. The last event carries the report and
     the ``/workdir`` payload."""
-    from queue import Queue
+    import asyncio
+    from queue import Empty, Queue
 
     global _phone_cancel
     proj = _proj()
@@ -1718,10 +1722,14 @@ def workdir_phone_add(body: PhoneAddBody):
 
     threading.Thread(target=worker, daemon=True).start()
 
-    def events():
+    async def events():     # async, so a page that closes is noticed while nothing is being sent
         try:
-            while True:
-                event = q.get()
+            while not await request.is_disconnected():
+                try:
+                    event = q.get_nowait()
+                except Empty:
+                    await asyncio.sleep(0.05)
+                    continue
                 yield f"data: {json.dumps(event)}\n\n"
                 if event.get("complete"):
                     break

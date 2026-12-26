@@ -51,7 +51,7 @@ What you get:
 - Voice recordings (put them in the phone folder too) go to the folder **Voice for Live** in the working directory, with their day in front of their name. Add that folder to Places in Live, or choose another folder in the window.
 - Files the app cannot read, such as RAW photos (`.dng`), are left out and counted.
 
-What you added is not offered again. Tick **Show added before** to see it anyway. **Stop** ends a long copy: the day it was busy with is not added, days already finished stay.
+What you added is not offered again. Tick **Show added before** to see it anyway. **Stop** ends a long copy (so does closing the page): the set it was busy with is not added, what was finished before stays.
 
 ## From the phone app
 
