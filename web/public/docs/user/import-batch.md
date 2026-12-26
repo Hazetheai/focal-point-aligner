@@ -46,6 +46,7 @@ For a day's photos, clips and voice recordings. It needs no Wi-Fi.
 What you get:
 
 - Each day becomes a set named after it, such as `2026-12-26`, with the photos and clips in the order they were taken. More from the same day later makes `2026-12-26-2` (**Tools → Merge sets…** joins them). A night out counts with the day it began, until 4 in the morning.
+- The same file twice in the phone folder is added once.
 - They are copies. The phone folder is only read, so you can clear it yourself when you like.
 - iPhone photos in the HEIC format become JPEG on the way. The short movies of Live Photos are left out.
 - Voice recordings (put them in the phone folder too) go to the folder **Voice for Live** in the working directory, with their day in front of their name. Add that folder to Places in Live, or choose another folder in the window.

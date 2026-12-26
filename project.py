@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import stat
+import time
 import uuid
 import zipfile
 import zlib
@@ -124,6 +125,18 @@ def _write_atomic(path: Path, raw: bytes) -> None:
     finally:
         if tmp.exists():
             tmp.unlink()
+
+
+def rename_when_free(src: Path, dest: Path) -> None:
+    """``os.rename``, trying again for a few seconds: Windows refuses while Dropbox or a virus scanner still
+    has a new file (or one inside a new folder) open."""
+    for wait in (0.1, 0.2, 0.4, 0.8, 1.6):
+        try:
+            os.rename(src, dest)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    os.rename(src, dest)
 
 
 def _archive_set_name(raw: str) -> str:
@@ -374,7 +387,7 @@ class Project:
             state = new_state
             _write_atomic(state / "focal_points.json",
                           json.dumps({"_meta": meta, "order": list(order)}, indent=2).encode("utf-8"))
-            os.rename(tmp, dest)
+            rename_when_free(tmp, dest)
             return name
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -382,7 +395,7 @@ class Project:
                 shutil.rmtree(state, ignore_errors=True)
             raise
 
-    def import_archive(self, zip_path, report: dict | None = None) -> str:
+    def import_archive(self, zip_path, report: dict | None = None, step=None) -> str:
         """Import a set sent from the phone app (a zip) as a new in-workdir set. Returns its name.
 
         The archive holds one folder ``<Set name>/`` with the photos, focal_points.json and
@@ -391,6 +404,7 @@ class Project:
         written under a hidden temporary name first, so a failed import leaves nothing);
         focal_points.json becomes the set's state in ``.fpa/sets/<name>/``. ``report`` (when
         given) receives ``media``, ``skipped``, ``focal_points`` and ``tags``.
+        ``step(bytes)`` is called after each piece written; what it raises (Stop) ends the import.
         """
         path = Path(zip_path).expanduser()
         label = path.name
@@ -405,6 +419,9 @@ class Project:
             media = [m for m in members if m[1] not in ARCHIVE_STATE_FILES]
             if not media:
                 raise ValueError(f"No photos or videos in {label}")
+            need, free = sum(info.file_size for info, _ in members), shutil.disk_usage(self.workdir).free
+            if need > free:     # also a small zip made to unpack without end
+                raise ValueError(f"Not enough room for {label}: it needs {need / 1e9:.1f} GB, {free / 1e9:.1f} GB is free")
             name = self._free_set_name(_archive_set_name(base))
             dest = self.workdir / name
             state = self.state_dir(name)
@@ -415,7 +432,10 @@ class Project:
                 for info, fname in members:
                     target = tmp / fname
                     with zf.open(info) as src, open(target, "xb") as out:
-                        shutil.copyfileobj(src, out, 1 << 20)
+                        while chunk := src.read(1 << 20):
+                            out.write(chunk)
+                            if step:
+                                step(len(chunk))
                     if info.date_time[0] > 1980:  # keep the file's date when the archive has one
                         stamp = datetime(*info.date_time).timestamp()
                         os.utime(target, (stamp, stamp))
@@ -446,7 +466,7 @@ class Project:
                     tmp_json = state / ".focal_points.json.import"
                     tmp_json.write_text(json.dumps(data, indent=2), encoding="utf-8")
                     os.replace(tmp_json, state / "focal_points.json")
-                os.rename(tmp, dest)
+                rename_when_free(tmp, dest)
             except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, OSError, EOFError) as e:
                 shutil.rmtree(tmp, ignore_errors=True)
                 if state_made:

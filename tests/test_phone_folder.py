@@ -510,6 +510,138 @@ def test_ledger_survives_a_damaged_file(tmp_path):
     assert set(pi.Ledger(path).files) == {"a|1", "b|2"}
 
 
+def test_a_file_dated_before_1970(place):
+    # Some importers and cards leave such dates; Windows cannot turn them into local time.
+    p = photo(place.phone / "a.jpg")
+    os.utime(p, (-86400 * 400,) * 2)
+    (place.phone / "b.bmp").write_bytes(b"BM")
+    os.utime(place.phone / "b.bmp", (-86400 * 400,) * 2)
+    days = place.scan()["days"]
+    assert [d["photos"] for d in days] == [1, 1] and days[0]["day"] == DAY2 and days[1]["day"] < "1970"
+    place.add([DAY2])
+    assert (place.project.workdir / DAY2 / "a.jpg").stat().st_mtime == 0, "or the browser cannot be sent the picture"
+
+
+def test_the_same_file_twice_in_the_phone_folder_is_added_once(place):
+    photo(place.phone / "first" / "IMG_1.JPG")
+    movie(place.phone / "first" / "memo.m4a", "2026-12-26T13:00:00", 5)
+    shutil.copytree(place.phone / "first", place.phone / "again")
+    shutil.copy2(place.phone / "first" / "IMG_1.JPG", place.phone / "IMG_1 2.JPG")
+    d = place.scan()["days"][0]
+    assert (d["photos"], d["voice"]) == (1, 1)
+    r = place.add([DAY2])
+    assert (r["photos"], r["voice"]) == (1, 1)
+    assert place.scan()["days"] == []
+
+
+def test_uncompressed_pictures_that_differ_in_one_place(place):
+    raw = bytearray(1 << 20)
+    for n in ("a.bmp", "b.bmp"):
+        raw[200_000] += 1
+        (place.phone / n).write_bytes(raw)
+    assert sum(d["photos"] for d in place.scan()["days"]) == 2
+
+
+def test_a_heic_file_with_a_damaged_colour_profile(place):
+    im = Image.new("RGB", (64, 64), (10, 200, 10))
+    im.info["icc_profile"] = b"junk" * 50
+    heic(place.phone / "a.HEIC", im=im)
+    r = place.add([DAY2])
+    assert r["failed"] == [] and r["converted"] == 1
+
+
+def test_a_date_is_read_again_once_the_heic_reader_is_there(place, monkeypatch):
+    src = heic(place.phone / "a.HEIC", "2026:12:24 12:00:00")
+    os.utime(src, (datetime(2026, 12, 26, 12).timestamp(),) * 2)
+
+    def missing(*a, **k):
+        raise ImportError("pillow_heif")
+    monkeypatch.setattr(pillow_heif, "open_heif", missing)
+    assert [d["day"] for d in place.scan()["days"]] == [DAY2]
+    monkeypatch.undo()
+    assert [d["day"] for d in place.scan()["days"]] == [DAY1]
+
+
+@pytest.mark.parametrize("name", ["a.jpg", "a.HEIC"])
+def test_a_file_whose_contents_arrive_after_its_size(place, monkeypatch, name):
+    p = (heic if name.endswith("HEIC") else photo)(place.phone / name)
+    real = pi._collect
+
+    def fill(*a, **k):
+        out = real(*a, **k)
+        os.utime(p, (p.stat().st_mtime + 5,) * 2)
+        return out
+    monkeypatch.setattr(pi, "_collect", fill)
+    r = place.add([DAY2])
+    assert r["added"] == [] and "still being copied" in r["failed"][0] and _hidden(place) == []
+
+
+def test_a_file_locked_only_while_looking_is_not_offered_again(place, monkeypatch):
+    photo(place.phone / "a.jpg")
+    real, calls = pi._fingerprint, []
+
+    def locked_once(*a):
+        calls.append(1)
+        if len(calls) == 1:
+            raise PermissionError(13, "in use")
+        return real(*a)
+    monkeypatch.setattr(pi, "_fingerprint", locked_once)
+    assert place.add([DAY2])["photos"] == 1
+    assert place.scan()["days"] == []
+
+
+def test_a_locked_ledger_is_not_written_over(tmp_path, monkeypatch):
+    path = tmp_path / "phone_imports.json"
+    pi.Ledger(path).add(["a|1"])
+    real = Path.read_text
+
+    def locked(self, *a, **k):
+        if self == path:
+            raise PermissionError(13, "in use")
+        return real(self, *a, **k)
+    monkeypatch.setattr(Path, "read_text", locked)
+    with pytest.raises(OSError):
+        pi.Ledger(path).add(["b|2"])
+    monkeypatch.undo()
+    assert set(pi.Ledger(path).files) == {"a|1"}
+
+
+def test_stop_during_a_zip(place):
+    z = phone_zip(place.downloads / "Kanal.zip")
+    stop = []
+    r = place.add([], [str(z)], progress=lambda *a: stop.append(1), cancelled=lambda: bool(stop))
+    assert r["cancelled"] and r["added"] == [] and _hidden(place) == []
+    assert not place.project.state_dir("Kanal").exists() and not (place.project.workdir / "Kanal").exists()
+    assert [x["name"] for x in place.scan()["zips"]] == ["Kanal"]
+
+
+def test_a_zip_that_unpacks_to_more_than_fits(place, monkeypatch):
+    z = place.downloads / "Bomb.zip"
+    with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as f:
+        f.writestr("Bomb/a.jpg", bytes(50 << 20))
+        f.writestr("Bomb/focal_points.json", json.dumps({"_meta": {"made_on": "phone"}}))
+    monkeypatch.setattr(pi, "SPARE_BYTES", 0)
+    monkeypatch.setattr(pi.shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10, 9, 40 << 20))
+    r = place.add([], [str(z)])
+    assert r["added"] == [] and "Not enough room" in r["failed"][0] and _hidden(place) == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows locks folders with an open file")
+def test_a_new_folder_held_open_for_a_moment(place, monkeypatch):
+    import threading
+    photo(place.phone / "a.jpg")
+    real = pi._write_pictures
+
+    def held(items, folder, run, failed):
+        out = real(items, folder, run, failed)
+        f = open(folder / "a.jpg", "rb")    # Dropbox or a virus scanner
+        threading.Timer(0.5, f.close).start()
+        return out
+    monkeypatch.setattr(pi, "_write_pictures", held)
+    r = place.add([DAY2])
+    assert r["added"] == [DAY2] and r["failed"] == []
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="node")
 def test_dialog_wording_and_first_ticks():
     import subprocess

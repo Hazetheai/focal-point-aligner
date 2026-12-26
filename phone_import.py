@@ -30,7 +30,8 @@ from io import BytesIO
 from pathlib import Path
 
 from aligner_core import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
-from project import ARCHIVE_STATE_FILES, PROJECT_FILE, Project, _archive_members, _archive_set_name, _UNSAFE_NAME
+from project import (ARCHIVE_STATE_FILES, PROJECT_FILE, Project, _archive_members, _archive_set_name, _UNSAFE_NAME,
+                     rename_when_free)
 from tags import is_online_only
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,7 @@ _MOOV_MAX = 64 << 20
 JPEG_QUALITY = 95
 WORKERS = 4
 SPARE_BYTES = 200 << 20
+UNCOMPRESSED = {".bmp", ".tiff"}   # always the same size, and often alike in places
 _CHUNK = 4 << 20
 _MP4_EPOCH = 2082844800         # seconds from 1904 (QuickTime) to 1970
 
@@ -75,13 +77,16 @@ class Ledger:
         self.path = Path(path)
         self.files = self._read()
 
-    def _read(self) -> dict:
+    def _read(self, strict: bool = False) -> dict:
+        """``strict``: a file that is there but locked raises, so it is never written over as if it were empty."""
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             return dict(data["files"])
         except FileNotFoundError:
             return {}
         except (OSError, ValueError, KeyError, TypeError) as e:
+            if strict and isinstance(e, OSError):
+                raise
             logger.warning(f"{self.path} cannot be read ({e}); everything counts as new")
             return {}
 
@@ -91,7 +96,7 @@ class Ledger:
     def add(self, keys) -> None:
         now = datetime.now().isoformat(timespec="seconds")
         with self._lock:
-            self.files = {**self._read(), **{k: now for k in keys}}
+            self.files = {**self._read(strict=True), **{k: now for k in keys}}
             tmp = self.path.with_name(f".{self.path.name}.tmp{os.getpid()}")
             self.path.parent.mkdir(parents=True, exist_ok=True)
             tmp.write_text(json.dumps({"version": 1, "files": self.files}, indent=1), encoding="utf-8")
@@ -99,6 +104,17 @@ class Ledger:
 
 
 # ---------------------------------------------------------------- reading files
+
+def _local_time(stamp: float) -> datetime:
+    """Local time of a file date. Windows refuses ones before 1970, which some importers and cards leave."""
+    try:
+        return datetime.fromtimestamp(stamp)
+    except (OSError, OverflowError, ValueError):
+        try:
+            return datetime(1970, 1, 1) + timedelta(seconds=stamp)
+        except OverflowError:
+            return datetime(1970, 1, 1)
+
 
 def heic_available() -> bool:
     try:
@@ -160,7 +176,7 @@ _CREATION_DATE = re.compile(rb"data\x00\x00\x00\x01.{4}(\d{4}-\d\d-\d\dT\d\d:\d\
 def _movie_header(path: Path):
     """``(recorded, seconds)`` from an MP4 / MOV / M4A header, None where unknown. The date is local time where it
     was recorded when the file says so (``com.apple.quicktime.creationdate``, as photos have it), else the
-    header's UTC time in this computer's time zone."""
+    header's UTC time in this computer's time zone. A file that cannot be opened raises OSError."""
     when = seconds = None
     try:
         with open(path, "rb") as f:
@@ -177,7 +193,7 @@ def _movie_header(path: Path):
                         made, _, scale, length = struct.unpack(">IIII", f.read(16))
                     seconds = length / scale if scale else None
                     if made > _MP4_EPOCH:
-                        when = datetime.fromtimestamp(made - _MP4_EPOCH)
+                        when = _local_time(made - _MP4_EPOCH)
                     break
                 if end - start <= _MOOV_MAX:
                     f.seek(start)
@@ -186,7 +202,7 @@ def _movie_header(path: Path):
                     if said:
                         when = datetime.fromisoformat(said[1].decode())
                 break
-    except (OSError, struct.error, ValueError, OverflowError, IndexError):
+    except (struct.error, ValueError, OverflowError, IndexError):
         pass
     return when, seconds
 
@@ -219,7 +235,7 @@ class _Item:
         self.key = None         # set by _read_key
         self.heic = kind == "photo" and path.suffix.lower() in HEIC_EXTENSIONS
         self.seconds = None
-        self.when = datetime.fromtimestamp(st.st_mtime)
+        self.when = _local_time(st.st_mtime)
 
     @property
     def day(self) -> str:
@@ -234,7 +250,8 @@ def _read_key(item: _Item) -> None:
     at = (str(item.path), item.size, item.mtime)
     if at not in _keys:
         try:
-            _keys[at] = _fingerprint(item.path, item.size, item.kind == "voice")
+            _keys[at] = _fingerprint(item.path, item.size,
+                                      item.kind == "voice" or item.path.suffix.lower() in UNCOMPRESSED)
         except OSError:
             item.key = f"{item.size}|unreadable|{item.name}"     # new until it can be read
             return
@@ -243,8 +260,9 @@ def _read_key(item: _Item) -> None:
 
 def _read_details(item: _Item) -> None:
     key = (str(item.path), item.size, item.mtime)
-    if key not in _details:
-        when, seconds, heic = None, None, False
+    found = _details.get(key)
+    if found is None:
+        when, seconds, heic, read = None, None, False, True
         if item.kind == "photo":
             sniffed = _sniff(item.path)
             heic = sniffed == "heic" or (item.heic and sniffed != "jpeg")
@@ -257,14 +275,19 @@ def _read_details(item: _Item) -> None:
                     with Image.open(item.path) as im:
                         when = _exif_date(im.getexif())
             except Exception:  # noqa: BLE001 - unreadable or no HEIC reader: reported when it is added
-                pass
+                read = False
         else:
-            when, seconds = _movie_header(item.path)
+            try:
+                when, seconds = _movie_header(item.path)
+            except OSError:
+                read = False
         # A camera whose clock was never set says 1970 / 2000-something in the future: use the file's date.
         if when and not (datetime(1995, 1, 1) < when < datetime.now() + timedelta(days=2)):
             when = None
-        _details[key] = (when, heic, seconds)
-    when, item.heic, item.seconds = _details[key]
+        found = (when, heic, seconds)
+        if read:    # else look again next time: it may be locked now, or the HEIC reader not installed yet
+            _details[key] = found
+    when, item.heic, item.seconds = found
     if when:
         item.when = when
 
@@ -325,6 +348,8 @@ def _phone_zip(path: Path):
                 return None
             crcs = repr(sorted((i.filename, i.CRC) for i in zf.infolist()))
             return {"name": _archive_set_name(base), "media": media, "key": f"zip|{zlib.crc32(crcs.encode()):08x}"}
+    except OSError:     # locked: the caller asks again
+        raise
     except Exception:  # noqa: BLE001 - someone else's zip, or one still arriving
         return None
 
@@ -332,7 +357,10 @@ def _phone_zip(path: Path):
 def _zip_info(path: Path, st):
     key = (str(path), st.st_size, st.st_mtime)
     if key not in _details:
-        _details[key] = _phone_zip(path)
+        try:
+            _details[key] = _phone_zip(path)
+        except OSError:
+            return None
     return _details[key]
 
 
@@ -353,7 +381,10 @@ def _taken_together(photo: _Item, clip: _Item) -> bool:
 
 def zip_key(path) -> str | None:
     """The ledger key of a phone app zip (its contents: the same set sent again after a change is new)."""
-    info = _phone_zip(Path(path))
+    try:
+        info = _phone_zip(Path(path))
+    except OSError:
+        return None
     return info and info["key"]
 
 
@@ -375,7 +406,7 @@ def _collect(phone_folder, workdir, voice_folder, downloads, ledger: Ledger, eve
         if key in ledger and not everything:
             notes["already"] += 1
             return
-        day = (datetime.fromtimestamp(st.st_mtime) - DAY_STARTS_AT).date().isoformat()
+        day = (_local_time(st.st_mtime) - DAY_STARTS_AT).date().isoformat()
         zips.append({"path": str(path), "bytes": st.st_size, "day": day, "at": st.st_mtime, **info})
 
     if phone_folder:
@@ -424,6 +455,10 @@ def _collect(phone_folder, workdir, voice_folder, downloads, ledger: Ledger, eve
             new = [i for i in items if i.key not in ledger]
             notes["already"] += len(items) - len(new)
             items = new
+        once: dict = {}     # the same file twice in the phone folder (imported again) is one: the oldest copy
+        for i in sorted(items, key=lambda i: i.mtime):
+            once.setdefault((i.kind, i.key), i)
+        items = list(once.values())
         list(pool.map(_read_details, items))
     for i in items:
         if i.kind != "clip" or i.path.suffix.lower() != ".mov" or i.seconds is None or i.seconds > LIVE_CLIP_S:
@@ -481,7 +516,7 @@ def heic_to_jpeg(src: Path, dest: Path) -> None:
     if icc:     # iPhone photos are Display P3; the Aligner and Montage read plain RGB
         try:
             im = ImageCms.profileToProfile(im, ImageCms.ImageCmsProfile(BytesIO(icc)), srgb, outputMode="RGB")
-        except ImageCms.PyCMSError as e:
+        except (ImageCms.PyCMSError, OSError) as e:     # OSError: a damaged profile
             logger.warning(f"{src.name}: colour profile not converted ({e})")
     im = Image.frombytes("RGB", im.size, im.tobytes())     # nothing else from the HEIC comes along
     options = {"quality": JPEG_QUALITY, "subsampling": 0, "icc_profile": srgb.tobytes()}
@@ -528,14 +563,26 @@ class _Run:
                 out.write(chunk)
                 copied += len(chunk)
                 self.step(len(chunk), item.name)
-        if copied != item.size or os.stat(item.path).st_size != item.size:
+        self.unchanged(item, copied)
+        self.date(item, dest)   # not its flags: a read-only copy could not be tidied away
+
+    @staticmethod
+    def unchanged(item: _Item, copied: int):
+        """Windows gives a file its full size before its contents are there, so its date counts as well."""
+        st = os.stat(item.path)
+        if copied != item.size or (st.st_size, st.st_mtime) != (item.size, item.mtime):
             raise OSError("it is still being copied; look again in a moment")
-        os.utime(dest, (item.mtime, item.mtime))    # not its flags: a read-only copy could not be tidied away
+
+    @staticmethod
+    def date(item: _Item, dest: Path):
+        stamp = max(item.mtime, 0)      # an earlier date cannot be sent to the browser on Windows
+        os.utime(dest, (stamp, stamp))
 
     def convert(self, item: _Item, dest: Path):
         self.check()
         heic_to_jpeg(item.path, dest)
-        os.utime(dest, (item.mtime, item.mtime))
+        self.unchanged(item, item.size)
+        self.date(item, dest)
         self.step(item.size, item.name)
 
 
@@ -621,7 +668,7 @@ def _write_voice(items, folder: Path, run: _Run, failed: list) -> list:
             run.copy(i, tmp)
             if dest.exists():
                 raise OSError("a file of that name just appeared in the voice folder")
-            os.rename(tmp, dest)
+            rename_when_free(tmp, dest)
             there_now[_fold(dest.name)] = dest
             there.append(i)
         except Cancelled:
@@ -666,9 +713,12 @@ def add(project: Project, days, zips, *, phone_folder, voice_folder, downloads, 
     run = _Run(total, progress, cancelled)
     failed = report["failed"]
 
-    def remember(keys):
+    def remember(items, keys=()):
+        for i in items:
+            if "|unreadable|" in i.key:     # locked when it was looked at, but it could be copied
+                _read_key(i)
         try:
-            ledger.add(keys)
+            ledger.add([*keys, *(i.key for i in items if "|unreadable|" not in i.key)])
         except OSError as e:
             text = f"the list of what was added ({_reason(e)}), so it will be offered again"
             if text not in failed:
@@ -693,12 +743,12 @@ def add(project: Project, days, zips, *, phone_folder, voice_folder, downloads, 
                 done = {_pair(i) for i, _ in written}
                 live = [i for i in items if i.kind == "live" and _pair(i) in done]
                 report["live"] += len(live)
-                remember([i.key for i, _ in written] + [i.key for i in live])
+                remember([i for i, _ in written] + live)
         # One at a time, so Stop keeps count of the recordings already in the folder.
         for i in (i for i in items if i.kind == "voice"):
             if _write_voice([i], voice_folder, run, failed):
                 report["voice"] += 1
-                remember([i.key])
+                remember([i])
 
     try:
         for day, items in chosen:
@@ -713,16 +763,25 @@ def add(project: Project, days, zips, *, phone_folder, voice_folder, downloads, 
             run.check()
             info: dict = {}
             key = zip_key(path)
+            left = zip_sizes.get(path, 0)
+
+            def step(n):
+                nonlocal left
+                run.check()
+                n = min(n, left)    # a compressed zip holds more than its size
+                left -= n
+                run.step(n, path.name)
+
             try:
-                report["added"].append(project.import_archive(path, report=info))
+                report["added"].append(project.import_archive(path, report=info, step=step))
             except (ValueError, OSError) as e:
                 failed.append(str(e))
             else:
                 report["zip_media"] += info.get("media", 0)
                 report["skipped"] += info.get("skipped", [])
                 if key:
-                    remember([key])
-            run.step(zip_sizes.get(path, 0), path.name)
+                    remember([], [key])
+            run.step(left, path.name)
     except Cancelled:
         report["cancelled"] = True
     return report
