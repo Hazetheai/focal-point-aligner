@@ -196,10 +196,15 @@ def _fold(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
 
 
-def _fingerprint(path: Path, size: int) -> str:
-    """Of the start, middle and end of the file: enough to tell captures apart without reading long clips."""
+def _fingerprint(path: Path, size: int, whole: bool) -> str:
+    """Of the start, middle and end of the file: enough to tell photos and clips apart without reading long
+    clips. ``whole`` reads all of it: recordings can be silent in all three places."""
     crc = 0
     with open(path, "rb") as f:
+        if whole:
+            while chunk := f.read(_CHUNK):
+                crc = zlib.crc32(chunk, crc)
+            return f"{size}|{crc:08x}"
         for at in sorted({0, max(0, size // 2 - _SAMPLE // 2), max(0, size - _SAMPLE)}):
             f.seek(at)
             crc = zlib.crc32(f.read(_SAMPLE), crc)
@@ -229,7 +234,7 @@ def _read_key(item: _Item) -> None:
     at = (str(item.path), item.size, item.mtime)
     if at not in _keys:
         try:
-            _keys[at] = _fingerprint(item.path, item.size)
+            _keys[at] = _fingerprint(item.path, item.size, item.kind == "voice")
         except OSError:
             item.key = f"{item.size}|unreadable|{item.name}"     # new until it can be read
             return
@@ -339,6 +344,8 @@ def _taken_together(photo: _Item, clip: _Item) -> bool:
     """Whether a short clip belongs to the photo of the same name: names come round again after IMG_9999 or on
     a new phone, so the times must agree too, give or take a time zone (some clips only carry UTC)."""
     _read_details(photo)
+    if photo.heic and not heic_available():
+        return True     # its date cannot be read yet
     apart = abs((photo.when - clip.when).total_seconds())
     off = apart % 900
     return apart <= 14 * 3600 + LIVE_APART_S and min(off, 900 - off) <= LIVE_APART_S
@@ -353,6 +360,7 @@ def zip_key(path) -> str | None:
 def _collect(phone_folder, workdir, voice_folder, downloads, ledger: Ledger, everything: bool):
     """``(items by day, zips, notes)``: what is new (or everything) in both places."""
     items, zips, seen = [], [], set()
+    away = set()        # the same of photos that are only online: their movie waits for them
     photos: dict = {}   # (folder, stem) -> every photo there, new or not: a Live Photo's movie sits beside it
     notes = {"already": 0, "online_only": 0, "unreadable": {}, "problems": []}
 
@@ -391,6 +399,8 @@ def _collect(phone_folder, workdir, voice_folder, downloads, ledger: Ledger, eve
                     continue
                 if is_online_only(path, st):
                     notes["online_only"] += 1
+                    if kind == "photo":
+                        away.add((path.parent, _fold(path.stem)))
                     continue
                 items.append(_Item(path, st, kind))
                 if kind == "photo":
@@ -416,9 +426,14 @@ def _collect(phone_folder, workdir, voice_folder, downloads, ledger: Ledger, eve
             items = new
         list(pool.map(_read_details, items))
     for i in items:
-        if (i.kind == "clip" and i.path.suffix.lower() == ".mov" and i.seconds is not None
-                and i.seconds <= LIVE_CLIP_S and any(_taken_together(p, i) for p in photos.get(_pair(i), ()))):
+        if i.kind != "clip" or i.path.suffix.lower() != ".mov" or i.seconds is None or i.seconds > LIVE_CLIP_S:
+            continue
+        photo = next((p for p in photos.get(_pair(i), ()) if _taken_together(p, i)), None)
+        if photo:
+            i.kind, i.when = "live", photo.when     # the same day as its photo, whatever its own clock says
+        elif _pair(i) in away:
             i.kind = "live"
+            notes["online_only"] += 1
     # Its photo was added before: nothing to offer.
     new_photos = {_pair(i) for i in items if i.kind == "photo"}
     items = [i for i in items if i.kind != "live" or _pair(i) in new_photos]
@@ -655,7 +670,9 @@ def add(project: Project, days, zips, *, phone_folder, voice_folder, downloads, 
         try:
             ledger.add(keys)
         except OSError as e:
-            failed.append(f"the list of what was added ({_reason(e)}), so it will be offered again")
+            text = f"the list of what was added ({_reason(e)}), so it will be offered again"
+            if text not in failed:
+                failed.append(text)
 
     def add_day(day, items):
         pictures = [i for i in items if i.kind in ("photo", "clip")]

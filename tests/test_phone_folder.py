@@ -257,7 +257,29 @@ def test_live_photo_abroad(place):
     # The movie's header is in UTC; here the photo says 09:00 on a wall some whole hours away.
     heic(place.phone / "IMG_0002.HEIC", "2026:12:26 09:00:01")
     movie(place.phone / "IMG_0002.MOV", "2026-12-26T14:00:00", 2.5)
-    assert [(d["day"], d["clips"], d["live"]) for d in place.scan()["days"]][0][1] == 0
+    assert [(d["day"], d["clips"], d["live"]) for d in place.scan()["days"]] == [(DAY2, 0, 1)]
+
+
+def test_a_live_movie_goes_with_the_day_of_its_photo(place):
+    heic(place.phone / "IMG_0003.HEIC", "2026:12:26 23:00:00")
+    movie(place.phone / "IMG_0003.MOV", "2026-12-27T09:00:00", 2.5)     # UTC, read ten hours off
+    assert [(d["day"], d["photos"], d["live"]) for d in place.scan()["days"]] == [(DAY2, 1, 1)]
+
+
+def test_the_movie_of_an_online_only_photo_waits(place, monkeypatch):
+    heic(place.phone / "IMG_0004.HEIC")
+    movie(place.phone / "IMG_0004.MOV", "2026-12-26T12:00:00", 2.5)
+    monkeypatch.setattr(pi, "is_online_only", lambda path, st=None: Path(path).suffix == ".HEIC")
+    found = place.scan()
+    assert found["days"] == [] and found["online_only"] == 2
+
+
+def test_recordings_that_only_differ_somewhere_quiet(tmp_path):
+    a, b = bytearray(1 << 20), bytearray(1 << 20)
+    b[200_000] = 1
+    for n, raw in (("a.wav", a), ("b.wav", b)):
+        (tmp_path / n).write_bytes(raw)
+    assert pi._fingerprint(tmp_path / "a.wav", 1 << 20, True) != pi._fingerprint(tmp_path / "b.wav", 1 << 20, True)
 
 
 def test_clips_keep_the_time_of_the_place_they_were_filmed(place):
