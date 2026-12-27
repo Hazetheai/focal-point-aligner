@@ -5,6 +5,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import pytest
 from PIL import Image, ImageCms
 
 import aligner_core
@@ -349,3 +350,36 @@ def test_colour_profile_of_a_photo_is_used(tmp_path):
     for icc in (ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes(), None, b"damaged"):
         im.save(path, icc_profile=icc)
         assert tuple(aligner_core.load_image_safely(path)[0][10, 10]) == (0, 0, 250)
+
+
+def test_export_removes_only_its_own_files(tmp_path):
+    """./focalpoint export --output <folder>: pictures there named like 20240512.jpg were deleted,
+    and exporting into the set's own folder deleted its originals."""
+    imgs = tmp_path / "set"
+    imgs.mkdir()
+    for i in range(3):
+        cv2.imwrite(str(imgs / f"{i:04d}.jpg"), np.full((40, 60, 3), 80, np.uint8))
+    core = FocalPointAlignerCore({"input_folder": str(imgs), "output_folder": str(tmp_path / "out"),
+                                  "target_width": 30, "target_height": 20})
+    core.focal_points = {i: (20, 20) for i in range(3)}
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    for name in ("20240512.jpg", "0007.jpg"):
+        (mine / name).write_bytes(b"own")
+    assert core.export_aligned(mine) == 3
+    del core.focal_points[2]
+    assert core.export_aligned(mine) == 2      # its own 0002.jpg goes, the others stay
+    assert sorted(p.name for p in mine.iterdir()) == [
+        "0000.jpg", "0001.jpg", "0007.jpg", "20240512.jpg", "fpa_export.json"]
+    with pytest.raises(ValueError, match="originals"):
+        core.export_aligned(imgs)
+    assert len(list(imgs.glob("*.jpg"))) == 3
+
+
+def test_an_order_with_an_item_twice_is_refused(tmp_path):
+    for i in range(3):
+        cv2.imwrite(str(tmp_path / f"p{i}.jpg"), np.zeros((8, 8, 3), np.uint8))
+    core = FocalPointAlignerCore({"input_folder": str(tmp_path), "output_folder": str(tmp_path / "out")})
+    for order in ([0, 0, 1], [0, 1, 3], [-1, 0, 1]):
+        assert not core.apply_arrange_order(order)
+    assert [f.name for f in core.image_files] == ["p0.jpg", "p1.jpg", "p2.jpg"]

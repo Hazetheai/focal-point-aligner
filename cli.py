@@ -317,7 +317,11 @@ def cmd_export(args):
 
     orientation = args.orientation or core.alignment_mode or "landscape"
     dest = Path(args.output).resolve() if getattr(args, "output", None) else core.output_folder
-    exported = core.export_aligned(dest, orientation)
+    try:
+        exported = core.export_aligned(dest, orientation)
+    except (ValueError, OSError) as e:
+        output_error(str(e), args.json)
+        return 1
     if getattr(args, "cleanup", False):
         core.cleanup_preview_folders()
         core.delete_focal_points_file()

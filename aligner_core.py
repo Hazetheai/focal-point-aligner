@@ -70,7 +70,7 @@ IN_PLACE_RENDERING = ".rendering"
 EXPORT_RECORD = "fpa_export.json"
 EXPORT_FORMAT = "fpa.export"
 EXPORT_SUFFIXES = (".jpg", ".png", ".mp4", ".mov")
-_EXPORT_NAME = re.compile(r"^\d{4,}\.(jpg|png|mp4|mov)$", re.I)
+_EXPORT_NAME = re.compile(r"^(\d{4}|[1-9]\d{4})\.(jpg|png|mp4|mov)$", re.I)   # not 20240512.jpg
 # Entry fields that do not change an exported picture (left out of the export's content_hash).
 _EXPORT_HASH_SKIP = {"timestamp", "original_width", "original_height", "auto_center", "work_frame"}
 EXPORT_MODES = ("copy", "in_place")
@@ -3739,7 +3739,10 @@ class FocalPointAlignerCore:
         """Write aligned media to output_folder: images as {idx:04d}.jpg (.png when placed),
         videos as .mp4 (HAP Alpha .mov when placed)."""
         output_folder = Path(output_folder)
+        if output_folder.resolve() == self.input_folder.resolve():
+            raise ValueError("The export folder is the folder of the originals: choose another one")
         output_folder.mkdir(parents=True, exist_ok=True)
+        removable = self._own_exports(output_folder)
         self.set_alignment_mode(orientation)
         total = len(self.image_files)
         exported = 0
@@ -3749,7 +3752,7 @@ class FocalPointAlignerCore:
             if focal is not None:
                 # An item that switched Fill <-> Place changes extension: drop the old file.
                 for old in output_folder.glob(f"{i:04d}.*"):
-                    if old.suffix.lower() in (".jpg", ".png", ".mp4", ".mov"):
+                    if removable(old.name):
                         try:
                             old.unlink()
                         except OSError:
@@ -3788,13 +3791,25 @@ class FocalPointAlignerCore:
         # its focal, a shorter list) would show the wrong picture at that place: remove them.
         keep = set(written.values())
         for f in output_folder.iterdir():
-            if f.is_file() and _EXPORT_NAME.match(f.name) and f.name not in keep:
+            if f.is_file() and removable(f.name) and f.name not in keep:
                 try:
                     f.unlink()
                 except OSError:
                     pass
         self.write_export_record(output_folder, orientation, written)
         return exported
+
+    def _own_exports(self, output_folder):
+        """Which files in the folder an export may remove, as ``name -> bool``: numbered ones in this
+        set's own export folder; in any other folder only those its fpa_export.json lists."""
+        if output_folder.resolve() == self.output_folder.resolve():
+            return lambda name: bool(_EXPORT_NAME.match(name))
+        try:
+            files = json.loads(read_when_free(output_folder / EXPORT_RECORD).decode("utf-8"))["files"]
+            listed = {f["file"] for f in files}
+        except (OSError, ValueError, KeyError, TypeError):
+            listed = set()
+        return lambda name: bool(_EXPORT_NAME.match(name)) and name in listed
 
     def write_export_record(self, output_folder, orientation, written: dict) -> Path:
         """``fpa_export.json`` beside the exports: for each numbered file its original, so a
@@ -5213,6 +5228,9 @@ class FocalPointAlignerCore:
         """Apply display order (list mapping new position -> original index) to image_files and all dictionaries."""
         if len(display_order) != len(self.image_files):
             logger.warning(f"[ALIGNER apply_arrange_order] Length mismatch: {len(display_order)} vs {len(self.image_files)}")
+            return False
+        if sorted(display_order) != list(range(len(self.image_files))):
+            logger.warning("[ALIGNER apply_arrange_order] Not every item once")   # one would be lost
             return False
         
         logger.info(f"[ALIGNER apply_arrange_order] Applying order: first 5={display_order[:5]}")
