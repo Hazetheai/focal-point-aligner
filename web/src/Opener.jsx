@@ -22,6 +22,8 @@ import {
   IconTools,
 } from './icons.jsx'
 import ExportModeSwitch from './ExportMode.jsx'
+import PhoneAdd from './PhoneAdd.jsx'
+import { plural } from './phoneAdd.js'
 import { TRASH } from './platform.js'
 
 const STATUS_LABEL = { new: 'New', in_progress: 'In progress', exported: 'Exported' }
@@ -60,10 +62,6 @@ function folderName(path) {
 }
 
 const isZip = (path) => /\.zip$/i.test(String(path || ''))
-
-function plural(n, word) {
-  return `${n} ${word}${n === 1 ? '' : 's'}`
-}
 
 /** Status line for sets imported from the phone app (POST /workdir/import-archive replies). */
 function phoneImportMessage(results) {
@@ -126,7 +124,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
   const [info, setInfo] = useState('')
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
-  const [dialog, setDialog] = useState(null) // 'import' | 'merge' | 'fix'
+  const [dialog, setDialog] = useState(null) // 'import' | 'phone' | 'merge' | 'fix'
   const [fixPlan, setFixPlan] = useState(null)
   const [mergePick, setMergePick] = useState([])
   const [mergeName, setMergeName] = useState('merged')
@@ -281,7 +279,8 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
     }
   }
 
-  // Sets sent from the phone app ("Send to Mac"): a zip with the photos, focal points, order and tags.
+  // Sets sent from the phone app ("Send to Mac"): a zip with the photos, focal points, order and tags,
+  // dropped on the window or chosen in the Add from phone dialog.
   async function addFromPhone(paths) {
     if (!workdir) {
       setError('Choose a working directory first')
@@ -298,6 +297,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
       }
     }
     if (!list.length) return
+    setDialog(null)
     await run(async () => {
       const done = []
       const failed = []
@@ -601,7 +601,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
                   <button type="button" className="secondary" disabled={busy} data-tour="add-urls" onClick={() => setDialog('import')} title="Download images from URL lists into the working directory as new sets">
                     <IconDownload /> Add from URLs
                   </button>
-                  <button type="button" className="secondary" disabled={busy} onClick={() => addFromPhone()} title="Add from phone" aria-label="Add from phone">
+                  <button type="button" className="secondary" disabled={busy} onClick={() => setDialog('phone')} title="Add from phone" aria-label="Add from phone">
                     <IconPhoneImport /> Add from phone…
                   </button>
                   <span className="grow" />
@@ -812,6 +812,20 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
             </div>
           </div>
         </div>
+      )}
+
+      {dialog === 'phone' && (
+        <PhoneAdd
+          shortPath={shortPath}
+          onClose={() => setDialog(null)}
+          onPickZip={() => addFromPhone()}
+          onDone={({ payload, info: said, error: problem }) => {
+            applyPayload(payload)
+            setInfo(said || '')
+            setError(problem || '')
+            setDialog(null)
+          }}
+        />
       )}
 
       {dialog === 'merge' && (

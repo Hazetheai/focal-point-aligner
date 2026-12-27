@@ -21,6 +21,7 @@ const pad4 = (n) => String(n).padStart(4, '0')
 export default function ExportSheet({ set, items, onClose, showToast }) {
   const order = set.order
   const list = order.map((id) => items.get(id)).filter(Boolean)
+  const n = list.length
   const places = list.filter((it) => framingOf(it, set) === 'place').length
   const noFocal = list.filter((it) => !hasFocal(it)).length
   const clips = list.filter(isVideo).length
@@ -85,7 +86,6 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
   }
 
   // ---------------------------------------------------------------- video
-  const n = list.length
   const seconds = list.map((it) => (isVideo(it) ? trimSeconds(it) : holdMs(it, pace) / 1000))
   const total = seconds.reduce((a, b) => a + b, 0)
   const ownLength = list.filter((it) => it.hold_frames).length

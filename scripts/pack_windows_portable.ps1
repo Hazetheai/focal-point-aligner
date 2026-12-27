@@ -70,6 +70,7 @@ $PyFiles = @(
   "tags.py",
   "data_files.py",
   "project.py",
+  "phone_import.py",
   "montage_home.py",
   "montage_link.py",
   "provenance.py",

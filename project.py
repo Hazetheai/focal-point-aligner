@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import stat
+import time
 import uuid
 import zipfile
 import zlib
@@ -34,8 +35,9 @@ from pathlib import Path
 import file_versions
 import provenance
 import tags as montage_tags
+from aligner_core import JSON_VERSION
 from data_files import data_file_filter
-from focal_merge import is_entry_key, merge_focal_data
+from focal_merge import is_entry_key, merge_focal_data, read_when_free, replace_when_free, WRITE_LOCK
 from batch import (
     MEDIA_EXTENSIONS,
     _contains_media,
@@ -101,7 +103,7 @@ def media_subfolders(folder: Path):
 
 def _read_json(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_when_free(path).decode("utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -119,10 +121,22 @@ def _write_atomic(path: Path, raw: bytes) -> None:
     tmp = path.with_name(f".{path.name}.tmp{os.getpid()}")
     try:
         tmp.write_bytes(raw)
-        os.replace(tmp, path)
+        replace_when_free(tmp, path)
     finally:
         if tmp.exists():
             tmp.unlink()
+
+
+def rename_when_free(src: Path, dest: Path) -> None:
+    """``os.rename``, trying again for a few seconds: Windows refuses while Dropbox or a virus scanner still
+    has a new file (or one inside a new folder) open."""
+    for wait in (0.1, 0.2, 0.4, 0.8, 1.6):
+        try:
+            os.rename(src, dest)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    os.rename(src, dest)
 
 
 def _archive_set_name(raw: str) -> str:
@@ -210,7 +224,7 @@ class Project:
         data = {"version": 1, "mode": self.mode, "sources": self.sources}
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        os.replace(tmp, self.path)
+        replace_when_free(tmp, self.path)
 
     def set_mode(self, mode: str):
         if mode not in MODES:
@@ -343,7 +357,45 @@ class Project:
             pass
         return taken
 
-    def import_archive(self, zip_path, report: dict | None = None) -> str:
+    def _free_set_name(self, base: str) -> str:
+        """``base``, or ``base-2``, ``base-3``… when that name is taken (case ignored)."""
+        taken = self._taken_names()
+        name, n = base, 2
+        while name.lower() in taken:
+            name = f"{base}-{n}"
+            n += 1
+        return name
+
+    def create_set(self, base: str, write) -> str | None:
+        """Make a new in-workdir set. ``write(folder)`` puts the media into the folder it is given (a hidden
+        temporary one, renamed when it is done, so a failure leaves nothing) and returns their names in the
+        set's order. Returns the set's name (``base``, ``base-2``…), or None when nothing was written."""
+        tmp = self.workdir / f"{ARCHIVE_TMP_PREFIX}{uuid.uuid4().hex[:12]}"
+        tmp.mkdir()
+        state = None
+        try:
+            order = write(tmp)
+            if not order:
+                shutil.rmtree(tmp, ignore_errors=True)
+                return None
+            name = self._free_set_name(_archive_set_name(base))
+            dest, new_state = self.workdir / name, self.state_dir(name)
+            meta = {"version": JSON_VERSION, **provenance.written_meta()}
+            provenance.add_portable(meta, "source_folder", dest, new_state)
+            new_state.parent.mkdir(parents=True, exist_ok=True)
+            new_state.mkdir()
+            state = new_state
+            _write_atomic(state / "focal_points.json",
+                          json.dumps({"_meta": meta, "order": list(order)}, indent=2).encode("utf-8"))
+            rename_when_free(tmp, dest)
+            return name
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            if state is not None:
+                shutil.rmtree(state, ignore_errors=True)
+            raise
+
+    def import_archive(self, zip_path, report: dict | None = None, step=None) -> str:
         """Import a set sent from the phone app (a zip) as a new in-workdir set. Returns its name.
 
         The archive holds one folder ``<Set name>/`` with the photos, focal_points.json and
@@ -352,6 +404,7 @@ class Project:
         written under a hidden temporary name first, so a failed import leaves nothing);
         focal_points.json becomes the set's state in ``.fpa/sets/<name>/``. ``report`` (when
         given) receives ``media``, ``skipped``, ``focal_points`` and ``tags``.
+        ``step(bytes)`` is called after each piece written; what it raises (Stop) ends the import.
         """
         path = Path(zip_path).expanduser()
         label = path.name
@@ -366,12 +419,10 @@ class Project:
             media = [m for m in members if m[1] not in ARCHIVE_STATE_FILES]
             if not media:
                 raise ValueError(f"No photos or videos in {label}")
-            taken = self._taken_names()
-            base = _archive_set_name(base)
-            name, n = base, 2
-            while name.lower() in taken:
-                name = f"{base}-{n}"
-                n += 1
+            need, free = sum(info.file_size for info, _ in members), shutil.disk_usage(self.workdir).free
+            if need > free:     # also a small zip made to unpack without end
+                raise ValueError(f"Not enough room for {label}: it needs {need / 1e9:.1f} GB, {free / 1e9:.1f} GB is free")
+            name = self._free_set_name(_archive_set_name(base))
             dest = self.workdir / name
             state = self.state_dir(name)
             tmp = self.workdir / f"{ARCHIVE_TMP_PREFIX}{uuid.uuid4().hex[:12]}"
@@ -381,7 +432,10 @@ class Project:
                 for info, fname in members:
                     target = tmp / fname
                     with zf.open(info) as src, open(target, "xb") as out:
-                        shutil.copyfileobj(src, out, 1 << 20)
+                        while chunk := src.read(1 << 20):
+                            out.write(chunk)
+                            if step:
+                                step(len(chunk))
                     if info.date_time[0] > 1980:  # keep the file's date when the archive has one
                         stamp = datetime(*info.date_time).timestamp()
                         os.utime(target, (stamp, stamp))
@@ -412,7 +466,7 @@ class Project:
                     tmp_json = state / ".focal_points.json.import"
                     tmp_json.write_text(json.dumps(data, indent=2), encoding="utf-8")
                     os.replace(tmp_json, state / "focal_points.json")
-                os.rename(tmp, dest)
+                rename_when_free(tmp, dest)
             except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, OSError, EOFError) as e:
                 shutil.rmtree(tmp, ignore_errors=True)
                 if state_made:
@@ -459,7 +513,8 @@ class Project:
                     pass
             elif fname == "focal_points.json":
                 try:
-                    self._refresh_from_source(name, state, src, dst, resolve)
+                    with WRITE_LOCK:
+                        self._refresh_from_source(name, state, src, dst, resolve)
                 except OSError as e:  # never block listing / opening a set
                     logger.warning(f"Could not refresh {dst} from {src}: {e}")
 
@@ -484,7 +539,8 @@ class Project:
         theirs = _parse_json(src_bytes)
         if theirs is None:
             return  # unreadable (half written?): try again later
-        ours = _read_json(dst)
+        # Locked: an OSError, so nothing is written. Taken as empty, the set's edits would be dropped.
+        ours = _parse_json(read_when_free(dst)) or {}
         for which, data in (("source", theirs), ("working copy", ours)):
             status, text = file_versions.check("fpa.focal", data)
             if status == file_versions.UNKNOWN:

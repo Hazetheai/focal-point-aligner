@@ -23,6 +23,16 @@ Videos need a free program called **ffmpeg**.
 
 Restart the app afterwards. **Check setup** shows whether it is found.
 
+## HEIC photos are left out
+
+iPhone photos in the HEIC format need one extra Python package. **Check setup** shows whether it is there, on the line *iPhone photos (HEIC)*, with the command that installs it. `npm run dev` installs it by itself when you are online. Photos left out are offered again by **Add from phone…** afterwards.
+
+## Add from phone does not find anything
+
+- The phone folder must be an ordinary folder outside the working directory. The Photos library cannot be used.
+- On a Mac, the first look in Downloads may ask for permission: choose **Allow**.
+- Tick **Show added before**: perhaps it was added already.
+
 ## A set says its folder is missing
 
 The folder was moved, renamed, or is on a drive that is not connected. Reconnect the drive, or remove the set (×) and add the folder again from its new place — your work is kept.

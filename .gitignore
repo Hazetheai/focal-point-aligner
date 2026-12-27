@@ -3,6 +3,7 @@ __pycache__/
 venv/
 *.egg-info/
 config.json
+phone_imports.json
 test_config.json
 *.log
 test_images/

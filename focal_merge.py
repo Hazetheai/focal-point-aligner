@@ -23,6 +23,8 @@ Three-way, against ``base`` (the file as this side last read or wrote it):
 from __future__ import annotations
 
 import os
+import threading
+import time
 
 # What this app writes into focal_points.json; anything else came from another tool and is kept on save.
 OWN_META_KEYS = {
@@ -58,6 +60,36 @@ def file_stamp(path):
     except OSError:
         return None
     return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+# Windows refuses to open or replace a file while another thread or program (a save going on, Dropbox, a
+# virus scanner) has it open. That passes in a moment, and must not read as "empty" or lose a save.
+WAITS = (0.02, 0.05, 0.1, 0.2, 0.4)
+# Held from looking at a focal_points.json until the new one is in place, by everything here that rewrites
+# one: a preview thread's late save must not put back what a refresh or a rename has just changed.
+WRITE_LOCK = threading.RLock()
+
+
+def _when_free(action):
+    for wait in WAITS:
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(wait)
+    return action()
+
+
+def read_when_free(path) -> bytes:
+    """The file's bytes, trying again for a moment while it is locked; then the OSError."""
+    def read():
+        with open(path, "rb") as f:
+            return f.read()
+    return _when_free(read)
+
+
+def replace_when_free(src, dest) -> None:
+    """``os.replace``, trying again for a moment while ``dest`` is open elsewhere; then the OSError."""
+    _when_free(lambda: os.replace(src, dest))
 
 
 def is_entry_key(key) -> bool:
