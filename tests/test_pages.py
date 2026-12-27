@@ -144,3 +144,26 @@ def media(tmp_path_factory):
 @pytest.mark.parametrize("scenario", scenarios("phone.mjs"))
 def test_phone(web, media, scenario):
     drive("phone.mjs", scenario, web["url"], str(media))
+
+
+def test_phone_page_offline_after_half_an_update(tmp_path):
+    """The service worker: a new version whose files did not all arrive must not replace the one that works."""
+    site = tmp_path / "site"
+    (site / "assets").mkdir(parents=True)
+    shutil.copy(ROOT / "web" / "src" / "phone" / "static" / "sw.js", site)
+
+    def version(name, script=True):
+        (site / "index.html").write_text(f'<!doctype html><body><div id="root"><i></i></div><script src="./assets/{name}.js"></script>', encoding="utf-8")
+        if script:
+            (site / "assets" / f"{name}.js").write_text(
+                f"document.body.dataset.version = '{name}'; navigator.serviceWorker.register('./sw.js')", encoding="utf-8")
+
+    version("one")
+    port = free_port()
+    with open(tmp_path / "site.log", "w") as log:
+        proc = start([sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1", "--directory", str(site)], {}, log)
+        try:
+            wait_for(f"http://127.0.0.1:{port}/", proc)
+            drive("offline.mjs", "half_update", f"http://127.0.0.1:{port}/", str(site), str(proc.pid))
+        finally:
+            stop(proc)

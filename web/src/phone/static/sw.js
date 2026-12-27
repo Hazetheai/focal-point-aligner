@@ -5,14 +5,23 @@
 const CACHE = 'fpa-phone-v2'
 const ROOT = new URL('./', self.location).href
 
-async function precache() {
+/**
+ * Keep a page for offline use: its files first, the page last, so a version that did not
+ * arrive whole never replaces the one that works. Then the files of older versions go.
+ */
+async function keep(res) {
   const cache = await caches.open(CACHE)
-  const res = await fetch(ROOT, { cache: 'reload' })
-  await cache.put(ROOT, res.clone())
-  const html = await res.text()
-  const assets = [...html.matchAll(/(?:src|href)="([^"#:]+)"/g)].map((m) => new URL(m[1], ROOT).href)
-  await Promise.all(assets.map((u) => cache.add(u).catch(() => {})))
+  const html = await res.clone().text()
+  const files = [...html.matchAll(/(?:src|href)="([^"#:]+)"/g)].map((m) => new URL(m[1], ROOT).href)
+  await Promise.all(files.map(async (u) => {
+    if (await cache.match(u)) return
+    await cache.add(u).catch((e) => { if (u.includes('/assets/')) throw e })
+  }))
+  await cache.put(ROOT, res)
+  for (const { url } of await cache.keys()) if (url.includes('/assets/') && !files.includes(url)) await cache.delete(url)
 }
+
+const precache = async () => keep(await fetch(ROOT, { cache: 'reload' }))
 
 self.addEventListener('install', (event) => {
   event.waitUntil(precache().then(() => self.skipWaiting()))
@@ -39,7 +48,7 @@ self.addEventListener('fetch', (event) => {
           fetch(req),
           new Promise((_, reject) => setTimeout(() => reject(new Error('slow')), 3000)),
         ])
-        if (res.ok) cache.put(ROOT, res.clone())
+        if (res.ok) event.waitUntil(keep(res.clone()).catch(() => {}))
         return res
       } catch {
         return (await cache.match(ROOT)) || Response.error()
