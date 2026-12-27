@@ -260,6 +260,17 @@ const scenarios = {
     assert.notEqual(k[0].focal_x, 160, "the first keyframe's pan was lost when the second was chosen")
     assert.equal(k[1].focal_x, 160)
   },
+
+  // ---- the player and the opener
+  async player_missing_picture({ p, open, tab }) {
+    await setFocals('one', [[0, 300, 200], [1, 300, 200], [2, 300, 200]])
+    await open('one')
+    await tab('Arrange')
+    await p.js(`(() => { const f = window.fetch; window.fetch = (u, o) => (String(u).includes('n=a2.jpg') ? Promise.resolve(new Response('', { status: 500 })) : f(u, o)) })()`)
+    await p.click('[aria-label="Play the sequence"]')
+    await p.has('.sequence-player')
+    await p.until(`document.querySelector('.sequence-stage img')?.alt === 'a3.jpg'`, 'the picture after the one that failed', 6000)
+  },
 }
 
 await main(scenarios, setup)

@@ -21,7 +21,7 @@ export default function SequencePlayer({ images, start = 0, urlFor, onClose, onO
   const [pos, setPos] = useState(Math.min(Math.max(0, start), Math.max(0, images.length - 1)))
   const [playing, setPlaying] = useState(true)
   const [pace, setPace] = useState(readPace)
-  const [urls, setUrls] = useState({}) // filename -> object URL
+  const [urls, setUrls] = useState({}) // filename -> object URL ('' = it did not load)
   const urlsRef = useRef({})
   const posRef = useRef(pos)
   posRef.current = pos
@@ -37,18 +37,21 @@ export default function SequencePlayer({ images, start = 0, urlFor, onClose, onO
         const im = order[next++]
         try {
           const res = await fetch(urlFor(im))
-          if (!res.ok) continue
+          if (!res.ok) throw new Error(res.statusText)
           const url = URL.createObjectURL(await res.blob())
           if (cancelled) { URL.revokeObjectURL(url); return }
           urlsRef.current[im.filename] = url
           setUrls((u) => ({ ...u, [im.filename]: url }))
-        } catch { /* a picture that does not load is skipped over */ }
+        } catch { // a picture that does not load is skipped over
+          urlsRef.current[im.filename] = ''
+          if (!cancelled) setUrls((u) => ({ ...u, [im.filename]: '' }))
+        }
       }
     }
     for (let i = 0; i < AHEAD; i++) worker()
     return () => {
       cancelled = true
-      Object.values(urlsRef.current).forEach((u) => URL.revokeObjectURL(u))
+      Object.values(urlsRef.current).forEach((u) => u && URL.revokeObjectURL(u))
       urlsRef.current = {}
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -58,7 +61,8 @@ export default function SequencePlayer({ images, start = 0, urlFor, onClose, onO
   useEffect(() => {
     if (!playing || images.length < 2) return undefined
     const t = setTimeout(() => {
-      const n = (posRef.current + 1) % images.length
+      let n = (posRef.current + 1) % images.length
+      while (urlsRef.current[images[n].filename] === '' && n !== posRef.current) n = (n + 1) % images.length
       if (urlsRef.current[images[n].filename]) setPos(n) // else wait: `urls` changes when it arrives
     }, holdMs(images[posRef.current], pace)) // a picture's own length, else the pace
     return () => clearTimeout(t)
@@ -88,7 +92,7 @@ export default function SequencePlayer({ images, start = 0, urlFor, onClose, onO
   return (
     <div className="sequence-player" role="dialog" aria-label="Play the sequence">
       <div className="sequence-stage" style={{ '--seq-ratio': target.w / target.h }}>
-        {src ? <img src={src} alt={im.filename} /> : <span className="muted">Loading…</span>}
+        {src ? <img src={src} alt={im.filename} /> : <span className="muted">{src === '' ? 'This picture did not load' : 'Loading…'}</span>}
       </div>
       <div className="sequence-bar">
         <IconBtn
