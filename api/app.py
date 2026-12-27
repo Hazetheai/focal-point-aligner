@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import threading
@@ -13,7 +14,7 @@ from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 import montage_home
@@ -68,14 +69,45 @@ def save_prefs(data: dict) -> dict:
     return merged
 
 
+# The app's own pages: the dev server and this engine (any port), and the desktop window
+# (tauri://localhost on macOS, http(s)://tauri.localhost on Windows).
+_OWN_ORIGIN = re.compile(r"(https?://(localhost|127\.0\.0\.1|\[::1\]|tauri\.localhost)(:\d+)?|tauri://localhost)")
+_OWN_HOST = re.compile(r"(localhost|127\.0\.0\.1|\[::1\]|tauri\.localhost|testserver)(:\d+)?")   # testserver: the tests
+
+
+class OwnPagesOnly:
+    """Refuse requests a web page from elsewhere makes. The engine reads, moves and trashes files, and any
+    site open in a browser can send requests to 127.0.0.1: those carry its Origin, or (a site whose
+    name was pointed at this computer) its Host."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            headers = {k: v.decode("latin-1") for k, v in scope["headers"] if k in (b"origin", b"host")}
+            origin, host = headers.get(b"origin"), headers.get(b"host")
+            if (origin is not None and not _OWN_ORIGIN.fullmatch(origin)) or (
+                    host and not _OWN_HOST.fullmatch(host)):
+                await JSONResponse({"detail": "Only the app's own pages may use this engine"}, 403)(
+                    scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 app = FastAPI(title="Focal Point Aligner API")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origin_regex=_OWN_ORIGIN.pattern,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(OwnPagesOnly)
+
+
+def _applescript_text(text: str) -> str:
+    return '"' + str(text).replace("\\", "").replace('"', "") + '"'
 
 
 class SessionCreate(BaseModel):
@@ -273,7 +305,7 @@ def pick_folder_dialog(title: str = "Select folder") -> Optional[str]:
     try:
         if system == "Darwin":
             script = (
-                f'POSIX path of (choose folder with prompt "{title.replace(chr(34), "")}")'
+                f'POSIX path of (choose folder with prompt {_applescript_text(title)})'
             )
             proc = subprocess.run(
                 ["osascript", "-e", script],
@@ -318,9 +350,8 @@ def pick_folders_dialog(title: str = "Select folders") -> list[str]:
     system = platform.system()
     try:
         if system == "Darwin":
-            prompt = title.replace(chr(34), "")
             script = "\n".join([
-                f'set fs to (choose folder with prompt "{prompt}" with multiple selections allowed)',
+                f'set fs to (choose folder with prompt {_applescript_text(title)} with multiple selections allowed)',
                 'set out to ""',
                 "repeat with f in fs",
                 "set out to out & POSIX path of f & linefeed",
@@ -353,12 +384,12 @@ def pick_file_dialog(
     try:
         if system == "Darwin":
             if types:
-                type_list = ", ".join(f'"{t}"' for t in types)
+                type_list = ", ".join(_applescript_text(t) for t in types)
                 type_clause = f" of type {{{type_list}}}"
             else:
                 type_clause = ""
             script = (
-                f'POSIX path of (choose file with prompt "{title.replace(chr(34), "")}"{type_clause})'
+                f'POSIX path of (choose file with prompt {_applescript_text(title)}{type_clause})'
             )
             proc = subprocess.run(
                 ["osascript", "-e", script],

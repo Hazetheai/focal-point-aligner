@@ -348,3 +348,45 @@ def test_engine_exits_when_its_parent_ends(tmp_path):
     if alive(child):
         os.kill(child, 9)
     assert not alive(child)
+
+
+def test_a_web_page_from_elsewhere_cannot_use_the_engine(client, tmp_path):
+    """Any site open in a browser can send requests to 127.0.0.1: it could read the pictures' paths and
+    start an export that moves originals to the Trash."""
+    folder = _imgs(tmp_path)
+    assert client.post("/session", json={"input_folder": str(folder)}).status_code == 200
+    foreign = [{"origin": "https://evil.example"}, {"origin": "null"}, {"origin": "http://localhost.evil.example"},
+               {"host": "evil.example:8765"}]
+    for headers in foreign:
+        assert client.get("/session", headers=headers).status_code == 403, headers
+        r = client.post("/export", content=json.dumps({"mode": "in_place"}), headers=headers)
+        assert r.status_code == 403, headers
+    preflight = client.options("/export", headers={"origin": "https://evil.example",
+                                                   "access-control-request-method": "POST"})
+    assert "access-control-allow-origin" not in preflight.headers
+    for origin in ("http://localhost:5173", "http://127.0.0.1:5183", "tauri://localhost", "http://tauri.localhost",
+                   "https://tauri.localhost"):
+        r = client.get("/session", headers={"origin": origin, "host": "127.0.0.1:8765"})
+        assert r.status_code == 200 and r.headers["access-control-allow-origin"] == origin
+        assert client.options("/export", headers={"origin": origin, "access-control-request-method": "POST",
+                                                  "access-control-request-headers": "content-type"}).status_code == 200
+    assert client.get("/health", headers={"host": "localhost:5173"}).status_code == 200
+
+
+def test_dialog_text_stays_text(client, monkeypatch):
+    """The title and file types went into an AppleScript as they came."""
+    scripts = []
+
+    def run(cmd, **kwargs):
+        scripts.append(cmd[-1])
+        return subprocess.CompletedProcess(cmd, 1, "", "")
+
+    monkeypatch.setattr(api_app.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(api_app.subprocess, "run", run)
+    client.post("/dialog/file", json={"title": 'Pick\\" & (do shell script "x")', "label": "",
+                                      "types": ['txt"}) & (do shell script "x', "zip"]})
+    client.post("/dialog/folder", json={"title": "Pick\\", "multiple": True})
+    assert scripts[0] == ('POSIX path of (choose file with prompt "Pick & (do shell script x)"'
+                          ' of type {"txt}) & (do shell script x", "zip"})')
+    assert scripts[1].splitlines()[0] == \
+        'set fs to (choose folder with prompt "Pick" with multiple selections allowed)'
