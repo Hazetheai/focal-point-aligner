@@ -2005,7 +2005,7 @@ function PreviewStage({
   session, onCommit, onSession, onError, showGrid, draftFlushRef,
   maskImage, showMask, maskInvert, maskHalfOpacity, maskFit,
   wrapNav, setWrapNav, compareApiRef,
-  neighborLayout = 'off', neighborShare = 1, setNeighborShare, onGo,
+  neighborLayout = 'off', neighborShare = 1, setNeighborShare, onGo, onHold, holdFlushRef,
 }) {
   const viewportRef = useRef(null)
   const stageRef = useRef(null)
@@ -2942,13 +2942,8 @@ function PreviewStage({
             <HoldControl
               key={img.filename}
               frames={img.hold_frames}
-              onChange={((index) => async (frames) => {
-                try {
-                  onSession(await api.setFraming(frames == null ? { index, clear_hold: true } : { index, hold_frames: frames }))
-                } catch (e) {
-                  onError?.(e.message || String(e))
-                }
-              })(session.current_idx)}
+              flushRef={holdFlushRef}
+              onChange={((name) => (frames) => onHold(name, frames))(img.filename)}
             />
           )}
           {isVideo && (
@@ -3476,6 +3471,9 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   const discarding = useRef(false)
   const pendingRef = useRef(null)
   const previewDraftRef = useRef(null)
+  const holdFlushRef = useRef(null)
+  const sessionRef = useRef(session)
+  sessionRef.current = session
   const leaving = useRef(false)
   const notSaved = useRef(null) // the edit that could not be saved when leaving
   colsRef.current = cols
@@ -3602,7 +3600,8 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
 
   /** Persist pending Original / Preview crop changes for the current image before leaving it. */
   const flushPending = async () => {
-    const p = pendingRef.current || previewDraftRef.current
+    const p = pendingRef.current || previewDraftRef.current // read first: a drag may drop it while waiting
+    await holdFlushRef.current?.()
     if (!p) return null
     if (p.saved) { // a clip's keyframe as it is stored: nothing to write
       setPending(null)
@@ -3628,6 +3627,17 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     previewDraftRef.current = null
     setSession(next)
     return next
+  }
+
+  /** A picture's own length, by name: it is saved a moment later, when its place may be another's. */
+  const saveHold = async (name, frames) => {
+    const index = sessionRef.current.images.findIndex((im) => im.filename === name)
+    if (index < 0) return
+    try {
+      setSession(await api.setFraming(frames == null ? { index, clear_hold: true } : { index, hold_frames: frames }))
+    } catch (err) {
+      setError(err.message)
+    }
   }
 
   /** Done, Esc: save the edit in progress, then leave. If that fails, stay; a second time leaves without it. */
@@ -4693,6 +4703,8 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           onError={(msg) => setError(msg)}
           showGrid={showGrid}
           draftFlushRef={previewDraftRef}
+          holdFlushRef={holdFlushRef}
+          onHold={saveHold}
           maskImage={maskImage}
           showMask={showMask}
           maskInvert={maskInvert}

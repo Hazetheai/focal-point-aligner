@@ -194,6 +194,25 @@ const scenarios = {
     await at('a3.jpg')
     assert.equal(byName(await saved('one'), 'a2.jpg').focal[0], 300, "the discarded picture's pan was saved to the next one")
   },
+  async hold_then_discard({ p, open, at, tab }) {
+    await open('one')
+    await tab('Preview')
+    await p.has('.hold-control input')
+    await p.js(`(() => { const el = document.querySelector('.hold-control input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 2); el.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await p.keys('x')
+    await at('a2.jpg')
+    await sleep(500)
+    assert.equal(byName(await saved('one'), 'a2.jpg').hold_frames ?? null, null, "the discarded picture's length went to the next one")
+  },
+  async hold_then_leave({ p, open, tab }) {
+    await open('one')
+    await tab('Preview')
+    await p.has('.hold-control input')
+    await p.js(`(() => { const el = document.querySelector('.hold-control input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 2); el.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await p.keys('Escape')
+    await p.has('.set-row')
+    assert.ok(byName(await saved('one'), 'a1.jpg').hold_frames, 'the length set just before Esc was lost')
+  },
 
   // ---- clips
   async clip_zoom_then_seek({ p, open }) {

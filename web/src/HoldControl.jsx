@@ -7,9 +7,9 @@ const TITLE = 'Length of this picture when the sequence plays (frames at 60 fps)
 /**
  * How long the current still holds when the sequence plays. Without its own length it
  * follows the player's pace (shown dimmed); the value button puts it back on the pace.
- * Drags preview locally and save once the slider settles.
+ * Drags preview locally and save once the slider settles; `flushRef` saves at once (leaving the set).
  */
-export default function HoldControl({ frames, onChange, disabled }) {
+export default function HoldControl({ frames, onChange, disabled, flushRef }) {
   const own = normalizeHold(frames)
   const [pace, setPace] = useState(readPace)
   const [draft, setDraft] = useState(null) // frames while dragging
@@ -26,6 +26,18 @@ export default function HoldControl({ frames, onChange, disabled }) {
     clearTimeout(timer.current)
     if (pending.current) pending.current.save()
   }, [])
+
+  useEffect(() => {
+    if (!flushRef) return undefined
+    flushRef.current = async () => {
+      if (!pending.current) return
+      clearTimeout(timer.current)
+      await pending.current.save()
+      pending.current = null
+      setDraft(null)
+    }
+    return () => { flushRef.current = null }
+  }, [flushRef])
 
   const shown = draft ?? own ?? msToFrames(pace.ms)
   const set = (v) => {
