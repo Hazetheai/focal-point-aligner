@@ -19,14 +19,28 @@ function open() {
       if (!db.objectStoreNames.contains('files')) db.createObjectStore('files')
       if (!db.objectStoreNames.contains('thumbs')) db.createObjectStore('thumbs')
     }
-    req.onsuccess = () => resolve(req.result)
+    req.onsuccess = () => {
+      req.result.onclose = () => { dbPromise = null }
+      resolve(req.result)
+    }
     req.onerror = () => { dbPromise = null; reject(req.error) }
   })
   return dbPromise
 }
 
+/** One transaction. iOS can drop the connection while the app is in the background: then once more on a new one. */
 async function tx(stores, mode, fn) {
   const db = await open()
+  try {
+    return await run(db, stores, mode, fn)
+  } catch (e) {
+    if (e?.name !== 'InvalidStateError' && e?.name !== 'UnknownError') throw e
+    dbPromise = null
+    return run(await open(), stores, mode, fn)
+  }
+}
+
+function run(db, stores, mode, fn) {
   return new Promise((resolve, reject) => {
     const t = db.transaction(stores, mode)
     let result

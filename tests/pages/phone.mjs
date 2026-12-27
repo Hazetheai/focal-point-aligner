@@ -72,6 +72,14 @@ const scenarios = {
     await p.click(byLabel('All sets'))
     await p.has('.set-list', 3000)
   },
+  /** iOS can drop the storage connection while the app is in the background. */
+  async storage_dropped({ p, newSet, stored }) {
+    await newSet('p1.jpg', 'p2.jpg')
+    await p.js('window.__db.close()')
+    await p.mouse('.stage', [0.4, 0.45])
+    await sleep(800)
+    assert.ok((await stored()).items.find((it) => it.name === 'p1.jpg').focal_x, 'nothing was saved after the connection dropped')
+  },
 
   // ---- closed in the middle, Undo
   async close_after_edit({ p, newSet, stored, reload }) {
