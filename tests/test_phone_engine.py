@@ -565,3 +565,29 @@ console.log(JSON.stringify(f.buildFocalPoints(set, [master, st, run, ph])));
     assert [p.name for p in core.image_files] == ["walk__f00010.jpg", "door.jpg"]
     assert "walk.mp4" in core.discarded
     assert core.hold_of(1) == 30
+
+
+def test_the_save_and_send_sheet_opens(tmp_path):
+    """Rendered for real (Vite turns the JSX into JS): a mistake in it takes the whole phone app down, and
+    with it the only way a set leaves the phone."""
+    web = ROOT / "web"
+    if not (web / "node_modules" / "vite").is_dir():
+        pytest.skip("web/node_modules not installed")
+    script = """
+      import { createServer } from 'vite'
+      const vite = await createServer({ configFile: false, logLevel: 'error', appType: 'custom',
+        cacheDir: process.argv[1], optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false, watch: null } })
+      const { createElement } = await import('react')
+      const { renderToString } = await import('react-dom/server')
+      const { default: ExportSheet } = await vite.ssrLoadModule('/src/phone/ExportSheet.jsx')
+      const items = new Map(['a', 'b', 'c'].map((id) => [id, { id, name: `${id}.jpg`, w: 40, h: 30, focal: null }]))
+      const set = { id: 's', name: 'Canal', order: ['a', 'b', 'c'], target_width: 1920, target_height: 1080 }
+      const html = renderToString(createElement(ExportSheet, { set, items, onClose() {}, showToast() {} }))
+      console.log(JSON.stringify(html.replace(/<[^>]*>/g, '')))
+      await vite.close()
+    """
+    proc = subprocess.run(["node", "--input-type=module", "-e", script, str(tmp_path)], cwd=web,
+                          capture_output=True, encoding="utf-8")
+    assert proc.returncode == 0, proc.stderr
+    text = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert "3 aligned pictures at 1920×1080: 3 JPEG" in text and "Send to Mac" in text
