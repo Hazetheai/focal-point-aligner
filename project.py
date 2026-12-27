@@ -209,22 +209,63 @@ class Project:
             raise ValueError(f"Not a folder: {self.workdir}")
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.path = self.workdir / PROJECT_FILE
-        data = _read_json(self.path)
-        self.sources = [
-            s for s in data.get("sources", [])
-            if isinstance(s, dict) and s.get("name") and s.get("path")
-        ]
+        data = self._read() or {}
+        self.sources = self._sources_in(data)
         self.mode = data.get("mode") if data.get("mode") in MODES else "copy"
+        # As last read or written: what changed on disk since came from another window or computer.
+        self._disk = {"mode": self.mode, "sources": list(self.sources)}
         # set name -> sentence about a working copy refreshed from its source when it was opened
         self.refresh_notes: dict = {}
 
     # ---------- persistence ----------
 
+    def _read(self):
+        """fpa_project.json; {} when there is none, None when it is damaged. One that cannot be read now
+        is an error (saving would write an empty list over it)."""
+        try:
+            raw = read_when_free(self.path)
+        except FileNotFoundError:
+            return {}
+        except OSError as e:
+            raise ValueError(f"{self.path} cannot be read now ({e}); try again") from e
+        return _parse_json(raw)
+
+    @staticmethod
+    def _sources_in(data: dict) -> list:
+        sources = data.get("sources")
+        return [s for s in (sources if isinstance(sources, list) else [])
+                if isinstance(s, dict) and s.get("name") and s.get("path")]
+
+    def _take_in_changes(self):
+        """Folders another window or computer added or removed since this one read the file."""
+        if not self.path.exists():
+            return
+        data = self._read()
+        if data is None:   # damaged: keep a copy, write what this window has
+            backup = self.path.with_name(f"{PROJECT_FILE}.damaged-{datetime.now().strftime('%Y%m%d-%H%M%S')}")
+            shutil.copy2(self.path, backup)
+            logger.warning(f"{self.path} is damaged; a copy was kept as {backup.name}")
+            return
+        theirs = self._sources_in(data)
+        base = {s["path"] for s in self._disk["sources"]}
+        mine, there = {s["path"] for s in self.sources}, {s["path"] for s in theirs}
+        self.sources = [s for s in self.sources if s["path"] in there or s["path"] not in base]
+        taken = {s["name"] for s in self.sources}
+        for s in theirs:
+            if s["path"] not in base and s["path"] not in mine:
+                s = {**s, "name": self._unique_name(s["name"], taken)}
+                taken.add(s["name"])
+                self.sources.append(s)
+        if self.mode == self._disk["mode"] and data.get("mode") in MODES:
+            self.mode = data["mode"]
+
     def save(self):
+        self._take_in_changes()
         data = {"version": 1, "mode": self.mode, "sources": self.sources}
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
         replace_when_free(tmp, self.path)
+        self._disk = {"mode": self.mode, "sources": list(self.sources)}
 
     def set_mode(self, mode: str):
         if mode not in MODES:
@@ -247,15 +288,13 @@ class Project:
         return out
 
     def sets(self):
-        internal = self.internal_sets()
-        names = {s["name"] for s in internal}
-        out = list(internal)
+        out = self.internal_sets()
+        names = {s["name"] for s in self.sources}
+        for s in out:  # an in-workdir folder that appeared later must not take an added set's focal data
+            s["name"] = self._unique_name(s["name"], names)
+            names.add(s["name"])
         for src in self.sources:
-            name = src["name"]
-            if name in names:  # an in-workdir folder appeared with the same name
-                name = self._unique_name(name, names)
-            names.add(name)
-            out.append({"name": name, "source": Path(src["path"]), "external": True})
+            out.append({"name": src["name"], "source": Path(src["path"]), "external": True})
         return out
 
     def get(self, name: str):
@@ -264,13 +303,21 @@ class Project:
                 return s
         return None
 
-    def _unique_name(self, base: str, taken) -> str:
-        if base not in taken:
-            return base
-        n = 2
-        while f"{base}-{n}" in taken:
+    def _unique_name(self, base: str, taken, free=lambda name: True) -> str:
+        """``base``, else ``base-2``… Case is ignored: "Berlin" and "berlin" are one folder on disk."""
+        taken = {t.lower() for t in taken}
+        name, n = base, 2
+        while name.lower() in taken or not free(name):
+            name = f"{base}-{n}"
             n += 1
-        return f"{base}-{n}"
+        return name
+
+    def _state_fits(self, name: str, folder: Path) -> bool:
+        """Whether focal data left under ``name`` can be ``folder``'s: it is unless it was made for
+        another folder that is still there (then this is not that folder, moved)."""
+        meta = _read_json(self.state_dir(name) / "focal_points.json").get("_meta")
+        made_for = meta.get("source_folder") if isinstance(meta, dict) else None
+        return not isinstance(made_for, str) or Path(made_for) == folder or not Path(made_for).is_dir()
 
     def state_dir(self, name: str) -> Path:
         return self.workdir / STATE_DIR / "sets" / name
@@ -312,7 +359,7 @@ class Project:
                 key = str(f)
                 if key in known:
                     continue
-                name = self._unique_name(f.name, taken)
+                name = self._unique_name(f.name, taken, lambda n: self._state_fits(n, f))
                 taken.add(name)
                 known.add(key)
                 self.sources.append({
