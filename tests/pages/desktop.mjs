@@ -405,4 +405,17 @@ export const scenarios = {
     await p.has('.set-row', 8000)
     await p.cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier })
   },
+  /** A first start on a slow computer can take longer than the start screen is willing to stay empty. */
+  async opener_waits_long({ p, url }) {
+    const { identifier } = await p.cmd('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+      const set = window.setTimeout
+      window.setTimeout = (f, ms, ...a) => set(f, ms === 500 ? 5 : ms, ...a)
+      window.__net.fail = '/'
+    })()` })
+    await p.go(url)
+    await p.has('.opener-empty')
+    await p.net({ fail: '' })
+    await p.has('.set-row', 8000)
+    await p.cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+  },
 }

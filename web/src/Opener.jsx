@@ -190,8 +190,9 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
     ;(async () => {
       try {
         // The app's window can open before its engine answers: wait for it instead of showing
-        // the empty start screen.
-        for (let i = 0; i < 60 && !cancelled; i += 1) {
+        // the empty start screen. That comes after 30 s, and the wait goes on behind it.
+        for (let i = 0; !cancelled; i += 1) {
+          if (i === 60) setLoaded(true)
           try { await api.health(); break } catch { await new Promise((r) => setTimeout(r, 500)) }
         }
         const prefs = await api.prefs()
