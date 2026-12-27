@@ -343,6 +343,23 @@ export const scenarios = {
     await tab('Original') // saves what Preview shows
     assert.equal(byName(await saved('film'), 'c1.mp4').keyframes[0].focal_x, once, 'choosing the keyframe put its old crop back')
   },
+  /** Sections typed for the stills stay when the clip is trimmed; the ones that follow the trim move with it. */
+  async clip_stills_typed({ p, call, open }) {
+    await open('film')
+    const field = '.stills-section input[type=number]'
+    await p.click('.stills-panel button')
+    await p.has(field)
+    await p.clickText('.stills-panel button', 'Add')
+    await p.until('document.querySelectorAll(".stills-section").length === 2', 'a second section')
+    await p.js(`(() => { const el = document.querySelectorAll('.stills-section')[1].querySelector('input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 20); el.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await p.mouse('.video-scrubber-handle.in', [0.5, 0.5], [12, 0.5])
+    await p.idle()
+    const start = byName(await call('/session'), 'c1.mp4').in_frame
+    assert.ok(start > 0)
+    if (!await p.js(`!!document.querySelector('${field}')`)) await p.click('.stills-panel button')
+    const from = await p.js(`[...document.querySelectorAll('.stills-section')].map((s) => Number(s.querySelector('input').value))`)
+    assert.deepEqual(from, [start, 20])
+  },
 
   // ---- narrow windows
   async action_bar_width({ p, call, open, tab, setFocals }) {

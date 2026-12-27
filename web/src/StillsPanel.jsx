@@ -66,14 +66,18 @@ export default function StillsPanel({ img, order, busy, useDismissableOpen, onMa
   const [sections, setSections] = useState(() => [blank(img)])
   const [keep, setKeep] = useState(true)
   const [timing, setTiming] = useState(false)
-  // Another clip (it may take this one's place in the order), or a new trim: start again from its trim.
-  const range = `${img?.filename}|${img?.in_frame}|${img?.out_frame}`
-  const lastRange = useRef(range)
+  // Another clip (it may take this one's place in the order): start again from its trim. A new trim:
+  // the ends that were at the old one move with it, and frames typed by hand stay.
+  const last = useRef({ name: img?.filename, trim: blank(img) })
   useEffect(() => {
-    if (lastRange.current === range) return
-    lastRange.current = range
-    setSections([blank(img)])
-  }, [img, range])
+    const { name, trim } = last.current
+    const now = blank(img)
+    last.current = { name: img?.filename, trim: now }
+    if (name !== img?.filename) setSections([now])
+    else if (trim.from !== now.from || trim.to !== now.to) {
+      setSections((all) => all.map((s) => ({ ...s, from: s.from === trim.from ? now.from : s.from, to: s.to === trim.to ? now.to : s.to })))
+    }
+  }, [img])
   const maxFrame = Math.max(0, (img?.frame_count || 1) - 1)
   const playhead = img?.work_frame ?? 0
   const clean = (s) => ({ ...s, from: s.from === '' ? 0 : s.from, to: s.to === '' ? maxFrame : s.to,
