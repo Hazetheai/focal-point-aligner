@@ -119,7 +119,7 @@ def desktop(web, tmp_path):
 def drive(script: str, scenario: str, *args, timeout=90):
     r = subprocess.run(["node", str(PAGES / script), scenario, *args], capture_output=True, encoding="utf-8",
                        timeout=timeout, env={**os.environ, "CHROME": CHROME})
-    assert r.returncode == 0, r.stderr[-3000:] + r.stdout[-1000:]
+    assert r.returncode == 0, r.stderr[-20000:] + r.stdout[-1000:]
 
 
 def scenarios(script: str) -> list[str]:

@@ -261,6 +261,33 @@ const scenarios = {
     assert.equal(k[1].focal_x, 160)
   },
 
+  // ---- narrow windows
+  async action_bar_width({ p, open, tab }) {
+    await setFocals('film', [[0, 160, 90, 0]])
+    for (let i = 0; i < 9; i += 1) { await call('/duplicate', {}, 'POST'); await call('/navigate', { index: 0 }) }
+    await open('film')
+    const found = []
+    for (const width of [1440, 1320, 1280, 1200, 1100, 1024]) {
+      await p.cmd('Emulation.setDeviceMetricsOverride', { width, height: 860, deviceScaleFactor: 1, mobile: false })
+      for (const t of ['Original', 'Preview', 'Arrange']) {
+        await tab(t)
+        await sleep(300)
+        found.push(...await p.js(`(() => {
+          const els = [...document.querySelectorAll('.action-bar button')].map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width)
+          const out = []
+          for (const [e, r] of els) if (r.right > innerWidth + 1) out.push(${width} + ' ${t}: outside: ' + (e.title || e.textContent).slice(0, 40))
+          for (let i = 0; i < els.length; i++) for (let j = i + 1; j < els.length; j++) {
+            const [a, b] = [els[i][1], els[j][1]]
+            if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push(${width} + ' ${t}: ' + [i, j].map((k) => (els[k][0].title || els[k][0].textContent).slice(0, 30)).join(' / '))
+          }
+          return out
+        })()`))
+        if (process.env.SHOTS) await p.shot(`${process.env.SHOTS}/bar-${width}-${t}.png`)
+      }
+    }
+    assert.deepEqual(found, [])
+  },
+
   // ---- the player and the opener
   async player_missing_picture({ p, open, tab }) {
     await setFocals('one', [[0, 300, 200], [1, 300, 200], [2, 300, 200]])
