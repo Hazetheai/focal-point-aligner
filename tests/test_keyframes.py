@@ -247,3 +247,21 @@ def test_preview_shows_the_framing_of_the_frame_at_the_playhead():
     assert got[0] == {"x": 256, "y": 446, "cropScale": 2, "placeX": 0.25, "placeY": 0.5}
     assert (got[1]["x"], got[1]["y"], got[1]["cropScale"]) == (100, 50, 1.5)
     assert (got[2]["x"], got[2]["y"]) == (200, 150)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_pausing_a_clip_lets_the_chosen_keyframe_go():
+    # It kept the keyframe chosen before Play, so the frame it paused on was shown (and saved) with that crop.
+    cases = [{"playFrame": 18, "workFrame": 59, "selected": 59, "unsaved": False},
+             {"playFrame": 18, "workFrame": 59, "selected": 59, "unsaved": True},
+             {"playFrame": 18, "workFrame": 0, "selected": None, "unsaved": True},
+             {"playFrame": None, "workFrame": 7, "selected": None, "unsaved": False}]
+    root = Path(__file__).resolve().parent.parent
+    script = "import {pauseAt} from %s; console.log(JSON.stringify(%s.map(pauseAt)))" % (
+        json.dumps((root / "web" / "src" / "crop.js").as_uri()), json.dumps(cases))
+    proc = subprocess.run(["node", "--input-type=module", "-e", script],
+                          capture_output=True, text=True, check=True)
+    assert json.loads(proc.stdout) == [
+        {"frame": 18, "selected": None}, {"frame": 59, "selected": 59},
+        {"frame": 18, "selected": None}, {"frame": 7, "selected": None}]
+    assert "pauseAt({" in (root / "web" / "src" / "Aligner.jsx").read_text(encoding="utf-8")

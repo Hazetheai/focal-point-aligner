@@ -395,3 +395,12 @@ export function savedFraming(img) {
     placeY,
   }
 }
+
+/**
+ * Where a clip on Preview stops when it is paused: at the frame it reached, and the chosen keyframe is let go
+ * (its crop belongs to its own frame). With unsaved changes on that keyframe it goes back there and keeps them.
+ */
+export function pauseAt({ playFrame, workFrame, selected, unsaved }) {
+  if (unsaved && selected != null) return { frame: selected, selected }
+  return { frame: playFrame ?? workFrame ?? 0, selected: null }
+}

@@ -23,6 +23,7 @@ import {
   drawCompositionMask,
   interpolateFromKeyframes,
   savedFraming,
+  pauseAt,
   normalizeFraming,
   clampPlaceScale,
   clampPlace,
@@ -2227,7 +2228,10 @@ function PreviewStage({
     if (!isVideo) return
     if (playing) {
       setPlaying(false)
-      const frame = playFrame != null ? playFrame : (img.work_frame ?? 0)
+      const { frame, selected } = pauseAt({
+        playFrame, workFrame: img.work_frame, selected: selectedKfFrame, unsaved: dirty,
+      })
+      setSelectedKfFrame(selected)
       try {
         const next = await api.videoRange({ index: img.id, work_frame: frame })
         onSession?.(next)
