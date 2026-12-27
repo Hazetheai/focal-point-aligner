@@ -21,7 +21,7 @@ const BASE = process.argv[2] || 'http://localhost:5183'
 const OUT = resolve(process.argv[3] || 'docs/user/img')
 const DEMO = process.argv[4] ? resolve(process.argv[4]) : ''
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-const VIEW = { width: 1200, height: 760 }
+const VIEW = { width: 1360, height: 860 } // narrower, the action bar's groups slide over each other
 const SCALE = 2
 
 mkdirSync(OUT, { recursive: true })
@@ -350,6 +350,14 @@ try {
     { sel: '.video-scrubber-hint', n: 5, at: 'l', dx: -18 },
   ])
   await shot('video')
+
+  // ---- Stills panel, two sections
+  await click('[aria-label="Stills from this clip"]')
+  await waitFor('.stills-panel .facts-panel')
+  await clickText('.stills-panel button', 'Section')
+  await sleep(300)
+  await shot('stills')
+  await click('[aria-label="Stills from this clip"]')
 
   // ---- Export dialog
   await key('e')
