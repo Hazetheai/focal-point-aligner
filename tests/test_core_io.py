@@ -5,6 +5,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from PIL import Image, ImageCms
 
 import aligner_core
 from aligner_core import FocalPointAlignerCore, probe_image_meta, probe_image_size
@@ -317,3 +318,34 @@ def test_drawing_a_preview_does_not_move_the_selection(tmp_path, monkeypatch):
     drawn = want.read_bytes()
     want.unlink()
     assert core.ensure_preview(2) and want.read_bytes() == drawn
+
+
+def _other_profile():
+    """The sRGB profile with red and green swapped, under another name: stands in for Display P3."""
+    icc = bytearray(ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes())
+    tags = {bytes(icc[i:i + 4]): i for i in range(132, 132 + 12 * int.from_bytes(icc[128:132], "big"), 12)}
+    r, g = tags[b"rXYZ"], tags[b"gXYZ"]
+    icc[r + 4:r + 12], icc[g + 4:g + 12] = icc[g + 4:g + 12], icc[r + 4:r + 12]
+    return bytes(icc).replace("sRGB".encode("utf-16-be"), "wide".encode("utf-16-be"))
+
+
+def test_colour_profile_of_a_photo_is_used(tmp_path):
+    """iPhone photos are Display P3: Original and Preview showed them right, the export was duller."""
+    path = tmp_path / "set" / "photo.png"
+    path.parent.mkdir()
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    im = Image.new("RGB", (80, 60), (250, 0, 0))
+    im.save(path, icc_profile=_other_profile(), exif=exif)
+    img, _ = aligner_core.load_image_safely(path)
+    assert img.shape == (80, 60, 3)
+    assert abs(img[10, 10].astype(int) - (0, 250, 0)).max() <= 2
+    core = _make_core_at(path.parent, tmp_path)
+    core.focal_points[0] = (30, 40)
+    core.export_aligned(core.output_folder)
+    b, g, r = cv2.imread(str(core.output_folder / "0000.jpg"))[50, 50]
+    assert g > 240 and r < 10 and b < 10
+    # sRGB, no profile or a damaged one: the pixels as they are.
+    for icc in (ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes(), None, b"damaged"):
+        im.save(path, icc_profile=icc)
+        assert tuple(aligner_core.load_image_safely(path)[0][10, 10]) == (0, 0, 250)

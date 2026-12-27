@@ -16,6 +16,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 from datetime import datetime
 from typing import Optional
@@ -25,7 +26,7 @@ import cv2
 logger = logging.getLogger(__name__)
 
 try:
-    from PIL import Image, ImageOps
+    from PIL import Image, ImageCms, ImageOps
     PIL_AVAILABLE = True
 except ImportError:
     PIL_AVAILABLE = False
@@ -658,17 +659,47 @@ def _to_uint8_bgr(img):
     return np.clip(arr * scale, 0, 255).astype(np.uint8)
 
 
+def _colour_profile(img_path) -> Optional[bytes]:
+    """The colour profile of an RGB picture when it is not sRGB (iPhone photos are Display P3)."""
+    if not PIL_AVAILABLE:
+        return None
+    try:
+        with Image.open(str(img_path)) as im:
+            icc = im.info.get("icc_profile")
+            if not icc or im.mode not in ("RGB", "RGBA"):
+                return None
+        name = ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(BytesIO(icc)))
+        return None if "srgb" in name.lower() else icc
+    except Exception:
+        return None
+
+
+def _to_srgb(img, icc):
+    """8-bit BGR pixels in the profile's colours as sRGB, as a browser (Original, Preview) shows them."""
+    try:
+        rgb = Image.fromarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+        ImageCms.profileToProfile(rgb, ImageCms.ImageCmsProfile(BytesIO(icc)), ImageCms.createProfile("sRGB"),
+                                  inPlace=True)
+        return cv2.cvtColor(np.asarray(rgb), cv2.COLOR_RGB2BGR)
+    except Exception as e:
+        logger.warning(f"Colour profile not used: {e}")
+        return img
+
+
 def load_image_safely(img_path):
-    """Load an image using OpenCV, with PIL fallback. Honors EXIF orientation.
+    """Load an image using OpenCV, with PIL fallback. Honors EXIF orientation and colour profile.
 
     Always returns 8-bit BGR (or None). High-bit-depth sources are scaled down
     so preview/export JPEGs are not clipped to near-white.
     """
     orientation = _exif_orientation(img_path)
+    icc = _colour_profile(img_path)
     img = read_image(img_path)
     if img is not None and img.size > 0:
         img = _to_uint8_bgr(img)
         if img is not None:
+            if icc:
+                img = _to_srgb(img, icc)
             return _apply_exif_orientation(img, orientation), "opencv"
 
     if not PIL_AVAILABLE:
@@ -682,7 +713,7 @@ def load_image_safely(img_path):
             if pil_img.mode != "RGB":
                 pil_img = pil_img.convert("RGB")
             img = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
-            return img, "pil"
+            return _to_srgb(img, icc) if icc else img, "pil"
     except Exception:
         return None, "failed"
 
