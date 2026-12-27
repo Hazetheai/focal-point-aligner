@@ -45,6 +45,7 @@ from focal_merge import (  # noqa: F401 - OWN_* are part of this module's interf
     merge_focal_data,
     read_when_free,
     replace_when_free,
+    weave_absent,
     WAITS,
     WRITE_LOCK,
 )
@@ -1507,8 +1508,10 @@ class FocalPointAlignerCore:
         self.foreign_top: dict = {}
         self.foreign_meta: dict = {}
         self.foreign_entry: dict = {}
-        # Entries of files not in this folder that carry another tool's keys: kept as they are.
+        # Entries of files not in this folder (not synced yet, unreadable, moved away for now): kept as
+        # they are, with their places in the order and the slots ({list: {name: the name before it}}).
         self.foreign_orphans: dict = {}
+        self.absent_places: dict = {}
         # focal_points.json as last read / written (stamp + content): a different stamp at save time
         # means another program wrote it, so the save merges instead of overwriting.
         self._disk_stamp = None
@@ -2528,7 +2531,7 @@ class FocalPointAlignerCore:
                     }
 
                 if "current_idx" in data:
-                    self.current_idx = data["current_idx"]
+                    self.current_idx = max(0, min(int(data["current_idx"] or 0), len(self.image_files) - 1))
                     self._current_idx_loaded = True
                 
                 meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else {}
@@ -2561,9 +2564,27 @@ class FocalPointAlignerCore:
                 }
                 self.foreign_orphans = {
                     k: v for k, v in focal_data.items()
-                    if k not in existing_files and k not in self.discarded and isinstance(v, dict)
-                    and any(key not in OWN_ENTRY_KEYS for key in v)
+                    if k not in existing_files and k not in self.discarded and isinstance(v, (dict, list))
                 }
+                saved = data.get("_absent") if isinstance(data.get("_absent"), dict) else {}
+                self.absent_places = {}
+                lists = {**self.arrangements, "order": data.get("order")}
+                for key, names in lists.items():
+                    if not isinstance(names, list):
+                        continue
+                    if isinstance(saved.get(key), dict):
+                        names = weave_absent(names, saved[key])
+                        if key == "order":
+                            data = {**data, "order": names}
+                        else:
+                            self.arrangements[key] = names
+                    places, last = {}, None
+                    for name in names:
+                        if name not in existing_files and name not in self.discarded:
+                            places[name] = last
+                        last = name
+                    if places:
+                        self.absent_places[key] = places
                 for filename, coords in focal_data.items():
                     if filename not in existing_files:
                         continue
@@ -2870,6 +2891,10 @@ class FocalPointAlignerCore:
             if name not in live and name not in data:
                 data[name] = entry
 
+        absent = {k: v for k, v in self.absent_places.items() if k == "order" or k in self.arrangements}
+        if absent:
+            data["_absent"] = absent
+
         if self.alignment_mode:
             data["alignment_mode"] = self.alignment_mode
         
@@ -2879,7 +2904,7 @@ class FocalPointAlignerCore:
         if self.discarded:
             data["discarded"] = list(self.discarded)
 
-        keep = {f.name for f in self.image_files} | set(self.discarded)
+        keep = {f.name for f in self.image_files} | set(self.discarded) | set(self.foreign_orphans)
         names = {k: v for k, v in self.original_names.items() if k in keep}
         if names:
             data["original_names"] = names
@@ -3980,9 +4005,9 @@ class FocalPointAlignerCore:
             renames[old.name] = new
             if i not in rendered and isinstance(data.get(old.name), dict):
                 out[new] = data[old.name]  # same pixels: focal data still fits
-        for name in still_discarded:
+        for name in [*still_discarded, *self.foreign_orphans]:
             if isinstance(data.get(name), dict):
-                out[name] = data[name]
+                out.setdefault(name, data[name])
         out["order"] = list(final_names)
         out["original_names"] = originals
         if still_discarded:

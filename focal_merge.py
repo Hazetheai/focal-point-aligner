@@ -41,7 +41,7 @@ OWN_TOP_KEYS = {
     "original_names",
     "alignment_mode", "preview_state", "discarded", "current_idx", "duplicates",
     "order", "_meta", "arrangements", "arrangement_active",
-    "arrangement_reversed", "arrangement_methods", "arrangement_modified",
+    "arrangement_reversed", "arrangement_methods", "arrangement_modified", "_absent",
 }
 ALWAYS_OURS_TOP = {"current_idx"}
 ALWAYS_OURS_META = {"written_by", "written_at"}
@@ -90,6 +90,21 @@ def read_when_free(path) -> bytes:
 def replace_when_free(src, dest) -> None:
     """``os.replace``, trying again for a moment while ``dest`` is open elsewhere; then the OSError."""
     _when_free(lambda: os.replace(src, dest))
+
+
+def weave_absent(names, before) -> list:
+    """``names`` with the ones in ``before`` (name -> the name it came after, None = first) put back
+    in their places."""
+    out = list(names)
+    for name, prev in before.items():
+        if name in out:
+            continue
+        seen = set()
+        while prev in before and prev not in out and prev not in seen:
+            seen.add(prev)
+            prev = before[prev]
+        out.insert(0 if prev is None else out.index(prev) + 1 if prev in out else len(out), name)
+    return out
 
 
 def is_entry_key(key) -> bool:
