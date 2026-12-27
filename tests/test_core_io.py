@@ -376,6 +376,31 @@ def test_export_removes_only_its_own_files(tmp_path):
     assert len(list(imgs.glob("*.jpg"))) == 3
 
 
+def test_an_old_export_that_cannot_be_removed_does_not_replace_the_new_one(tmp_path, monkeypatch):
+    """Fill, then Place, while Montage has 0000.jpg open on Windows: the record named the old file and the
+    new 0000.png was removed as left over."""
+    imgs = tmp_path / "set"
+    _make_images(imgs, 1, size=(640, 360))
+    core = FocalPointAlignerCore({"input_folder": str(imgs), "output_folder": str(tmp_path / "out"),
+                                  "target_width": 160, "target_height": 90})
+    core.set_focal_point(320, 180)
+    assert core.export_aligned(core.output_folder) == 1
+    core.set_focal_point(320, 180, framing="place", place_x=0.5)
+    real = Path.unlink
+
+    def unlink(self, *a, **k):
+        if self.name == "0000.jpg":
+            raise PermissionError(13, "in use")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(Path, "glob", lambda self, pattern, _glob=Path.glob: iter(sorted(_glob(self, pattern))))
+    assert core.export_aligned(core.output_folder) == 1
+    assert (core.output_folder / "0000.png").is_file()
+    record = json.loads((core.output_folder / "fpa_export.json").read_text())
+    assert [f["file"] for f in record["files"]] == ["0000.png"]
+
+
 def test_an_order_with_an_item_twice_is_refused(tmp_path):
     for i in range(3):
         cv2.imwrite(str(tmp_path / f"p{i}.jpg"), np.zeros((8, 8, 3), np.uint8))

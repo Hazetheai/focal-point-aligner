@@ -3789,9 +3789,11 @@ class FocalPointAlignerCore:
                         self._emit_export_progress(
                             progress_callback, i + 1, total, img_file.name, error="Could not be read or written",
                         )
-                out = [f for f in output_folder.glob(f"{i:04d}.*") if f.suffix.lower() in EXPORT_SUFFIXES]
-                if out:
-                    written[i] = out[0].name
+                # By name: the item's old file can still be there (open in Montage, or not this app's).
+                placed = self.framing_for(i)["framing"] == "place"
+                name = f"{i:04d}{('.mov' if placed else '.mp4') if self.is_video(i) else '.png' if placed else '.jpg'}"
+                if ok and (output_folder / name).is_file():
+                    written[i] = name
             if progress_callback:
                 self._emit_export_progress(progress_callback, i + 1, total, img_file.name)
         # Numbered files from an earlier export that this one did not write (an item that lost
