@@ -2,7 +2,7 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
-## Not released yet
+## 0.8.0 (2026-12-27)
 
 - **Add from phone…** now takes a day's capture by USB cable. Import the iPhone into one folder (Image Capture on the
   Mac), choose that folder once, and each time the window lists what is new in it, by day. A day's photos and clips

@@ -1,6 +1,6 @@
 [package]
 name = "focal-point-aligner"
-version = "0.7.0"
+version = "0.8.0"
 description = "Focal Point Aligner"
 authors = ["you"]
 edition = "2021"
