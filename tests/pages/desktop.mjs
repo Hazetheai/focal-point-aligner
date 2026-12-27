@@ -196,6 +196,17 @@ const scenarios = {
   },
 
   // ---- clips
+  async clip_zoom_then_seek({ p, open }) {
+    await setFocals('film', [[0, 160, 90, 0]])
+    await open('film')
+    await p.wheel(STAGE, [0.5, 0.5], -240)
+    await sleep(100)
+    await p.mouse('.video-scrubber-track-wrap', [0.5, 0.5])
+    await sleep(600)
+    const k = byName(await saved('film'), 'c1.mp4').keyframes
+    assert.notEqual(k[0].crop_scale, 1, 'the zoom at In was lost when the playhead moved')
+    assert.equal(k[1].crop_scale, 1)
+  },
   async clip_stills_range({ p, open, at }) {
     await open('film')
     await p.mouse('.video-scrubber-handle.in', [0.5, 0.5], [12, 0.5]) // In dragged along the track
@@ -211,6 +222,24 @@ const scenarios = {
     await p.keys('x')
     await at('c2.mp4')
     assert.equal(await from(), 0, "the discarded clip's frames were offered for the next clip")
+  },
+  async clip_keyframe_draft({ p, open, tab }) {
+    await setFocals('film', [[0, 160, 90, 0], [0, 160, 90, 15]])
+    await open('film')
+    await tab('Preview')
+    const pick = async (n) => {
+      await p.has('.keyframes-panel .facts-toggle')
+      if (!await p.js(`!!document.querySelector('[title^="Keyframe ${n} "]')`)) await p.click('.keyframes-panel .facts-toggle')
+      await p.has(`[title^="Keyframe ${n} "]`)
+      await p.click(`[title^="Keyframe ${n} "]`)
+      await sleep(500)
+    }
+    await pick(1)
+    await pan(p)
+    await pick(2)
+    const k = byName(await saved('film'), 'c1.mp4').keyframes
+    assert.notEqual(k[0].focal_x, 160, "the first keyframe's pan was lost when the second was chosen")
+    assert.equal(k[1].focal_x, 160)
   },
 }
 

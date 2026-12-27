@@ -1157,9 +1157,15 @@ function originalStageSrc(img) {
 }
 
 function VideoScrubber({
-  img, onSession, onLocalWork, onError, pending, onSelectKeyframe,
+  img, onSession, onLocalWork, onError, pending, onSelectKeyframe, onLeaveFrame,
 }) {
   const trackRef = useRef(null)
+  const leavingFrame = useRef(null)
+  /** Moving the playhead: a zoom or centring not saved yet is written to its own frame first. */
+  const leaveFrame = () => {
+    leavingFrame.current = onLeaveFrame?.()
+    return leavingFrame.current
+  }
   const dragRef = useRef(null)
   const [busy, setBusy] = useState(false)
   const [activeHandle, setActiveHandle] = useState('in')
@@ -1241,6 +1247,7 @@ function VideoScrubber({
     e.stopPropagation()
     setActiveHandle(which)
     setKfMenu(null)
+    leaveFrame()
     e.currentTarget.setPointerCapture?.(e.pointerId)
     const startX = e.clientX
     applyDrag(which, e.clientX)
@@ -1310,6 +1317,7 @@ function VideoScrubber({
   }
 
   async function flushLocalRangeIfNeeded() {
+    await leavingFrame.current
     const li = localRef.current.in
     const lo = localRef.current.out
     if ((img.in_frame ?? 0) === li && (img.out_frame ?? maxFrame) === lo) return null
@@ -1378,6 +1386,7 @@ function VideoScrubber({
       return
     }
     const wf = Math.max(inF, Math.min(outF, f))
+    await leaveFrame()
     onLocalWork?.(wf)
     try {
       const next = await api.videoRange({ index: img.id, work_frame: wf })
@@ -1391,6 +1400,7 @@ function VideoScrubber({
     if (busy) return
     e.preventDefault()
     e.stopPropagation()
+    leaveFrame()
     setDraggingKf(frame)
     dragRef.current = { kf: true, kfFrom: frame, kfTo: frame }
     e.currentTarget.setPointerCapture?.(e.pointerId)
@@ -1401,6 +1411,7 @@ function VideoScrubber({
     e.stopPropagation()
     if (draggingKf != null) return
     setKfMenu({ frame, leftPct: pctFor(frame) })
+    await leaveFrame()
     // Seek first (drops stale pending), then load this keyframe's focal.
     onLocalWork?.(frame)
     const localKf = (img.keyframes || []).find((k) => Number(k.frame) === frame)
@@ -1793,6 +1804,7 @@ function FocalStage({
         ...base,
         index: img.id,
         autoCenter: false,
+        saved: false,
         cropScale: isPlace(img)
           ? clampPlaceScale((base.cropScale ?? DEFAULT_CROP_SCALE) * (e.deltaY < 0 ? 1 / 1.08 : 1.08))
           : nudgeCropScale(base.cropScale ?? DEFAULT_CROP_SCALE, e.deltaY),
@@ -2248,6 +2260,7 @@ function PreviewStage({
     if (!isVideo || playing) return false
     const kf = (img.keyframes || []).find((k) => Number(k.frame) === Number(frame))
     if (!kf) return false
+    if (dirty && !(await commit())) return false // this keyframe's framing first
     setSelectedKfFrame(kf.frame)
     setDraft((d) => ({
       ...d,
@@ -2318,7 +2331,7 @@ function PreviewStage({
     : {}
 
   async function commit() {
-    if (!img || !dirty || committing) return
+    if (!img || !dirty || committing) return false
     setCommitting(true)
     try {
       await onCommit({
@@ -2332,8 +2345,10 @@ function PreviewStage({
         ...placeFields,
       })
       setCompare(false)
+      return true
     } catch (err) {
       onError?.(err.message || String(err))
+      return false
     } finally {
       setCommitting(false)
     }
@@ -3589,6 +3604,11 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   const flushPending = async () => {
     const p = pendingRef.current || previewDraftRef.current
     if (!p) return null
+    if (p.saved) { // a clip's keyframe as it is stored: nothing to write
+      setPending(null)
+      pendingRef.current = null
+      return null
+    }
     const img = session.images[session.current_idx]
     const kfFrame = p.keyframeFrame != null
       ? p.keyframeFrame
@@ -3878,6 +3898,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       autoCenter: Boolean(pt.autoCenter),
       index: img.id,
       keyframeFrame: kfFrame,
+      saved: true,
     })
     return next
   }
@@ -4638,9 +4659,11 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
                   autoCenter: false,
                   index: img.id,
                   keyframeFrame: Number(kf.frame),
+                  saved: true,
                 })
               }}
               onSession={(next) => setSession(next)}
+              onLeaveFrame={() => flushPending().catch((err) => setError(err.message))}
               onLocalWork={(wf) => {
                 setPending((prev) => {
                   if (!prev || prev.index !== img.id) return prev
