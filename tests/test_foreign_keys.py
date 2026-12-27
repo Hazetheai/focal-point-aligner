@@ -154,3 +154,22 @@ def test_umlauts_spelled_by_another_computer_are_the_same_file(tmp_path):
     assert core.focal_points == {0: (99, 12)}
     assert core.restore_discarded(win_gone) == (True, None)
     assert core.focal_points[2] == (13, 14)
+
+
+def test_discarded_picture_keeps_other_tools_keys(tmp_path):
+    """Discard, save, bring back later: DepthSeg's keys were gone."""
+    img_dir = tmp_path / "set"
+    _make_images(img_dir, 3, size=(640, 360))
+    path = img_dir / "focal_points.json"
+    path.write_text(json.dumps({"_meta": {"version": "2.0"}, "image0000.jpg": {"depthseg_track": "a"},
+                                "image0001.jpg": {"focal_x": 1, "focal_y": 2, "depthseg_track": "b"}}))
+    core = _core(img_dir, tmp_path)
+    for _ in range(2):
+        core.navigate_to(0)
+        core.discard_current()
+    core = _core(img_dir, tmp_path)
+    for name in ("image0000.jpg", "image0001.jpg"):
+        assert core.restore_discarded(name) == (True, None)
+    data = json.loads(path.read_text())
+    assert [data[f"image000{i}.jpg"]["depthseg_track"] for i in range(2)] == ["a", "b"]
+    assert core.focal_points[2] == (1, 2)

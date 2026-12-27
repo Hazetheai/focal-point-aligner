@@ -5189,6 +5189,9 @@ class FocalPointAlignerCore:
             shutil.move(str(current_file), str(dest))
         self.discarded.add(current_file.name)
         entry = self._entry_for(discarded_idx)
+        extra = self.foreign_entry.get(current_file.name)   # another tool's keys stay with it
+        if extra:
+            entry = {**extra, **(entry or {})}
         if entry is not None:
             self.discarded_entries[current_file.name] = entry
         
