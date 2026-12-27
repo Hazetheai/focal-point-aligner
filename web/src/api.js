@@ -4,7 +4,36 @@ export const API_BASE = isTauri()
   ? (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8765')
   : (import.meta.env.VITE_API_URL || '')
 
-async function req(path, opts = {}) {
+const changes = new Set() // requests that change something, on their way
+
+function req(path, opts = {}) {
+  const job = send(path, opts)
+  if (opts.method) {
+    changes.add(job)
+    const done = () => changes.delete(job)
+    job.then(done, done)
+  }
+  return job
+}
+
+let lastChange = null
+/** `save()` sends the edit in progress when the desktop app closes. Returns a function that forgets it. */
+export function onClosing(save) {
+  lastChange = save
+  return () => { if (lastChange === save) lastChange = null }
+}
+/** The desktop app calls this before it stops the engine, and waits a moment for it (src-tauri/src/lib.rs). */
+if (typeof window !== 'undefined') {
+  window.fpaBeforeClosing = async () => {
+    await lastChange?.().catch(() => {})
+    while (changes.size) {
+      await Promise.allSettled(changes)
+      await new Promise((r) => { setTimeout(r) }) // what follows from an answer (Enter: save, then the next picture)
+    }
+  }
+}
+
+async function send(path, opts) {
   const res = await fetch(`${API_BASE}${path}`, {
     headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
     ...opts,

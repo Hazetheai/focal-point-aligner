@@ -8,7 +8,7 @@ import {
 } from '@dnd-kit/core'
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { api, mediaUrl, readSse } from './api.js'
+import { api, mediaUrl, onClosing, readSse } from './api.js'
 import {
   computeCrop,
   computeCropFrame,
@@ -3642,6 +3642,11 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     window.addEventListener('pagehide', away)
     return () => window.removeEventListener('pagehide', away)
   }, [])
+
+  // The desktop app closing: it waits for this, so a picture's length still settling is saved too.
+  const beforeClosing = useRef(null)
+  beforeClosing.current = async () => { if (!dropping.current) await flushPending() }
+  useEffect(() => onClosing(() => beforeClosing.current()), [])
 
   /** Persist pending Original / Preview crop changes for the current image before leaving it. */
   const flushPending = async () => {
