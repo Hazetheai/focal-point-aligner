@@ -275,3 +275,25 @@ class TestCLIExportAndOrder:
         assert data["exported"] == 5
         assert (dest / "0000.jpg").exists()
         assert data["output_folder"] == str(dest)
+
+    def test_preview_can_be_saved(self, initialized_cli, tmp_path):
+        """get-image --type preview looked for a file name previews no longer have."""
+        dest = tmp_path / "preview.jpg"
+        result = subprocess.run(
+            [sys.executable, CLI, "get-image", "--index", "1", "--type", "preview", "--save-to", str(dest), "--json"],
+            capture_output=True, text=True, cwd=CLI_CWD,
+        )
+        assert result.returncode == 0, result.stderr
+        assert dest.is_file()
+
+
+def test_init_keeps_the_apps_preferences(temp_image_dir, tmp_path):
+    """./focalpoint runs in the app's folder, where config.json is also the app's preferences file."""
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"workdir": "/sets", "recent_workdirs": ["/sets"], "target_width": 1}))
+    result = subprocess.run([sys.executable, CLI, "init", "--input", str(temp_image_dir), "--json"],
+                            capture_output=True, text=True, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    saved = json.loads(path.read_text())
+    assert saved["workdir"] == "/sets" and saved["recent_workdirs"] == ["/sets"]
+    assert saved["input_folder"] == str(temp_image_dir.resolve()) and saved["target_width"] > 1

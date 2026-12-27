@@ -82,8 +82,13 @@ def cmd_init(args):
         config["output_folder"] = str(Path(args.output).resolve())
 
     config_path = Path("config.json")
+    try:   # in the app's folder this is also its preferences file: keep what is not ours
+        saved = json.loads(config_path.read_text(encoding="utf-8"))
+        saved = {k: v for k, v in saved.items() if k not in ("output_folder", "state_folder", "export_mode")}
+    except (OSError, ValueError, AttributeError):
+        saved = {}
     with open(config_path, 'w', encoding='utf-8') as f:
-        json.dump(config, f, indent=2)
+        json.dump({**saved, **config}, f, indent=2)
 
     try:
         core = FocalPointAlignerCore(config)
@@ -481,9 +486,10 @@ def cmd_get_image(args):
             }, args.json)
     else:
         core.navigate_to(idx)
-        img = core.ensure_preview_for_current(orientation)
-        folder = core.get_preview_folder(orientation)
-        preview_path = folder / f"{idx:04d}.jpg"
+        if not core.ensure_preview_for_current(orientation):
+            output_error(f"Could not make a preview of {core.image_files[idx].name}", args.json)
+            return 1
+        preview_path = core.preview_path(core.image_files[idx], orientation)
 
         if args.save_to:
             dest = Path(args.save_to)
