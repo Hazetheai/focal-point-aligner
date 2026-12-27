@@ -107,6 +107,14 @@ const scenarios = {
     await sleep(1500)
     await at('a1.jpg')
   },
+  async reload_page({ p, open }) {
+    await open('one')
+    await p.mouse(STAGE, [0.4, 0.4])
+    await p.go(WEB)
+    await p.has('.set-row')
+    await sleep(300)
+    assert.ok(byName(await saved('one'), 'a1.jpg').focal, 'the focal point placed before a reload was lost')
+  },
   async export_pending({ p, open }) {
     await open('one')
     await p.mouse(STAGE, [0.4, 0.4])

@@ -3598,6 +3598,36 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     previewDraftRef.current = null
   }
 
+  /** What POST /focal gets for an edit of the current picture. */
+  const focalBody = (p) => {
+    const img = session.images[session.current_idx]
+    const kfFrame = p.keyframeFrame != null
+      ? p.keyframeFrame
+      : (img?.media_kind === 'video' ? (img.work_frame ?? undefined) : undefined)
+    return {
+      x: p.x,
+      y: p.y,
+      auto_center: Boolean(p.autoCenter),
+      ...scaleAndPlace(p, img),
+      flip_h: p.flipH != null ? Boolean(p.flipH) : undefined,
+      flip_v: p.flipV != null ? Boolean(p.flipV) : undefined,
+      index: session.current_idx,
+      keyframe_frame: kfFrame,
+    }
+  }
+
+  // Closing or reloading the page: the request outlives it.
+  const onPageHide = useRef(null)
+  onPageHide.current = () => {
+    const p = pendingRef.current || previewDraftRef.current
+    if (p && !p.saved) api.setFocal(focalBody(p), { keepalive: true }).catch(() => {})
+  }
+  useEffect(() => {
+    const away = () => onPageHide.current()
+    window.addEventListener('pagehide', away)
+    return () => window.removeEventListener('pagehide', away)
+  }, [])
+
   /** Persist pending Original / Preview crop changes for the current image before leaving it. */
   const flushPending = async () => {
     const p = pendingRef.current || previewDraftRef.current // read first: a drag may drop it while waiting
@@ -3608,20 +3638,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       pendingRef.current = null
       return null
     }
-    const img = session.images[session.current_idx]
-    const kfFrame = p.keyframeFrame != null
-      ? p.keyframeFrame
-      : (img?.media_kind === 'video' ? (img.work_frame ?? undefined) : undefined)
-    const next = await api.setFocal({
-      x: p.x,
-      y: p.y,
-      auto_center: Boolean(p.autoCenter),
-      ...scaleAndPlace(p, img),
-      flip_h: p.flipH != null ? Boolean(p.flipH) : undefined,
-      flip_v: p.flipV != null ? Boolean(p.flipV) : undefined,
-      index: session.current_idx,
-      keyframe_frame: kfFrame,
-    })
+    const next = await api.setFocal(focalBody(p))
     setPending(null)
     pendingRef.current = null
     previewDraftRef.current = null
