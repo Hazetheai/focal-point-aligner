@@ -2369,8 +2369,7 @@ function PreviewStage({
       },
       commit: () => {
         if (!dirty || compare || committing) return false
-        commitRef.current?.()
-        return true
+        return commitRef.current?.()
       },
       stepNeighbor: (delta) => {
         stepNeighborRef.current?.(delta)
@@ -2381,10 +2380,7 @@ function PreviewStage({
         setFocalPulse((n) => n + 1)
         return true
       },
-      togglePlay: () => {
-        togglePlayRef.current?.()
-        return true
-      },
+      togglePlay: () => togglePlayRef.current?.(),
       selectKeyframe: (frame) => selectKeyframeRef.current?.(frame),
       playing,
       isVideo,
@@ -3992,7 +3988,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           e.preventDefault()
           const api = previewCompareRef.current
           if (!session.images[session.current_idx]?.focal) api?.nudgeNeedFocal?.()
-          else api?.commit?.()
+          else await api?.commit?.()
           return
         }
         e.preventDefault()
@@ -4001,7 +3997,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       } else if (k === ' ') {
         e.preventDefault()
         if (tab === 'preview') {
-          previewCompareRef.current?.togglePlay?.()
+          await previewCompareRef.current?.togglePlay?.()
           return
         }
         await step(1)
@@ -4055,7 +4051,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       } else if (k === 'i' || k === 'I') {
         e.preventDefault()
         if (maskImage) setShowMask((v) => !v)
-      }       else if (k === 'e' || k === 'E') openExport()
+      }       else if (k === 'e' || k === 'E') await openExport()
       else if (k === 'c' || k === 'C') {
         e.preventDefault()
         if (tab === 'preview') {
@@ -4068,14 +4064,39 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
         await recallSlot(k === '0' ? 'original' : k)
       } else if (k === 'Escape') await leave()
     } catch (err) {
+      keyQueue.current = [] // the keys typed after it were meant for a picture never reached
       setError(err.message)
     }
   }, [session, pending, tab, exportOpen, playerOpen, resetOpen, resetting, clearSlotOpen, clearingSlot, onFinished, setShowGrid, maskImage, previewWrap])
 
+  // One key at a time: a key pressed while the last one is still saving waits, and then acts on
+  // the picture shown by then (Enter Enter saved the same picture twice and skipped one).
+  const onKeyRef = useRef(onKey)
+  onKeyRef.current = onKey
+  const keyQueue = useRef([])
+  const keyBusy = useRef(false)
+  const [keysDone, setKeysDone] = useState(0)
+  const runKey = useCallback((e) => {
+    keyBusy.current = true
+    onKeyRef.current(e).finally(() => setKeysDone((n) => n + 1))
+  }, [])
+  useEffect(() => { // runs once the page shows what the last key did
+    const next = keyQueue.current.shift()
+    if (next) runKey(next)
+    else keyBusy.current = false
+  }, [keysDone, runKey])
   useEffect(() => {
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onKey])
+    const onKeyDown = (e) => {
+      if (e.metaKey || e.ctrlKey) return // the browser's and the system's own (Cmd+R, Ctrl+A…)
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName)) { onKeyRef.current(e); return }
+      if (!['original', 'preview', 'arrange'].some((t) => hotkeyAllowed(t, e.key))) return
+      if (!keyBusy.current) { runKey(e); return }
+      e.preventDefault()
+      if (!e.repeat && !leaving.current) keyQueue.current.push(e)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [runKey])
 
   async function confirmReset() {
     if (resetting) return

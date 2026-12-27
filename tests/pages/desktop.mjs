@@ -124,6 +124,41 @@ const scenarios = {
   },
 
   // ---- keys faster than the server answers
+  async fast_enter({ p, open, at }) {
+    await open('one')
+    await p.net({ slow: 150 })
+    await p.keys('Enter', 'Enter', 'Enter')
+    await at('a4.jpg')
+    const f = focals(await saved('one'))
+    assert.deepEqual(Object.values(f).map(Boolean), [true, true, true, false, false])
+  },
+  async fast_discard({ p, open, at }) {
+    await open('one')
+    await p.net({ slow: 150 })
+    await p.keys('ArrowRight', 'x')
+    await sleep(1200)
+    assert.deepEqual(names(await saved('one')), ['a1.jpg', 'a3.jpg', 'a4.jpg', 'a5.jpg'])
+  },
+  async fast_discard_twice({ p, open }) {
+    await open('one')
+    await p.net({ slow: 150 })
+    await p.keys('x', 'x')
+    await sleep(1200)
+    assert.deepEqual(names(await saved('one')), ['a3.jpg', 'a4.jpg', 'a5.jpg'])
+  },
+  async fast_arrows({ p, open, at }) {
+    await open('one')
+    await p.net({ slow: 150 })
+    await p.keys('ArrowRight', 'ArrowRight', 'ArrowRight')
+    await at('a4.jpg')
+  },
+  async failed_then_key({ p, open }) {
+    await open('one')
+    await p.net({ slow: 150, fail: '/navigate' })
+    await p.keys('ArrowRight', 'x')
+    await sleep(1000)
+    assert.equal((await saved('one')).total, 5, 'X discarded the picture → could not leave')
+  },
   async fast_preview({ p, open, at, tab }) {
     await setFocals('one', [[0, 200, 200], [1, 200, 200], [2, 200, 200]])
     await open('one')
@@ -135,6 +170,15 @@ const scenarios = {
     const f = focals(await saved('one'))
     assert.notEqual(f['a1.jpg'][0], 200)
     assert.deepEqual([f['a2.jpg'][0], f['a3.jpg'][0]], [200, 200])
+  },
+  async browser_keys({ p, open }) {
+    await open('one')
+    await p.keys(['d', 4])
+    await sleep(400)
+    assert.equal((await call('/session')).total, 5, 'Cmd+D duplicated the picture')
+    await p.keys(['x', 2])
+    await sleep(400)
+    assert.equal((await call('/session')).total, 5, 'Ctrl+X discarded the picture')
   },
 
   // ---- the next picture takes the discarded one's place

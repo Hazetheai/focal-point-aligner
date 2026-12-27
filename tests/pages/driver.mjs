@@ -15,8 +15,8 @@ const NET = `(() => {
     const path = String(url?.url || url)
     const method = opts.method || 'GET'
     n.log.push(method + ' ' + path + (opts.body ? ' ' + opts.body : ''))
-    if (n.fail && path.includes(n.fail)) throw new TypeError('Failed to fetch')
     if (n.slow && method !== 'GET' && path.includes(n.match)) await new Promise((r) => setTimeout(r, n.slow))
+    if (n.fail && path.includes(n.fail)) throw new TypeError('Failed to fetch')
     return real(url, opts)
   }
 })()`
