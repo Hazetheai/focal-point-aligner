@@ -82,15 +82,21 @@ export default function ArrangeTab({ set, items, order, index, updateSet, update
   const colorSort = async () => {
     setBusy({ label: 'Sorting by colour', done: 0, total: order.length })
     const keys = []
-    for (let i = 0; i < order.length; i += 1) {
-      const it = items.get(order[i])
-      let c = it.color
-      if (!c) {
-        c = await colorOf(it)
-        updateItem(it.id, { color: c })
+    try {
+      for (let i = 0; i < order.length; i += 1) {
+        const it = items.get(order[i])
+        let c = it.color
+        if (!c) {
+          c = await colorOf(it)
+          updateItem(it.id, { color: c })
+        }
+        keys.push(c.key)
+        setBusy({ label: 'Sorting by colour', done: i + 1, total: order.length })
       }
-      keys.push(c.key)
-      setBusy({ label: 'Sorting by colour', done: i + 1, total: order.length })
+    } catch (e) {
+      setBusy(null)
+      showToast(`Not sorted: ${e?.message || e}`)
+      return
     }
     const sorted = sortByColor(keys).map((i) => order[i])
     updateSet((st) => withOrder(st, sorted, 'color'))

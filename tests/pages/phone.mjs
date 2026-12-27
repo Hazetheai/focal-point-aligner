@@ -124,6 +124,16 @@ const scenarios = {
     await reload()
     assert.ok((await stored()).items.find((it) => it.name === 'p1.jpg').focal_x)
   },
+
+  // ---- a picture that cannot be read once
+  async sort_fails({ p, newSet, tab }) {
+    await newSet('p1.jpg', 'c1.mp4')
+    await tab('Arrange')
+    await p.js('window.createImageBitmap = () => Promise.reject(new Error("cannot decode")); 0')
+    await p.click(byLabel('Sort by colour'))
+    await sleep(1500)
+    assert.ok(!await p.js('!!document.querySelector(".progress-scrim")'), 'the app stays behind the progress box')
+  },
 }
 
 await main(scenarios, setup)
