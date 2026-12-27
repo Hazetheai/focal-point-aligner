@@ -272,11 +272,13 @@ def _unique_rename_target(folder: Path, stem: str, ext: str, taken: set) -> Path
 
 def focal_json_refusal(json_path: Path) -> Optional[str]:
     """Why this app must not write over ``json_path`` (a focal_points.json of another major
-    version or format: ``file_versions``), or None (also when it is missing or unreadable)."""
+    version or format: ``file_versions``, or one that cannot be read), or None (also when it is missing)."""
     try:
-        data = json.loads(Path(json_path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = json.loads(read_when_free(json_path).decode("utf-8"))
+    except FileNotFoundError:
         return None
+    except (OSError, ValueError) as e:
+        return f"focal_points.json cannot be read ({e})"
     status, text = file_versions.check("fpa.focal", data)
     return text if status == file_versions.UNKNOWN else None
 
@@ -380,11 +382,14 @@ def fix_media_extensions(folder, dry_run=False) -> dict:
         plan.append((f, target, fmt))
     renames = {}
     for src, dst, fmt in plan:
+        if not dry_run:
+            try:
+                src.rename(dst)
+            except OSError as e:   # open in another program: the others, and what follows them, go on
+                report["error"] = f"{src.name} could not be renamed: {e}"
+                continue
+            renames[src.name] = dst.name
         report["renamed"].append({"from": src.name, "to": dst.name, "format": fmt})
-        if dry_run:
-            continue
-        src.rename(dst)
-        renames[src.name] = dst.name
     if renames:
         report["json_updated"] = _rename_in_focal_json(folder / "focal_points.json", renames)
         try:

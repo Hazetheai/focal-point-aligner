@@ -122,3 +122,30 @@ def test_api_fix_extensions(tmp_path, monkeypatch):
     r = client.post("/media/fix-extensions", json={"folder": str(folder)})
     assert r.status_code == 200
     assert r.json()["renamed"][0]["to"] == "y.jpg"
+
+
+def test_a_file_that_cannot_be_renamed_does_not_part_the_others_from_their_focal_points(tmp_path, monkeypatch):
+    """One picture is open in another program (Windows): the ones renamed before it lost their focal points."""
+    for name in ("a.png", "b.png", "c.png"):
+        (tmp_path / name).write_bytes(_bytes("JPEG"))
+    path = tmp_path / "focal_points.json"
+    path.write_text(json.dumps({"_meta": {"version": "2.0"}, "order": ["c.png", "b.png", "a.png"],
+                                **{f"{n}.png": {"focal_x": i, "focal_y": i} for i, n in enumerate("abc")}}))
+    real = Path.rename
+
+    def rename(self, target):
+        if self.name == "b.png":
+            raise PermissionError(13, "in use")
+        return real(self, target)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "rename", rename)
+        report = fix_media_extensions(tmp_path)
+    assert "b.png" in report["error"] and [r["from"] for r in report["renamed"]] == ["a.png", "c.png"]
+    data = json.loads(path.read_text())
+    assert data["order"] == ["c.jpg", "b.png", "a.jpg"]
+    assert [data[k]["focal_x"] for k in ("a.jpg", "b.png", "c.jpg")] == [0, 1, 2]
+    # A focal_points.json that cannot be read: nothing is renamed, they could not follow.
+    path.write_text("{half synced")
+    report = fix_media_extensions(tmp_path)
+    assert "cannot be read" in report["error"] and report["renamed"] == [] and (tmp_path / "b.png").is_file()
