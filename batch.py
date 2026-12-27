@@ -180,6 +180,11 @@ def merge_folders(sources, dest, use_aligned=True, delete_sources=False, prefixe
 
     for i, src in enumerate(sources):
         src = Path(src)
+        if in_place.unfinished(src):   # some of its pictures are in there
+            skipped += 1
+            failed_sources.add(src)
+            warnings.append(f"{src.name}: Work in place is not finished in this folder; not merged (open the set first)")
+            continue
         src_name = prefixes[i] if prefixes and i < len(prefixes) else src.name
         if use_aligned:
             imgs = _aligned_media(src) or sorted(
@@ -365,7 +370,7 @@ def fix_media_extensions(folder, dry_run=False) -> dict:
     if not folder.is_dir():
         report["error"] = f"Not a directory: {folder}"
         return report
-    if (folder / in_place.STAGING / in_place.RECORD).exists():
+    if in_place.unfinished(folder):
         report["error"] = "Work in place is not finished in this folder; nothing renamed (open the set first)"
         return report
     try:

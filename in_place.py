@@ -99,6 +99,16 @@ def folder_lock(folder):
                 msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
+def unfinished(folder) -> bool:
+    """Whether a stopped run can still have pictures of ``folder`` in its own folder (renders alone do not count)."""
+    staging = Path(folder) / STAGING
+    if not staging.is_dir():
+        return False
+    marker = read_marker(staging)
+    return (staging / RECORD).exists() or (marker is None and any(
+        not name.startswith(".") for name in os.listdir(staging)))
+
+
 def write_record(staging, record) -> None:
     tmp = Path(staging) / f"{RECORD}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:

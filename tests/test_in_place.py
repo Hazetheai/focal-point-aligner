@@ -586,3 +586,15 @@ def test_renders_that_cannot_be_deleted_are_not_called_pictures(archive, fake_tr
     core = FocalPointAlignerCore(proj.core_config("archive", 40, 30))
     with pytest.raises(RuntimeError, match="no original was changed"):
         core.export_in_place()
+
+
+# ---------------------------------------------------------------- stopped, and the folder is not as it was left
+
+def test_merge_leaves_a_stopped_set_alone(halfway, tmp_path):
+    """With "delete sources" the pictures still in the run's own folder were deleted with it."""
+    from batch import merge_folders
+    folder, config, _ = halfway(2)
+    before = _all_files(folder)
+    report = merge_folders([folder], tmp_path / "all", delete_sources=True)
+    assert report["merged_count"] == 0 and not report["deleted"] and "open the set first" in report["warnings"][0]
+    assert _all_files(folder) == before
