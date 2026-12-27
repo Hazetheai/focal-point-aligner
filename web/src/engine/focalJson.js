@@ -79,7 +79,7 @@ export function buildFocalPoints(set, items) {
       target_height: set.target_height,
       made_on: 'phone',
     },
-    current_idx: Math.max(0, Math.min(order.length - 1, set.current ?? 0)),
+    current_idx: Math.max(0, Math.min(order.length - 1, order.indexOf(byId.get(set.current_id)?.name))),
   }
   if (set.default_framing && set.default_framing !== 'fill') data._meta.default_framing = set.default_framing
   data.order = order
