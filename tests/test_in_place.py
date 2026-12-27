@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -239,7 +240,8 @@ def test_one_file_that_cannot_be_moved_does_not_stop_the_rest(archive, fake_tras
 
 def test_name_too_long_for_a_number_is_kept(tmp_path, fake_trash):
     folder = tmp_path / "set"
-    long = "n" * 248 + ".jpg"
+    # (Windows counts the whole path, up to 259 characters)
+    long = "n" * min(248, 259 - len(str(folder / ".jpg")) if os.name == "nt" else 248) + ".jpg"
     _img(folder / long)
     _img(folder / "b.jpg")
     core = FocalPointAlignerCore({"input_folder": str(folder), "target_width": 40, "target_height": 30,
@@ -793,6 +795,12 @@ def test_a_duplicate_whose_render_is_gone_is_not_replaced_by_its_link(archive, f
     with pytest.raises(KeyboardInterrupt):
         core.export_in_place(trash=stop)
     (folder / IN_PLACE_STAGING / "0001_img0__dup.jpg").unlink()
+    if not core.image_files[1].is_symlink():   # Windows without the right to make links: a copy, a picture of its own
+        done = FocalPointAlignerCore(proj.core_config("archive", 40, 30))
+        assert [f.name for f in done.image_files][:2] == ["0000_img0.jpg", "0001_img0__dup.jpg"]
+        assert _color(folder / "0001_img0__dup.jpg") == _color(fake_trash / "img0.jpg")
+        assert not (folder / IN_PLACE_STAGING).exists()
+        return
     with pytest.raises(ValueError, match="img0__dup.jpg is missing"):
         FocalPointAlignerCore(proj.core_config("archive", 40, 30))
 

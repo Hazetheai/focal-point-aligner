@@ -6,7 +6,7 @@
 #     Focal Point Aligner.exe   (+ any sibling .dll / resources from the Tauri build)
 #     Start.bat                 (double-click this)
 #     README.txt
-#     aligner_core.py, api/, …  (Python app)
+#     aligner_core.py, api/, ...  (Python app)
 #     venv\                     (fresh Windows venv with requirements.txt)
 #
 # Usage:
@@ -34,9 +34,9 @@ if (-not $SkipBuild) {
 
 $ReleaseDir = Join-Path $Root "src-tauri\target\release"
 $ExeName = "Focal Point Aligner.exe"
-$ExePath = Join-Path $ReleaseDir $ExeName
+$ExePath = Join-Path $ReleaseDir "focal-point-aligner.exe"   # what cargo calls it (the name in Cargo.toml)
 if (-not (Test-Path $ExePath)) {
-  Write-Error "Missing $ExePath — build first with .\scripts\build_windows.ps1"
+  Write-Error "Missing $ExePath - build first with .\scripts\build_windows.ps1"
 }
 
 $PortableName = "FocalPointAligner-portable-v$Version"
@@ -44,7 +44,7 @@ $OutRoot = Join-Path $Root "releases"
 $Dest = Join-Path $OutRoot $PortableName
 $ZipPath = Join-Path $OutRoot "$PortableName.zip"
 
-Write-Host "Assembling portable package → $Dest"
+Write-Host "Assembling portable package -> $Dest"
 
 if (Test-Path $Dest) {
   Remove-Item -Recurse -Force $Dest
@@ -52,7 +52,7 @@ if (Test-Path $Dest) {
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 
 # Tauri binary + native deps sitting next to it
-Copy-Item -Force $ExePath $Dest
+Copy-Item -Force $ExePath (Join-Path $Dest $ExeName)
 Get-ChildItem -Path $ReleaseDir -Filter "*.dll" -File -ErrorAction SilentlyContinue |
   ForEach-Object { Copy-Item -Force $_.FullName $Dest }
 foreach ($extra in @("resources", "WebView2Loader.dll")) {
@@ -62,7 +62,7 @@ foreach ($extra in @("resources", "WebView2Loader.dll")) {
   }
 }
 
-# Python runtime sources (API + core). Keep this list tight — no tests / web / tauri.
+# Python runtime sources (API + core). Keep this list tight - no tests / web / tauri.
 $PyFiles = @(
   "aligner_core.py",
   "arrange_auto.py",
@@ -106,15 +106,15 @@ if ($SkipVenv) {
   if (-not (Test-Path (Join-Path $SrcVenv "Scripts\python.exe"))) {
     Write-Error "No .\venv to copy. Omit -SkipVenv to create one inside the portable folder."
   }
-  Write-Host "Copying existing venv (may keep absolute paths in pyvenv.cfg)…"
+  Write-Host "Copying existing venv (may keep absolute paths in pyvenv.cfg)..."
   Copy-Item -Recurse -Force $SrcVenv $DestVenv
 } else {
-  Write-Host "Creating portable venv and installing requirements (this can take a few minutes)…"
+  Write-Host "Creating portable venv and installing requirements (this can take a few minutes)..."
   $PyCmd = $null
   if (Get-Command python -ErrorAction SilentlyContinue) { $PyCmd = "python" }
   elseif (Get-Command py -ErrorAction SilentlyContinue) { $PyCmd = "py" }
   if (-not $PyCmd) {
-    Write-Error "Python not on PATH — needed to create the portable venv."
+    Write-Error "Python not on PATH - needed to create the portable venv."
   }
   & $PyCmd -m venv $DestVenv
   & (Join-Path $DestVenv "Scripts\pip.exe") install -U pip
@@ -134,13 +134,13 @@ start "" "%~dp0$ExeName"
 Set-Content -Path (Join-Path $Dest "Start.bat") -Value $StartBat -Encoding ASCII
 
 $Readme = @"
-Focal Point Aligner — portable Windows build v$Version
+Focal Point Aligner - portable Windows build v$Version
 =====================================================
 
 1. Unzip this folder anywhere (keep the folder together; do not move only the .exe).
 2. Double-click Start.bat  (or "Focal Point Aligner.exe").
 3. First launch may show SmartScreen ("Windows protected your PC"):
-   More info → Run anyway. No code-signing certificate is required.
+   More info -> Run anyway. No code-signing certificate is required.
 4. Video scrub / export needs ffmpeg on your PATH
    (https://ffmpeg.org/download.html or winget install ffmpeg).
 
@@ -159,7 +159,7 @@ Set-Content -Path (Join-Path $Dest "README.txt") -Value $Readme -Encoding UTF8
 if (Test-Path $ZipPath) {
   Remove-Item -Force $ZipPath
 }
-Write-Host "Zipping → $ZipPath"
+Write-Host "Zipping -> $ZipPath"
 Compress-Archive -Path $Dest -DestinationPath $ZipPath -CompressionLevel Optimal
 
 $LatestDir = Join-Path $OutRoot "latest-portable"

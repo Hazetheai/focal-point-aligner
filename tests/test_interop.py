@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -63,6 +64,25 @@ def test_portable_pack_lists_the_new_modules():
     text = (ROOT / "scripts" / "pack_windows_portable.ps1").read_text()
     for name in ("interop_registry.py", "provenance.py", "focal_merge.py", "file_versions.py", "phone_import.py", "package.json"):
         assert f'"{name}"' in text, name
+
+
+def test_windows_scripts_are_plain_text():
+    """Windows PowerShell 5.1 reads a script without a byte order mark in the old code page: the last byte of
+    a long dash is a closing quote there, and the whole script no longer parses."""
+    for path in sorted((ROOT / "scripts").glob("*.ps1")):
+        assert path.read_bytes().isascii(), path.name
+
+
+def test_portable_pack_takes_the_program_the_build_makes():
+    name = re.search(r'^name = "(.+)"', (ROOT / "src-tauri" / "Cargo.toml").read_text(), re.M).group(1)
+    text = (ROOT / "scripts" / "pack_windows_portable.ps1").read_text()
+    assert f'$ExePath = Join-Path $ReleaseDir "{name}.exe"' in text
+    assert "Copy-Item -Force $ExePath (Join-Path $Dest $ExeName)" in text
+
+
+def test_a_build_leaves_cargo_toml_as_checked_out():
+    """Tauri writes it with LF: with CRLF in the checkout every build on Windows left it changed in git."""
+    assert "src-tauri/Cargo.toml text eol=lf" in (ROOT / ".gitattributes").read_text().splitlines()
 
 
 def test_registry_status_flags_updates(dropbox):

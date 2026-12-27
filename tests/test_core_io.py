@@ -1,6 +1,7 @@
 """Core I/O: header-only dims, filename-keyed cache, confirm does not write full-res."""
 
 import json
+import os
 from pathlib import Path
 
 import cv2
@@ -251,7 +252,9 @@ def test_same_name_with_another_ending_is_another_picture(tmp_path):
     # A picture replaced by a newer version is drawn again; a very long name works too.
     cv2.imwrite(str(img_dir / "photo.jpg"), np.full((180, 320, 3), (255, 0, 0), np.uint8))
     assert _colour(core.ensure_thumbnail(0)) == "blue"
-    (img_dir / "photo.png").rename(img_dir / ("n" * 240 + ".png"))
+    # (as long as the system takes it: Windows counts the whole path, up to 259 characters)
+    longest = 259 - len(str(img_dir / ".png")) if os.name == "nt" else 240
+    (img_dir / "photo.png").rename(img_dir / ("n" * min(longest, 240) + ".png"))
     core = _make_core_at(img_dir, tmp_path)
     assert core.ensure_preview(0) and core.preview_path(core.image_files[0]).is_file()
 
