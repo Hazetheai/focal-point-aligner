@@ -129,3 +129,17 @@ def scenarios(script: str) -> list[str]:
 @pytest.mark.parametrize("scenario", scenarios("desktop.mjs"))
 def test_desktop(desktop, scenario):
     drive("desktop.mjs", scenario, desktop["url"], f"http://127.0.0.1:{desktop['api']}")
+
+
+@pytest.fixture(scope="module")
+def media(tmp_path_factory):
+    out = tmp_path_factory.mktemp("media")
+    for i, color in enumerate([(200, 60, 60), (60, 200, 60), (60, 60, 200), (200, 200, 60)], 1):
+        picture(out / f"p{i}.jpg", (600, 400), color)
+    clip(out / "c1.mp4")
+    return out
+
+
+@pytest.mark.parametrize("scenario", scenarios("phone.mjs"))
+def test_phone(web, media, scenario):
+    drive("phone.mjs", scenario, web["url"], str(media))

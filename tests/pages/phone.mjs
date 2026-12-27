@@ -1,0 +1,85 @@
+// The phone app, driven in a browser on a small touch screen: node phone.mjs <scenario> <web url> <media folder>
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { main, openBrowser, sleep } from './driver.mjs'
+
+const [, , , WEB, MEDIA] = process.argv
+
+// window.__full = true: every write to the app's storage fails, as on a phone with no space left.
+const STORAGE = `(() => {
+  const put = IDBObjectStore.prototype.put
+  IDBObjectStore.prototype.put = function (...a) {
+    if (window.__full) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+    return put.apply(this, a)
+  }
+  const open = indexedDB.open.bind(indexedDB)
+  indexedDB.open = (...a) => { const r = open(...a); r.addEventListener('success', () => { window.__db = r.result }); return r }
+})()`
+
+const byLabel = (label) => `[aria-label^="${label}"]`
+
+async function setup() {
+  const p = await openBrowser({ width: 390, height: 844, mobile: true })
+  await p.cmd('Page.addScriptToEvaluateOnNewDocument', { source: STORAGE })
+  await p.go(`${WEB}/phone.html`)
+  await p.has('.bottombar input[type=file]')
+  /** Pick files in the page's hidden file input. */
+  const choose = async (...names) => {
+    const { root } = await p.cmd('DOM.getDocument', {})
+    const { nodeId } = await p.cmd('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]' })
+    await p.cmd('DOM.setFileInputFiles', { nodeId, files: names.map((n) => join(MEDIA, n)) })
+  }
+  const newSet = async (...names) => {
+    await choose(...names)
+    await p.has('.tabbar', 20000)
+    await p.until('!document.querySelector(".progress-scrim")', 'the import')
+    await sleep(500)
+  }
+  const tab = async (label) => { await p.clickText('.tabbar button', label); await sleep(300) }
+  /** What the app keeps in storage: { sets, items }. */
+  const stored = () => p.js(`(async () => {
+    const all = (s) => new Promise((ok, no) => { const r = window.__db.transaction(s).objectStore(s).getAll(); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) })
+    return { sets: await all('sets'), items: await all('items') }
+  })()`)
+  const order = async () => {
+    const { sets, items } = await stored()
+    return sets[0].order.map((id) => items.find((it) => it.id === id)?.name)
+  }
+  const reload = async () => { await p.go(`${WEB}/phone.html`); await p.has('.tabbar, .set-list'); await sleep(500) }
+  const undo = async () => { await p.has('.toast-action'); await p.click('.toast-action'); await sleep(600) }
+  return { p, choose, newSet, tab, stored, order, reload, undo }
+}
+
+const scenarios = {
+  // ---- storage full
+  async full_edit({ p, newSet, stored }) {
+    await newSet('p1.jpg', 'p2.jpg')
+    await p.js('window.__full = true')
+    await p.mouse('.stage', [0.4, 0.45])
+    await p.until(`/not saved|no space|storage/i.test(document.querySelector('.toast')?.textContent || '')`, 'a message that the change is not saved', 4000)
+    await p.js('window.__full = false')
+    await p.click(byLabel('Next photo'))
+    await sleep(800)
+    assert.ok((await stored()).items.find((it) => it.name === 'p1.jpg').focal_x, 'the focal point was never saved, also once there was space again')
+  },
+  async full_leave({ p, newSet }) {
+    await newSet('p1.jpg', 'p2.jpg')
+    await p.js('window.__full = true')
+    await p.mouse('.stage', [0.4, 0.45])
+    await p.click(byLabel('All sets'))
+    await p.until(`/not saved/i.test(document.querySelector('.toast')?.textContent || '')`, 'a message that the change is not saved', 4000)
+    assert.ok(await p.js('!!document.querySelector(".tabbar")'), 'the set closed with the change lost')
+    await p.click(byLabel('All sets'))
+    await p.has('.set-list', 3000)
+  },
+
+  // ---- closed in the middle, Undo
+  async close_after_edit({ p, newSet, stored, reload }) {
+    await newSet('p1.jpg', 'p2.jpg')
+    await p.mouse('.stage', [0.4, 0.45])
+    await reload()
+    assert.ok((await stored()).items.find((it) => it.name === 'p1.jpg').focal_x)
+  },
+}
+
+await main(scenarios, setup)

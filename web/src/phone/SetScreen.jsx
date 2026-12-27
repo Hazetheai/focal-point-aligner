@@ -26,7 +26,8 @@ const TABS = [
 const WEAVE_KEY = 'fpa-phone-weave' // the weave set whose Weave screen is open
 
 export default function SetScreen({ setId, onClose, onOpenSet }) {
-  const s = useSet(setId)
+  const [toast, showToast] = useToast()
+  const s = useSet(setId, useCallback((e) => showToast(`Not saved: ${db.whyNotSaved(e)}`), [showToast]))
   const { set, items, updateSet, updateItem, addItems, removeItems, insertStills, applyWeave, flush } = s
   const [weaving, setWeaving] = useState(() => sessionStorage.getItem(WEAVE_KEY) === setId)
   const [tab, setTab] = useState(() => sessionStorage.getItem('fpa-phone-tab') || 'focal')
@@ -35,7 +36,6 @@ export default function SetScreen({ setId, onClose, onOpenSet }) {
   const [playing, setPlaying] = useState(false)
   const [busy, setBusy] = useState(null)
   const [renaming, setRenaming] = useState(false)
-  const [toast, showToast] = useToast()
   const pick = useRef(null)
 
   useEffect(() => { sessionStorage.setItem('fpa-phone-tab', tab) }, [tab])
@@ -69,10 +69,18 @@ export default function SetScreen({ setId, onClose, onOpenSet }) {
     if (!weaves.length) { newWeave(); return }
     setWeavePick(true)
   }
-  /** Back to all sets; a weave left with nothing in it is not kept. */
+  /**
+   * Back to all sets; a weave left with nothing in it is not kept. When the last changes cannot
+   * be saved the set stays open with a message; asked again, it closes without them.
+   */
+  const unsaved = useRef(false)
   const leave = async () => {
-    await flush()
-    if (emptyWeave(set, order.length)) await db.deleteSet(setId)
+    if (!await flush() && !unsaved.current) {
+      unsaved.current = true
+      showToast('The last changes are not saved: there may be no space left. Tap All sets again to leave without them', { ms: 8000 })
+      return
+    }
+    if (emptyWeave(set, order.length)) await db.deleteSet(setId).catch(() => {})
     onClose()
   }
 

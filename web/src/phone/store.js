@@ -210,9 +210,10 @@ export function withRecalled(set, slot) {
 
 /**
  * Load one set with its items; edits apply at once and are written to storage 400 ms
- * later (and when the app goes to the background).
+ * later (and when the app goes to the background). A change that could not be written stays
+ * in memory, `onSaveError(error)` tells, and the next change or flush tries again.
  */
-export function useSet(id) {
+export function useSet(id, onSaveError) {
   const [state, setState] = useState(null)
   const dirty = useRef({ set: false, items: new Set() })
   const latest = useRef(null)
@@ -239,16 +240,21 @@ export function useSet(id) {
     return () => { alive = false }
   }, [id])
 
+  /** Write what changed; false when it could not be written. */
   const flush = useCallback(async () => {
     const s = latest.current
-    if (!s) return
     const d = dirty.current
-    const ids = [...d.items]
-    const writeSet = d.set
+    if (!s || (!d.set && !d.items.size)) return true
     dirty.current = { set: false, items: new Set() }
-    if (writeSet) await db.putSet({ ...s.set, updated: Date.now() })
-    if (ids.length) await db.putItems(ids.map((i) => s.items.get(i)).filter(Boolean))
-  }, [])
+    try {
+      await db.putChanges(d.set ? { ...s.set, updated: Date.now() } : null, [...d.items].map((i) => s.items.get(i)).filter(Boolean))
+      return true
+    } catch (e) {
+      dirty.current = { set: d.set || dirty.current.set, items: new Set([...d.items, ...dirty.current.items]) }
+      onSaveError?.(e)
+      return false
+    }
+  }, [onSaveError])
 
   useEffect(() => {
     if (!state) return undefined
