@@ -43,7 +43,7 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
   const [videoBg, setVideoBg] = useState('black') // behind Place in videos (no clear there)
   const [pace] = useState(readPace)
   const alive = useRef(true)
-  useEffect(() => () => { alive.current = false }, [])
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
 
   const run = async (label, fn) => {
     setJob({ label, done: 0, total: 0 })

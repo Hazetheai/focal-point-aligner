@@ -305,6 +305,13 @@ h2 { font-size: 13px; font-weight: 600; }
 .action-bar-group { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .action-bar-group.end { justify-content: flex-end; }
 .action-bar-center { display: flex; justify-content: center; min-width: 0; }
+/* Too narrow for one row: the page dots get their own, so the groups never slide over each other. */
+@media (max-width: 1340px) {
+  .action-bar { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--space-1); }
+  .action-bar-center { grid-row: 2; grid-column: 1 / -1; }
+  .action-bar-center:empty { display: none; }
+}
+@media (max-width: 1080px) { .action-bar-group { flex-wrap: wrap; } }
 /* Panels keep their 184px when there is room and shrink (text truncates) when the bar is
    crowded, e.g. Arrange at ~1200px, instead of the groups sliding over each other. */
 .action-bar .image-facts { margin-top: 0; flex: 0 1 auto; min-width: 112px; }

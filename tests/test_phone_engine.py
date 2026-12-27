@@ -149,7 +149,7 @@ const items = [
   { id: 'i2', name: 'b.jpeg', width: 300, height: 400, focal_x: 150, focal_y: 300, framing: 'place', place_x: 0.25, place_y: 0.7, hold_frames: 36 },
   { id: 'i3', name: 'c.png', width: 200, height: 200, hold_frames: 2.4 },
 ];
-const set = { target_width: 640, target_height: 360, order: ['i3', 'i1', 'i2'], current: 1,
+const set = { target_width: 640, target_height: 360, order: ['i3', 'i1', 'i2'], current_id: 'i1',
   arrangements: { original: ['i1', 'i2', 'i3'], '1': ['i3', 'i1', 'i2'] }, arrangement_active: '1',
   arrangement_methods: { '1': 'color' } };
 console.log(JSON.stringify({ focal: f.buildFocalPoints(set, items), sidecar: f.buildMontageSidecar(items),
@@ -161,6 +161,7 @@ console.log(JSON.stringify({ focal: f.buildFocalPoints(set, items), sidecar: f.b
                                   "target_width": 640, "target_height": 360})
     names = [p.name for p in core.image_files]
     assert names == ["c.png", "a.jpeg", "b.jpeg"]
+    assert data["focal"]["current_idx"] == core.current_idx == 1  # the picture open on the phone
     a, b = names.index("a.jpeg"), names.index("b.jpeg")
     assert core.focal_points[a] == pytest.approx((100, 80))
     assert core.crop_scales[a] == pytest.approx(0.8)

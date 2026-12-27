@@ -13,14 +13,16 @@ const standalone = () => window.matchMedia('(display-mode: standalone)').matches
 
 export default function PhoneApp() {
   const [openId, setOpenId] = useState(() => sessionStorage.getItem('fpa-phone-open') || null)
-  const open = useCallback((id) => {
+  const [note, setNote] = useState(null) // said once the set is open (pictures that could not be added)
+  const open = useCallback((id, text = null) => {
     setOpenId(id)
+    setNote(text)
     if (id) sessionStorage.setItem('fpa-phone-open', id)
     else sessionStorage.removeItem('fpa-phone-open')
   }, [])
   return (
     <>
-      {openId ? <SetScreen key={openId} setId={openId} onClose={() => open(null)} onOpenSet={open} /> : <Home onOpen={open} />}
+      {openId ? <SetScreen key={openId} setId={openId} onClose={() => open(null)} onOpenSet={open} note={note} /> : <Home onOpen={open} />}
       <HelpLayer />
     </>
   )
@@ -61,25 +63,40 @@ function Home({ onOpen }) {
     setSets(list)
     setStats(out)
   }, [])
+  /** Run a change to the sets; one that fails says why and never leaves the progress box up. */
+  const attempt = useCallback(async (what, fn) => {
+    try {
+      await fn()
+    } catch (e) {
+      setBusy(null)
+      showToast(`${what}: ${db.whyNotSaved(e)}`)
+    }
+  }, [showToast])
   useEffect(() => {
     let alive = true
-    Promise.resolve().then(() => alive && load())
+    Promise.resolve().then(() => alive && attempt('Your sets could not be read', load))
     return () => { alive = false }
-  }, [load])
+  }, [load, attempt])
 
-  const create = async (files) => {
+  const create = (files) => attempt('The set was not made', async () => {
     if (!files.length) return
     const set = newSet(defaultSetName())
     await db.putSet(set)
     if (standalone()) db.persistStorage()
     setBusy({ label: 'Adding photos and clips', done: 0, total: files.length })
     const { added, failed } = await importFiles(set.id, files, [], (done, total) => setBusy({ label: 'Adding photos and clips', done, total }))
+    const note = failed.length ? `${failed.length} could not be added: ${failed[0]}` : null
+    if (!added.length) {
+      await db.deleteSet(set.id)
+      setBusy(null)
+      showToast(note)
+      return
+    }
     const ids = added.map((it) => it.id)
     await db.putSet({ ...set, order: ids, arrangements: { original: ids }, current_id: ids[0] ?? null, updated: Date.now() })
     setBusy(null)
-    if (failed.length) showToast(`${failed.length} could not be added: ${failed[0]}`)
-    onOpen(set.id)
-  }
+    onOpen(set.id, note)
+  })
 
   const remove = async (set) => {
     const weaves = weavesOf(sets, set.id).length
@@ -87,30 +104,29 @@ function Home({ onOpen }) {
     // eslint-disable-next-line no-alert
     if (!window.confirm(`Delete "${set.name}" and its ${stats[set.id]?.count ?? ''} pictures from this app?${keep} Your Photos library is not touched.`)) return
     setMenu(null)
-    await db.deleteSet(set.id)
-    load()
+    await attempt('The set was not deleted', async () => { await db.deleteSet(set.id); await load() })
   }
-  const rename = async (set, name) => {
+  const rename = (set, name) => attempt('The name was not saved', async () => {
     const v = name.trim()
     if (!v || v === set.name) return
     await db.putSet({ ...((await db.getSet(set.id)) || set), name: v })
-    load()
-  }
-  const copy = async (set) => {
+    await load()
+  })
+  const copy = (set) => attempt('The set was not copied', async () => {
     setMenu(null)
     setBusy({ label: 'Copying the set' })
     const made = await copySet(set.id, copyName(set.name, sets))
     setBusy(null)
     showToast(`Copied as "${made.name}": its pictures share the same files, so the copy takes almost no space`)
-    load()
-  }
-  const archive = async (set, on) => {
+    await load()
+  })
+  const archive = (set, on) => attempt('That was not saved', async () => {
     setMenu(null)
     const cur = (await db.getSet(set.id)) || set // read again: a rename just before must not be undone
     await db.putSet({ ...cur, archived: on })
     showToast(on ? `"${set.name}" is in the archive, at the bottom of the list` : `"${set.name}" is back in the list`)
-    load()
-  }
+    await load()
+  })
 
   // Sets in the list, each followed by its weaves (indented); a weave whose set is gone, or
   // in the other list, stands on its own and says where it came from.

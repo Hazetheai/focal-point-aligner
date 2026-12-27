@@ -19,14 +19,28 @@ function open() {
       if (!db.objectStoreNames.contains('files')) db.createObjectStore('files')
       if (!db.objectStoreNames.contains('thumbs')) db.createObjectStore('thumbs')
     }
-    req.onsuccess = () => resolve(req.result)
+    req.onsuccess = () => {
+      req.result.onclose = () => { dbPromise = null }
+      resolve(req.result)
+    }
     req.onerror = () => { dbPromise = null; reject(req.error) }
   })
   return dbPromise
 }
 
+/** One transaction. iOS can drop the connection while the app is in the background: then once more on a new one. */
 async function tx(stores, mode, fn) {
   const db = await open()
+  try {
+    return await run(db, stores, mode, fn)
+  } catch (e) {
+    if (e?.name !== 'InvalidStateError' && e?.name !== 'UnknownError') throw e
+    dbPromise = null
+    return run(await open(), stores, mode, fn)
+  }
+}
+
+function run(db, stores, mode, fn) {
   return new Promise((resolve, reject) => {
     const t = db.transaction(stores, mode)
     let result
@@ -46,8 +60,17 @@ export const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.no
 export const listSets = () => tx('sets', 'readonly', (s) => req(s.getAll()))
 export const getSet = (id) => tx('sets', 'readonly', (s) => req(s.get(id)))
 export const putSet = (set) => tx('sets', 'readwrite', (s) => req(s.put(set)))
-export const listItems = (setId) => tx('items', 'readonly', (s) => req(s.index('set_id').getAll(setId)))
-export const putItems = (items) => tx('items', 'readwrite', (s) => Promise.all(items.map((it) => req(s.put(it)))))
+/** Every item of a set, also the ones taken out of it whose file is still to be deleted (`gone`: when). */
+export const listAllItems = (setId) => tx('items', 'readonly', (s) => req(s.index('set_id').getAll(setId)))
+export const listItems = async (setId) => (await listAllItems(setId)).filter((it) => !it.gone)
+/** A set (or null) and changed items, in one transaction: when the app is closed, both are kept or neither. */
+export const putChanges = (set, items) => tx(['sets', 'items'], 'readwrite', (s, i) => {
+  const all = [set ? req(s.put(set)) : null, ...items.map((it) => req(i.put(it)))]
+  s.transaction.commit?.() // now, not after the answers: a page being closed never gets those
+  return Promise.all(all)
+})
+/** Why a write failed, in words for a message. */
+export const whyNotSaved = (e) => (e?.name === 'QuotaExceededError' ? 'there is no space left on this phone' : e?.message || String(e))
 /** Where an item's bytes are: its own id, or the item it shares them with (a weave's picks). */
 export const fileKey = (item) => (typeof item === 'string' ? item : item.file_id || item.id)
 /** The original bytes of an item (or of an id). */
@@ -79,7 +102,7 @@ export const deleteItems = (ids) => tx(['items', 'files', 'thumbs'], 'readwrite'
 })
 
 export async function deleteSet(id) {
-  const items = await listItems(id)
+  const items = await listAllItems(id)
   await deleteItems(items.map((it) => it.id))
   await tx('sets', 'readwrite', (s) => req(s.delete(id)))
 }

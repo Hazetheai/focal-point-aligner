@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   DndContext,
   PointerSensor,
@@ -1157,9 +1157,15 @@ function originalStageSrc(img) {
 }
 
 function VideoScrubber({
-  img, onSession, onLocalWork, onError, pending, onSelectKeyframe,
+  img, onSession, onLocalWork, onError, pending, onSelectKeyframe, onLeaveFrame,
 }) {
   const trackRef = useRef(null)
+  const leavingFrame = useRef(null)
+  /** Moving the playhead: a zoom or centring not saved yet is written to its own frame first. */
+  const leaveFrame = () => {
+    leavingFrame.current = onLeaveFrame?.()
+    return leavingFrame.current
+  }
   const dragRef = useRef(null)
   const [busy, setBusy] = useState(false)
   const [activeHandle, setActiveHandle] = useState('in')
@@ -1241,6 +1247,7 @@ function VideoScrubber({
     e.stopPropagation()
     setActiveHandle(which)
     setKfMenu(null)
+    leaveFrame()
     e.currentTarget.setPointerCapture?.(e.pointerId)
     const startX = e.clientX
     applyDrag(which, e.clientX)
@@ -1310,6 +1317,7 @@ function VideoScrubber({
   }
 
   async function flushLocalRangeIfNeeded() {
+    await leavingFrame.current
     const li = localRef.current.in
     const lo = localRef.current.out
     if ((img.in_frame ?? 0) === li && (img.out_frame ?? maxFrame) === lo) return null
@@ -1378,6 +1386,7 @@ function VideoScrubber({
       return
     }
     const wf = Math.max(inF, Math.min(outF, f))
+    await leaveFrame()
     onLocalWork?.(wf)
     try {
       const next = await api.videoRange({ index: img.id, work_frame: wf })
@@ -1391,6 +1400,7 @@ function VideoScrubber({
     if (busy) return
     e.preventDefault()
     e.stopPropagation()
+    leaveFrame()
     setDraggingKf(frame)
     dragRef.current = { kf: true, kfFrom: frame, kfTo: frame }
     e.currentTarget.setPointerCapture?.(e.pointerId)
@@ -1401,6 +1411,7 @@ function VideoScrubber({
     e.stopPropagation()
     if (draggingKf != null) return
     setKfMenu({ frame, leftPct: pctFor(frame) })
+    await leaveFrame()
     // Seek first (drops stale pending), then load this keyframe's focal.
     onLocalWork?.(frame)
     const localKf = (img.keyframes || []).find((k) => Number(k.frame) === frame)
@@ -1793,6 +1804,7 @@ function FocalStage({
         ...base,
         index: img.id,
         autoCenter: false,
+        saved: false,
         cropScale: isPlace(img)
           ? clampPlaceScale((base.cropScale ?? DEFAULT_CROP_SCALE) * (e.deltaY < 0 ? 1 / 1.08 : 1.08))
           : nudgeCropScale(base.cropScale ?? DEFAULT_CROP_SCALE, e.deltaY),
@@ -1989,11 +2001,17 @@ function FocalStage({
   )
 }
 
+let previewSize = null // the frame's last size: the next picture starts with it, so nothing jumps while it loads
+function sizePreview(canvas, stage, w, h) {
+  previewSize = [w, h]
+  for (const el of [canvas, stage]) { el.style.width = `${w}px`; el.style.height = `${h}px` }
+}
+
 function PreviewStage({
   session, onCommit, onSession, onError, showGrid, draftFlushRef,
   maskImage, showMask, maskInvert, maskHalfOpacity, maskFit,
   wrapNav, setWrapNav, compareApiRef,
-  neighborLayout = 'off', neighborShare = 1, setNeighborShare, onGo,
+  neighborLayout = 'off', neighborShare = 1, setNeighborShare, onGo, onHold, holdFlushRef,
 }) {
   const viewportRef = useRef(null)
   const stageRef = useRef(null)
@@ -2003,6 +2021,9 @@ function PreviewStage({
   const drawLatest = useRef(() => {})
   const loadGenRef = useRef(0)
   const viewRef = useRef({ x: 0, y: 0, cropScale: 1, flipH: false, flipV: false })
+  useLayoutEffect(() => {
+    if (previewSize && canvasRef.current && stageRef.current) sizePreview(canvasRef.current, stageRef.current, ...previewSize)
+  }, [])
   const img = session.images[session.current_idx]
   const prevImg = session.images[session.current_idx - 1]
   const nextImg = session.images[session.current_idx + 1]
@@ -2108,10 +2129,7 @@ function PreviewStage({
     const dh = Math.max(1, Math.round(target.h * fit))
     canvas.width = dw
     canvas.height = dh
-    canvas.style.width = `${dw}px`
-    canvas.style.height = `${dh}px`
-    stage.style.width = `${dw}px`
-    stage.style.height = `${dh}px`
+    sizePreview(canvas, stage, dw, dh)
     const w = image.naturalWidth
     const h = image.naturalHeight
     let vx = viewRef.current.x
@@ -2248,6 +2266,7 @@ function PreviewStage({
     if (!isVideo || playing) return false
     const kf = (img.keyframes || []).find((k) => Number(k.frame) === Number(frame))
     if (!kf) return false
+    if (dirty && !(await commit())) return false // this keyframe's framing first
     setSelectedKfFrame(kf.frame)
     setDraft((d) => ({
       ...d,
@@ -2318,7 +2337,7 @@ function PreviewStage({
     : {}
 
   async function commit() {
-    if (!img || !dirty || committing) return
+    if (!img || !dirty || committing) return false
     setCommitting(true)
     try {
       await onCommit({
@@ -2332,8 +2351,10 @@ function PreviewStage({
         ...placeFields,
       })
       setCompare(false)
+      return true
     } catch (err) {
       onError?.(err.message || String(err))
+      return false
     } finally {
       setCommitting(false)
     }
@@ -2369,8 +2390,7 @@ function PreviewStage({
       },
       commit: () => {
         if (!dirty || compare || committing) return false
-        commitRef.current?.()
-        return true
+        return commitRef.current?.()
       },
       stepNeighbor: (delta) => {
         stepNeighborRef.current?.(delta)
@@ -2381,10 +2401,7 @@ function PreviewStage({
         setFocalPulse((n) => n + 1)
         return true
       },
-      togglePlay: () => {
-        togglePlayRef.current?.()
-        return true
-      },
+      togglePlay: () => togglePlayRef.current?.(),
       selectKeyframe: (frame) => selectKeyframeRef.current?.(frame),
       playing,
       isVideo,
@@ -2464,10 +2481,7 @@ function PreviewStage({
     const dh = Math.max(1, Math.round(target.h * fit))
     canvas.width = dw
     canvas.height = dh
-    canvas.style.width = `${dw}px`
-    canvas.style.height = `${dh}px`
-    stage.style.width = `${dw}px`
-    stage.style.height = `${dh}px`
+    sizePreview(canvas, stage, dw, dh)
     const w = image.naturalWidth
     const h = image.naturalHeight
     if (view.framing === 'place') {
@@ -2931,13 +2945,8 @@ function PreviewStage({
             <HoldControl
               key={img.filename}
               frames={img.hold_frames}
-              onChange={((index) => async (frames) => {
-                try {
-                  onSession(await api.setFraming(frames == null ? { index, clear_hold: true } : { index, hold_frames: frames }))
-                } catch (e) {
-                  onError?.(e.message || String(e))
-                }
-              })(session.current_idx)}
+              flushRef={holdFlushRef}
+              onChange={((name) => (frames) => onHold(name, frames))(img.filename)}
             />
           )}
           {isVideo && (
@@ -3389,6 +3398,10 @@ function ArrangeTagsPanel({ tagState, files, open, setOpen, rootRef }) {
   )
 }
 
+const KEY_WAIT_MS = 2000
+const NO_ANSWER_MS = 10000
+const noAnswer = () => new Promise((_, no) => { setTimeout(() => no(new Error('the engine does not answer')), NO_ANSWER_MS) })
+
 export default function Aligner({ session, setSession, batchMode, onFinished, theme = 'dark', onToggleTheme, onOpenHelp }) {
   const [tab, setTab] = useState('original')
   const [pending, setPending] = useState(null)
@@ -3404,7 +3417,13 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   const [exportError, setExportError] = useState('')
   // Where this export goes; starts at the working directory's mode each time the dialog opens.
   const [exportMode, setExportMode] = useState(session.export_mode || 'copy')
-  function openExport() {
+  async function openExport() {
+    try {
+      await flushPending() // the picture being worked on exports as it looks now
+    } catch (err) {
+      setError(err.message)
+      return
+    }
     setExportMode(session.export_mode || 'copy')
     setExportOpen(true)
   }
@@ -3459,6 +3478,12 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   const discarding = useRef(false)
   const pendingRef = useRef(null)
   const previewDraftRef = useRef(null)
+  const holdFlushRef = useRef(null)
+  const sessionRef = useRef(session)
+  sessionRef.current = session
+  const leaving = useRef(false)
+  const notSaved = useRef(undefined) // the edit that could not be saved when leaving (null: a length)
+  const dropping = useRef(false) // X, Del or Reset is on its way: closing the page must not save the edit it drops
   colsRef.current = cols
   pendingRef.current = pending
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }))
@@ -3581,15 +3606,13 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     previewDraftRef.current = null
   }
 
-  /** Persist pending Original / Preview crop changes for the current image before leaving it. */
-  const flushPending = async () => {
-    const p = pendingRef.current || previewDraftRef.current
-    if (!p) return null
+  /** What POST /focal gets for an edit of the current picture. */
+  const focalBody = (p) => {
     const img = session.images[session.current_idx]
     const kfFrame = p.keyframeFrame != null
       ? p.keyframeFrame
       : (img?.media_kind === 'video' ? (img.work_frame ?? undefined) : undefined)
-    const next = await api.setFocal({
+    return {
       x: p.x,
       y: p.y,
       auto_center: Boolean(p.autoCenter),
@@ -3598,7 +3621,39 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       flip_v: p.flipV != null ? Boolean(p.flipV) : undefined,
       index: session.current_idx,
       keyframe_frame: kfFrame,
-    })
+    }
+  }
+
+  /** Run a request that throws the edit in progress away. */
+  const drop = async (request) => {
+    dropping.current = true
+    try { return await request() } finally { dropping.current = false }
+  }
+
+  // Closing or reloading the page: the request outlives it.
+  const onPageHide = useRef(null)
+  onPageHide.current = () => {
+    if (dropping.current) return
+    const p = pendingRef.current || previewDraftRef.current
+    if (p && !p.saved) api.setFocal(focalBody(p), { keepalive: true }).catch(() => {})
+  }
+  useEffect(() => {
+    const away = () => onPageHide.current()
+    window.addEventListener('pagehide', away)
+    return () => window.removeEventListener('pagehide', away)
+  }, [])
+
+  /** Persist pending Original / Preview crop changes for the current image before leaving it. */
+  const flushPending = async () => {
+    const p = pendingRef.current || previewDraftRef.current // read first: a drag may drop it while waiting
+    await holdFlushRef.current?.()
+    if (!p) return null
+    if (p.saved) { // a clip's keyframe as it is stored: nothing to write
+      setPending(null)
+      pendingRef.current = null
+      return null
+    }
+    const next = await api.setFocal(focalBody(p))
     setPending(null)
     pendingRef.current = null
     previewDraftRef.current = null
@@ -3606,7 +3661,46 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     return next
   }
 
-  const savePending = async () => flushPending()
+  /** A picture's own length, by set and name: it is saved a moment later, when its place may be another's. */
+  const saveHold = async (folder, name, frames) => {
+    const { input_folder: here, images } = sessionRef.current
+    const index = here === folder ? images.findIndex((im) => im.filename === name) : -1
+    if (index < 0) return
+    try {
+      setSession(await api.setFraming(frames == null ? { index, clear_hold: true } : { index, hold_frames: frames }))
+    } catch (err) {
+      setError(err.message)
+      throw err
+    }
+  }
+
+  /** Done, Esc: save the edit in progress, then leave. If that fails, stay; a second time leaves without it. */
+  const leave = async ({ save = true } = {}) => {
+    if (leaving.current) return
+    leaving.current = true
+    keyQueue.current = [] // typed for the set being left, not for the next one
+    try {
+      if (save) {
+        const edit = pendingRef.current || previewDraftRef.current
+        try {
+          await Promise.race([flushPending(), noAnswer()])
+        } catch (err) {
+          if (notSaved.current !== edit) {
+            notSaved.current = edit
+            setError(`Your last change could not be saved (${err.message}). Leave again to go without it.`)
+            return
+          }
+        }
+      }
+      notSaved.current = undefined
+      setPending(null)
+      pendingRef.current = null
+      previewDraftRef.current = null
+      await onFinished()
+    } finally {
+      leaving.current = false
+    }
+  }
 
   const switchTab = async (nextTab) => {
     if (nextTab === tab) return
@@ -3645,8 +3739,10 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     // Drain progress events slowly so the float stays readable.
     const PROGRESS_DWELL_MS = 110
     let progressChain = Promise.resolve()
+    let finished = false // the new order is in: show it at once, whatever progress is left to tell
     const enqueueProgress = (fn) => {
       progressChain = progressChain.then(async () => {
+        if (finished) return
         fn()
         await new Promise((r) => window.setTimeout(r, PROGRESS_DWELL_MS))
       })
@@ -3671,7 +3767,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           setError(ev.error || 'AutoArrange failed')
         }
       })
-      await progressChain
+      finished = true
       if (!next || next.phase === 'error' || next.error) {
         throw new Error(next?.error || 'AutoArrange failed')
       }
@@ -3686,6 +3782,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       window.setTimeout(() => setArrangeStatus((s) => (s.startsWith('Saved') || s.startsWith('Done') ? '' : s)), 2800)
     } catch (err) {
       setError(err.message)
+      finished = true
       setArrangeStatus('')
       setArrangeProgress(null)
     } finally {
@@ -3849,6 +3946,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       autoCenter: Boolean(pt.autoCenter),
       index: img.id,
       keyframeFrame: kfFrame,
+      saved: true,
     })
     return next
   }
@@ -3876,8 +3974,9 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     if (discarding.current) return
     discarding.current = true
     try {
-      const next = await api.discard(session.current_idx)
-      if (next.empty) onFinished()
+      await holdFlushRef.current?.().catch(() => {}) // it goes by position: not after another picture took this one's
+      const next = await drop(() => api.discard(session.current_idx))
+      if (next.empty) await leave({ save: false })
       else apply(next)
     } finally {
       discarding.current = false
@@ -3918,6 +4017,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     setStillsUndo(null)
     if (!u) return
     try {
+      await flushPending()
       apply(await api.videoStillsUndo(u.token))
     } catch (err) {
       setError(err.message)
@@ -3958,7 +4058,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           e.preventDefault()
           const api = previewCompareRef.current
           if (!session.images[session.current_idx]?.focal) api?.nudgeNeedFocal?.()
-          else api?.commit?.()
+          else await api?.commit?.()
           return
         }
         e.preventDefault()
@@ -3967,7 +4067,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       } else if (k === ' ') {
         e.preventDefault()
         if (tab === 'preview') {
-          previewCompareRef.current?.togglePlay?.()
+          await previewCompareRef.current?.togglePlay?.()
           return
         }
         await step(1)
@@ -3991,10 +4091,11 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           }
           return
         }
-        apply(await api.clearFocal(session.current_idx))
+        apply(await drop(() => api.clearFocal(session.current_idx)))
       } else if (k === 'p' || k === 'P') await switchTab(tab === 'preview' ? 'original' : 'preview')
       else if (k === 'o' || k === 'O') {
         const mode = session.alignment_mode === 'portrait' ? 'landscape' : 'portrait'
+        await flushPending()
         apply(await api.setMode(mode))
       } else if (k === 'a' || k === 'A') await switchTab(tab === 'arrange' ? 'original' : 'arrange')
       else if (k === 'h' || k === 'H') {
@@ -4020,7 +4121,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       } else if (k === 'i' || k === 'I') {
         e.preventDefault()
         if (maskImage) setShowMask((v) => !v)
-      }       else if (k === 'e' || k === 'E') openExport()
+      }       else if (k === 'e' || k === 'E') await openExport()
       else if (k === 'c' || k === 'C') {
         e.preventDefault()
         if (tab === 'preview') {
@@ -4031,23 +4132,63 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       } else if (/^[0-6]$/.test(k)) {
         e.preventDefault()
         await recallSlot(k === '0' ? 'original' : k)
-      } else if (k === 'Escape') onFinished()
+      } else if (k === 'Escape') await leave()
     } catch (err) {
+      keyQueue.current = [] // the keys typed after it were meant for a picture never reached
       setError(err.message)
     }
   }, [session, pending, tab, exportOpen, playerOpen, resetOpen, resetting, clearSlotOpen, clearingSlot, onFinished, setShowGrid, maskImage, previewWrap])
 
+  // One key at a time: a key pressed while the last one is still saving waits, and then acts on
+  // the picture shown by then (Enter Enter saved the same picture twice and skipped one). When the
+  // engine is stuck, keys pressed after KEY_WAIT_MS are dropped (X pressed again out of impatience
+  // is not meant for the next picture), and after NO_ANSWER_MS the keyboard stops waiting for it.
+  const onKeyRef = useRef(onKey)
+  onKeyRef.current = onKey
+  const keyQueue = useRef([])
+  const keyBusy = useRef(false)
+  const [keysDone, setKeysDone] = useState(0)
+  const keyRun = useRef({ since: 0 })
+  const runKey = useCallback((e) => {
+    const run = { since: performance.now() }
+    keyRun.current = run
+    keyBusy.current = true
+    const stuck = setTimeout(() => {
+      keyRun.current = {}
+      keyQueue.current = []
+      keyBusy.current = false
+      setError('The engine has not answered for 10 seconds.')
+    }, NO_ANSWER_MS)
+    onKeyRef.current(e).finally(() => {
+      clearTimeout(stuck)
+      if (keyRun.current === run) setKeysDone((n) => n + 1)
+    })
+  }, [])
+  useEffect(() => { // runs once the page shows what the last key did
+    const next = keyQueue.current.shift()
+    if (next) runKey(next)
+    else keyBusy.current = false
+  }, [keysDone, runKey])
   useEffect(() => {
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onKey])
+    const onKeyDown = (e) => {
+      if (e.metaKey || e.ctrlKey) return // the browser's and the system's own (Cmd+R, Ctrl+A…)
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName)) { onKeyRef.current(e); return }
+      if (!['original', 'preview', 'arrange'].some((t) => hotkeyAllowed(t, e.key))) return
+      if (!keyBusy.current) { runKey(e); return }
+      e.preventDefault()
+      if (e.repeat || leaving.current || e.timeStamp - keyRun.current.since > KEY_WAIT_MS) return
+      keyQueue.current.push(e)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [runKey])
 
   async function confirmReset() {
     if (resetting) return
     setResetting(true)
     setError('')
     try {
-      apply(await api.reset())
+      apply(await drop(() => api.reset()))
       setResetOpen(false)
     } catch (err) {
       setError(err.message)
@@ -4213,7 +4354,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     setExportDone(false)
     setProgress(null)
     setExportError('')
-    onFinished()
+    leave()
   }
 
   return (
@@ -4278,7 +4419,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             title={batchMode ? 'Done — next folder (Esc)' : 'Done — back to opener (Esc)'}
             label="Done"
             data-tour="done"
-            onClick={onFinished}
+            onClick={() => leave()}
           />
         </div>
       </header>
@@ -4582,9 +4723,11 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
                   autoCenter: false,
                   index: img.id,
                   keyframeFrame: Number(kf.frame),
+                  saved: true,
                 })
               }}
               onSession={(next) => setSession(next)}
+              onLeaveFrame={() => flushPending().catch((err) => setError(err.message))}
               onLocalWork={(wf) => {
                 setPending((prev) => {
                   if (!prev || prev.index !== img.id) return prev
@@ -4607,12 +4750,15 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
 
       {tab === 'preview' && img && (
         <PreviewStage
+          key={`${session.input_folder}/${img.filename}`} // a draft belongs to one picture, not to a position
           session={session}
           onCommit={commitPreview}
           onSession={(next) => setSession(next)}
           onError={(msg) => setError(msg)}
           showGrid={showGrid}
           draftFlushRef={previewDraftRef}
+          holdFlushRef={holdFlushRef}
+          onHold={(name, frames) => saveHold(session.input_folder, name, frames)}
           maskImage={maskImage}
           showMask={showMask}
           maskInvert={maskInvert}
@@ -4761,7 +4907,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
                       try {
                         await flushPending()
                         const next = await api.discard(id)
-                        if (next.empty) onFinished()
+                        if (next.empty) await leave({ save: false })
                         else apply(next)
                       } catch (err) {
                         setError(err.message)
@@ -4806,11 +4952,11 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             kbd="Del"
             label={img?.media_kind === 'video' ? 'Clear KFs' : 'Clear'}
             danger
-            onClick={async () => { try { apply(await api.clearFocal(session.current_idx)) } catch (err) { setError(err.message) } }}
+            onClick={async () => { try { apply(await drop(() => api.clearFocal(session.current_idx))) } catch (err) { setError(err.message) } }}
           />
         )}
         <Hotkey kbd="P" label="Preview" onClick={() => switchTab(tab === 'preview' ? 'original' : 'preview')} />
-        <Hotkey kbd="O" label="Orient" onClick={async () => { try { apply(await api.setMode(session.alignment_mode === 'portrait' ? 'landscape' : 'portrait')) } catch (err) { setError(err.message) } }} />
+        <Hotkey kbd="O" label="Orient" onClick={async () => { try { await flushPending(); apply(await api.setMode(session.alignment_mode === 'portrait' ? 'landscape' : 'portrait')) } catch (err) { setError(err.message) } }} />
         <Hotkey kbd="A" label="Arrange" onClick={() => switchTab(tab === 'arrange' ? 'original' : 'arrange')} />
         {tab === 'original' && (
           <>
@@ -4878,7 +5024,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
         )}
         <Hotkey kbd="R" label="Reset" danger onClick={() => setResetOpen(true)} />
         <Hotkey kbd="E" label="Export" onClick={openExport} />
-        <Hotkey kbd="Esc" label={batchMode ? 'Next folder' : 'Opener'} onClick={onFinished} />
+        <Hotkey kbd="Esc" label={batchMode ? 'Next folder' : 'Opener'} onClick={() => leave()} />
       </div>
       </footer>
 

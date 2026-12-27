@@ -201,6 +201,29 @@ export function withStills(set, clipId, stillIds, groups, keepClip) {
   return { ...next, current_id: stillIds[0] ?? next.current_id }
 }
 
+/**
+ * Undo what turned `before` into `after`: `back` returns and `out` leaves. Changes made since
+ * stay; when the order changed too, what returns goes behind the picture it used to follow.
+ */
+export function undone(cur, before, after, back, out = []) {
+  const shape = (s) => JSON.stringify([s.arrangement_active, s.arrangements])
+  if (shape(cur) === shape(after)) {
+    const { arrangements, arrangement_active, arrangement_methods, arrangement_modified, arrangement_reversed, order, current_id } = before
+    return { ...cur, arrangements, arrangement_active, arrangement_methods, arrangement_modified, arrangement_reversed, order, current_id }
+  }
+  const arrangements = Object.fromEntries(Object.entries(cur.arrangements).map(([k, v]) => {
+    const list = v.filter((id) => !out.includes(id))
+    const was = before.arrangements[k] || before.order
+    for (const id of back) {
+      const prev = was.slice(0, Math.max(0, was.indexOf(id))).reverse().find((x) => list.includes(x))
+      list.splice(prev ? list.indexOf(prev) + 1 : 0, 0, id)
+    }
+    return [k, list]
+  }))
+  const order = arrangements[cur.arrangement_active]
+  return { ...cur, arrangements, order, current_id: back[0] ?? (order.includes(cur.current_id) ? cur.current_id : order[0] ?? null) }
+}
+
 export function withRecalled(set, slot) {
   if (!set.arrangements[slot]) return set
   return { ...set, arrangement_active: slot, order: set.arrangements[slot] }
@@ -208,20 +231,30 @@ export function withRecalled(set, slot) {
 
 // ------------------------------------------------------------------ live set state
 
+const UNDO_MS = 60000 // longer than Undo is ever offered
+
 /**
  * Load one set with its items; edits apply at once and are written to storage 400 ms
- * later (and when the app goes to the background).
+ * later (and when the app goes to the background). A change that could not be written stays
+ * in memory, `onSaveError(error)` tells, and the next change or flush tries again.
+ * An item taken out is written with the time it went (`gone`) until its file is deleted, after
+ * the Undo time; when the app is closed before that, at a later start. The mark is on the item,
+ * not on the set: Undo in one tab holds, whatever another tab writes for the set.
  */
-export function useSet(id) {
+export function useSet(id, onSaveError) {
   const [state, setState] = useState(null)
   const dirty = useRef({ set: false, items: new Set() })
+  const gone = useRef(new Map()) // id -> the item taken out, with its mark
   const latest = useRef(null)
   useLayoutEffect(() => { latest.current = state })
 
   useEffect(() => {
     let alive = true
-    Promise.all([db.getSet(id), db.listItems(id)]).then(([set, items]) => {
+    Promise.all([db.getSet(id), db.listAllItems(id)]).then(([set, all]) => {
       if (!alive || !set) return
+      const left = all.filter((it) => it.gone && Date.now() - it.gone > UNDO_MS).map((it) => it.id)
+      if (left.length) db.deleteItems(left).catch(() => {})
+      const items = all.filter((it) => !it.gone).sort((a, b) => (a.added || 0) - (b.added || 0))
       const map = new Map(items.map((it) => [it.id, it]))
       // Repair: every arrangement lists exactly the set's items (a weave's master clips stay out).
       const known = new Set(items.filter((it) => !it.weave_master).map((it) => it.id))
@@ -239,16 +272,21 @@ export function useSet(id) {
     return () => { alive = false }
   }, [id])
 
+  /** Write what changed; false when it could not be written. */
   const flush = useCallback(async () => {
     const s = latest.current
-    if (!s) return
     const d = dirty.current
-    const ids = [...d.items]
-    const writeSet = d.set
+    if (!s || (!d.set && !d.items.size)) return true
     dirty.current = { set: false, items: new Set() }
-    if (writeSet) await db.putSet({ ...s.set, updated: Date.now() })
-    if (ids.length) await db.putItems(ids.map((i) => s.items.get(i)).filter(Boolean))
-  }, [])
+    try {
+      await db.putChanges(d.set ? { ...s.set, updated: Date.now() } : null, [...d.items].map((i) => s.items.get(i) || gone.current.get(i)).filter(Boolean))
+      return true
+    } catch (e) {
+      dirty.current = { set: d.set || dirty.current.set, items: new Set([...d.items, ...dirty.current.items]) }
+      onSaveError?.(e)
+      return false
+    }
+  }, [onSaveError])
 
   useEffect(() => {
     if (!state) return undefined
@@ -295,13 +333,26 @@ export function useSet(id) {
     })
   }, [])
 
+  const takeOut = (list) => {
+    for (const it of list) { gone.current.set(it.id, { ...it, gone: Date.now() }); dirty.current.items.add(it.id) }
+  }
+  const putBack = (list) => {
+    for (const it of list) { gone.current.delete(it.id); dirty.current.items.add(it.id) }
+  }
+  const deleteFiles = (ids) => {
+    for (const id of ids) gone.current.delete(id)
+    return db.deleteItems(ids)
+  }
+
   /** Remove from the set now; the files are deleted when `commit` runs (after Undo time). */
   const removeItems = useCallback((ids) => {
     const s = latest.current
     if (!s) return null
     const removed = ids.map((i) => s.items.get(i)).filter(Boolean)
     const before = s.set
+    const after = withRemoved(before, ids)
     dirty.current.set = true
+    takeOut(removed)
     setState((cur) => {
       const items = new Map(cur.items)
       for (const i of ids) items.delete(i)
@@ -310,13 +361,14 @@ export function useSet(id) {
     return {
       undo: () => {
         dirty.current.set = true
+        putBack(removed)
         setState((cur) => {
           const items = new Map(cur.items)
           for (const it of removed) items.set(it.id, it)
-          return { set: { ...before, name: cur.set.name, target_width: cur.set.target_width, target_height: cur.set.target_height }, items }
+          return { set: undone(cur.set, before, after, removed.map((it) => it.id)), items }
         })
       },
-      commit: () => db.deleteItems(ids),
+      commit: () => deleteFiles(ids),
     }
   }, [])
 
@@ -327,25 +379,30 @@ export function useSet(id) {
     const before = s.set
     const clip = s.items.get(clipId)
     const ids = stills.map((it) => it.id)
+    const out = clip && !keepClip ? [clip] : []
+    const stilled = (st) => withStills(st, clipId, ids, groups, keepClip)
+    const after = stilled(before)
     dirty.current.set = true
+    takeOut(out)
     setState((cur) => {
       const items = new Map(cur.items)
       for (const it of stills) items.set(it.id, it)
       if (!keepClip) items.delete(clipId)
-      return { set: withStills(cur.set, clipId, ids, groups, keepClip), items }
+      return { set: stilled(cur.set), items }
     })
     return {
       undo: () => {
         dirty.current.set = true
+        putBack(out)
         setState((cur) => {
           const items = new Map(cur.items)
           for (const id of ids) items.delete(id)
-          if (clip) items.set(clipId, clip)
-          return { set: { ...before, name: cur.set.name, target_width: cur.set.target_width, target_height: cur.set.target_height }, items }
+          for (const it of out) items.set(it.id, it)
+          return { set: undone(cur.set, before, after, out.map((it) => it.id), ids), items }
         })
         db.deleteItems(ids)
       },
-      commit: () => (keepClip ? null : db.deleteItems([clipId])),
+      commit: () => (keepClip ? null : deleteFiles([clipId])),
     }
   }, [])
 
@@ -502,7 +559,7 @@ export async function importFiles(setId, files, takenNames, onProgress) {
       await db.addItem(item, blob, thumb)
       added.push(item)
     } catch (e) {
-      failed.push(`${file.name || 'a file'}: ${e?.message || e}`)
+      failed.push(`${file.name || 'a file'}: ${db.whyNotSaved(e)}`)
     }
     if (onProgress) onProgress(i + 1, files.length)
   }
@@ -572,8 +629,7 @@ export function workBitmap(item) {
     work.set(id, p)
     return p
   }
-  const p = db.getFile(id).then((blob) => (blob ? decode(blob, WORK_SIDE) : null))
-  work.set(id, p)
+  const p = remember(work, id, () => db.getFile(id).then((blob) => (blob ? decode(blob, WORK_SIDE) : null)))
   while (work.size > 5) {
     const [oldest, old] = work.entries().next().value
     work.delete(oldest)
@@ -603,11 +659,10 @@ export function readerFor(item, side = WORK_SIDE) {
     readers.set(key, p)
     return p
   }
-  const p = db.getFile(item).then((blob) => {
+  const p = remember(readers, key, () => db.getFile(item).then((blob) => {
     if (!blob) throw new Error('The clip file is missing')
     return clipReader(blob, item.frame_times, { maxSide: side })
-  })
-  readers.set(key, p)
+  }))
   while (readers.size > READERS_MAX) {
     const [k, old] = readers.entries().next().value
     readers.delete(k)

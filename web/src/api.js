@@ -70,7 +70,7 @@ export const api = {
   session: () => req('/session'),
   closeSession: () => req('/session', { method: 'DELETE' }),
   setTarget: (body) => req('/session/target', { method: 'POST', body: JSON.stringify(body) }),
-  setFocal: (body) => req('/focal', { method: 'POST', body: JSON.stringify(body) }),
+  setFocal: (body, opts) => req('/focal', { method: 'POST', body: JSON.stringify(body), ...opts }),
   clearFocal: (index) => req(`/focal${index != null ? `?index=${index}` : ''}`, { method: 'DELETE' }),
   confirm: () => req('/confirm', { method: 'POST' }),
   navigate: (body) => req('/navigate', { method: 'POST', body: JSON.stringify(body) }),
