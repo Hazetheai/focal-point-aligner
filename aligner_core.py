@@ -898,18 +898,21 @@ _STREAM_FACTS_CACHE: dict = {}
 
 
 def _stream_facts(path) -> dict:
-    """ffprobe's facts about the video stream from the file header (duration, height, color_space…; {}
-    when it cannot say), cached per clip."""
+    """ffprobe's facts about the video stream from the file header and its first packets (duration, height,
+    color_space…, starts_hidden: it begins with frames that are never shown; {} when it cannot say),
+    cached per clip."""
     key = _file_cache_key(Path(path))
     if key is None or not shutil.which("ffprobe"):
         return {}
     if key not in _STREAM_FACTS_CACHE:
         try:
             proc = subprocess.run(
-                ["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json", "-show_entries",
-                 "stream=width,height,duration,color_space", str(path)],
+                ["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json", "-read_intervals", "%+#9",
+                 "-show_entries", "stream=width,height,duration,color_space:packet=flags", str(path)],
                 capture_output=True, encoding="utf-8", errors="replace", check=False)
-            _STREAM_FACTS_CACHE[key] = (json.loads(proc.stdout or "{}").get("streams") or [{}])[0]
+            found = json.loads(proc.stdout or "{}")
+            _STREAM_FACTS_CACHE[key] = {**(found.get("streams") or [{}])[0], "starts_hidden": any(
+                "D" in str(p.get("flags") or "") for p in found.get("packets") or [])}
         except (OSError, ValueError):
             return {}
     return _STREAM_FACTS_CACHE[key]
@@ -920,15 +923,17 @@ def probe_video_meta(video_path):
 
     The header's frame count is wrong where frames exist that are never shown (a clip trimmed on the
     phone, in QuickTime or by splitting without re-encoding) and a guess for WebM (length x rate). When
-    it does not fit the length, the frames are counted (``video_frame_times``)."""
+    it does not fit the length, or the clip starts with such frames (a few of them pass for rounding), the
+    frames are counted (``video_frame_times``)."""
     meta = _probe_video_header(video_path)
     if not meta or not shutil.which("ffprobe"):
         return meta
+    facts = _stream_facts(video_path)
     try:
-        duration = float(_stream_facts(video_path).get("duration"))
+        duration = float(facts.get("duration"))
     except (TypeError, ValueError):
         duration = 0.0
-    if duration and abs(duration * meta["fps"] - meta["frame_count"]) < 1.5:
+    if duration and not facts.get("starts_hidden") and abs(duration * meta["fps"] - meta["frame_count"]) < 1.5:
         return meta
     times = video_frame_times(video_path)
     if not times or len(times) == meta["frame_count"]:

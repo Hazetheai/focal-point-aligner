@@ -359,6 +359,22 @@ def test_clip_ends_with_its_last_frame(tmp_path, name):
 
 
 @pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not on PATH")
+def test_clip_cut_just_after_a_keyframe_is_exported(tmp_path):
+    """Three hidden frames at the start pass for rounding in the header: the export stopped with "Only 38 of 41
+    frames could be read"."""
+    folder = tmp_path / "clips"
+    folder.mkdir()
+    _ffmpeg("-f", "lavfi", "-i", "testsrc=s=320x180:r=30:d=3", "-g", 30, "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            tmp_path / "a.mp4")
+    _ffmpeg("-ss", 1.1, "-i", tmp_path / "a.mp4", "-c", "copy", "-t", 1.2, folder / "cut.mov")
+    core = FocalPointAlignerCore({"input_folder": str(folder), "output_folder": str(tmp_path / "out"),
+                                  "target_width": 80, "target_height": 60})
+    core.set_focal_point(160, 90)
+    assert core.export_aligned(core.output_folder) == 1
+    assert len(_frames(core.output_folder / "0000.mp4")) == core.video_meta[0]["frame_count"] == 38
+
+
+@pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not on PATH")
 @pytest.mark.parametrize("framing", ["fill", "place"])
 def test_damaged_clip_is_an_error_not_a_black_clip(tmp_path, monkeypatch, framing):
     """Its header is whole, its pictures are not (a copy that stopped): the export was black and counted
