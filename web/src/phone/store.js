@@ -578,8 +578,7 @@ export function workBitmap(item) {
     work.set(id, p)
     return p
   }
-  const p = db.getFile(id).then((blob) => (blob ? decode(blob, WORK_SIDE) : null))
-  work.set(id, p)
+  const p = remember(work, id, () => db.getFile(id).then((blob) => (blob ? decode(blob, WORK_SIDE) : null)))
   while (work.size > 5) {
     const [oldest, old] = work.entries().next().value
     work.delete(oldest)
@@ -609,11 +608,10 @@ export function readerFor(item, side = WORK_SIDE) {
     readers.set(key, p)
     return p
   }
-  const p = db.getFile(item).then((blob) => {
+  const p = remember(readers, key, () => db.getFile(item).then((blob) => {
     if (!blob) throw new Error('The clip file is missing')
     return clipReader(blob, item.frame_times, { maxSide: side })
-  })
-  readers.set(key, p)
+  }))
   while (readers.size > READERS_MAX) {
     const [k, old] = readers.entries().next().value
     readers.delete(k)

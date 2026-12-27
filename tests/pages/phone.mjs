@@ -126,6 +126,17 @@ const scenarios = {
   },
 
   // ---- a picture that cannot be read once
+  async photo_fails_once({ p, newSet, reload }) {
+    await newSet('p1.jpg', 'p2.jpg')
+    await p.cmd('Page.addScriptToEvaluateOnNewDocument', { source: 'const cib = createImageBitmap; let bad = 2; window.createImageBitmap = (...a) => (bad-- > 0 ? Promise.reject(new Error("no memory")) : cib(...a))' })
+    await reload()
+    await p.click(byLabel('Next photo'))
+    await sleep(400)
+    await p.click(byLabel('Previous photo'))
+    await sleep(800)
+    const drawn = await p.js(`(() => { const c = document.querySelector('.stage canvas'); const d = c.getContext('2d').getImageData(c.width / 2, c.height / 2, 1, 1).data; return d[3] })()`)
+    assert.equal(drawn, 255, 'the photo stays blank after one failed read')
+  },
   async sort_fails({ p, newSet, tab }) {
     await newSet('p1.jpg', 'c1.mp4')
     await tab('Arrange')
