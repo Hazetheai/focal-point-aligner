@@ -1686,7 +1686,7 @@ class FocalPointAlignerCore:
     def frame_cache_path(self, img_file, frame_idx) -> Path:
         frames_dir = self.cache_root / "frames"
         # `_d` = decode-index frame numbering (older caches used OpenCV's seek guess).
-        return frames_dir / f"{Path(img_file).stem}_d{int(frame_idx)}.jpg"
+        return frames_dir / f"{self._cache_name(img_file)}_d{int(frame_idx)}.jpg"
 
     def ensure_frame_jpeg(self, idx, frame_idx=None):
         """Return a cached JPEG path for a video frame (or image itself)."""
@@ -3394,8 +3394,23 @@ class FocalPointAlignerCore:
                 return size
         return None
 
+    @staticmethod
+    def _cache_name(img_file) -> str:
+        """What a file's cached pictures are named after: its whole name (a.jpg and a.png are two
+        pictures), shortened when long, and its date and size (a replaced file is drawn again)."""
+        path = Path(img_file)
+        name = path.name
+        if len(name.encode("utf-8")) > 120:
+            name = f"{name[:30]}~{hashlib.sha256(name.encode('utf-8')).hexdigest()[:12]}"
+        try:
+            st = path.stat()
+            stamp = f"{int(st.st_mtime)}-{st.st_size}"
+        except OSError:
+            stamp = ""
+        return f"{name}_{hashlib.sha256(stamp.encode()).hexdigest()[:8]}"
+
     def thumb_path(self, img_file):
-        stem = Path(img_file).stem
+        stem = self._cache_name(img_file)
         if is_video_path(img_file):
             # Include work frame in the name so scrubbing regenerates thumbs.
             idx = None
@@ -3409,22 +3424,47 @@ class FocalPointAlignerCore:
         return self.thumb_folder / f"{stem}.jpg"
 
     def preview_path(self, img_file, orientation="landscape"):
-        # `_u8` suffix invalidates previews written before uint8 normalization.
-        # Flip flags are part of the cache key so toggles regenerate aligned JPEGs.
-        fh = fv = 0
+        # Everything the picture is made from is part of the name: a preview made before an edit (in
+        # the other orientation, before another program changed the file, at another size) is never shown.
         placed = False
+        made_from = [int(self.target_width), int(self.target_height)]
         name = Path(img_file).name
         for i, f in enumerate(self.image_files):
             if f.name == name:
-                fh = 1 if self.flip_h.get(i) else 0
-                fv = 1 if self.flip_v.get(i) else 0
                 placed = self.framing_for(i)["framing"] == "place"
+                made_from += [self.focal_points.get(i), self.crop_scales.get(i, DEFAULT_CROP_SCALE),
+                              bool(self.flip_h.get(i)), bool(self.flip_v.get(i)), self.framing_for(i)]
+                if is_video_path(f):
+                    frame = self.work_frame_for(i)
+                    made_from += [frame, self.place_at(i, frame)]
                 break
-        tag = "u8d" if is_video_path(img_file) else "u8"  # `d`: decode-index video frames
-        if placed:
-            # Place previews keep transparency.
-            return self.preview_cache_folder / f"{Path(img_file).stem}_{orientation}_{tag}p_f{fh}{fv}.png"
-        return self.preview_cache_folder / f"{Path(img_file).stem}_{orientation}_{tag}_f{fh}{fv}.jpg"
+        key = hashlib.sha256(json.dumps(made_from, default=str).encode("utf-8")).hexdigest()[:12]
+        # Place previews keep transparency.
+        return self.preview_cache_folder / (
+            f"{self._cache_name(img_file)}_{orientation}_{key}{'.png' if placed else '.jpg'}")
+
+    def _render_preview(self, idx, orientation) -> bool:
+        """Draw item ``idx``'s preview into the cache, in place of the ones made before."""
+        img_file = self.image_files[idx]
+        dest = self.preview_path(img_file, orientation)
+        focal = self.focal_points.get(idx)
+        if focal is None:   # display-only centre; do not persist a focal the user never set
+            dims = self._ensure_dims(idx)
+            if not dims:
+                return False
+            focal = (dims[0] / 2, dims[1] / 2)
+        if not self.align_single_image(idx, img_file, focal, self.preview_cache_folder, orientation,
+                                       output_name=dest.name):
+            return False
+        # (up to 0.8.1 they were named <stem>_<orientation>_u8…)
+        prefix = (f"{self._cache_name(img_file)}_{orientation}_", f"{img_file.stem}_{orientation}_u8")
+        for old in self.preview_cache_folder.iterdir():
+            if old.name.startswith(prefix) and old.name != dest.name:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+        return True
 
     def ensure_thumbnail(self, idx):
         """Write a ~512px JPEG thumb for idx if missing. Returns path or None."""
@@ -4291,10 +4331,7 @@ class FocalPointAlignerCore:
         orientation = orientation or self.alignment_mode or "landscape"
         if not (0 <= idx < len(self.image_files)):
             return
-        self.align_single_image(
-            idx, self.image_files[idx], focal, self.preview_cache_folder, orientation,
-            output_name=self.preview_path(self.image_files[idx], orientation).name,
-        )
+        self._render_preview(idx, orientation)
         with self._preview_generation_lock:
             self.preview_dirty.discard(idx)
         self.save_focal_points()
@@ -4505,8 +4542,16 @@ class FocalPointAlignerCore:
             output_name = f"{idx:04d}.jpg"
         
         try:
+            # Before the slow load: items can move meanwhile (a drag in Arrange, a discard), and
+            # ``idx`` would then give another picture's settings.
+            fh = bool(self.flip_h.get(idx, False))
+            fv = bool(self.flip_v.get(idx, False))
+            fr = self.framing_for(idx)
+            crop_scale = self.crop_scales.get(idx, DEFAULT_CROP_SCALE)
+            work = self.work_frame_for(idx) if is_video_path(img_file) else None
+            px, py = self.place_at(idx, work)
             if is_video_path(img_file):
-                img = self.load_media_bgr(idx)
+                img = extract_video_frame(img_file, work)
                 load_method = "video"
             else:
                 img, load_method = load_image_safely(img_file)
@@ -4520,23 +4565,19 @@ class FocalPointAlignerCore:
                 write_image(output_path, placeholder, [cv2.IMWRITE_JPEG_QUALITY, 50])
                 return True
 
-            fh = bool(self.flip_h.get(idx, False))
-            fv = bool(self.flip_v.get(idx, False))
             h0, w0 = img.shape[:2]
             if focal is None:
                 focal = (w0 / 2, h0 / 2)
             fx, fy = transform_focal_for_flips(focal[0], focal[1], w0, h0, fh, fv)
             img = apply_user_flips(img, fh, fv)
             
-            h, w = img.shape[:2]
-            self.image_dimensions[idx] = (w0, h0)
+            if idx < len(self.image_files) and self.image_files[idx] == img_file:
+                self.image_dimensions[idx] = (w0, h0)
             
-            fr = self.framing_for(idx)
             if fr["framing"] == "place":
-                px, py = self.place_at(idx, self.work_frame_for(idx) if self.is_video(idx) else None)
                 aligned = render_placed(
                     img, (fx, fy), target_w, target_h,
-                    crop_scale=self.crop_scales.get(idx, DEFAULT_CROP_SCALE),
+                    crop_scale=crop_scale,
                     place_x=px, place_y=py,
                     trim=flip_trim(fr["trim"], w0, h0, fh, fv),
                 )
@@ -4545,7 +4586,7 @@ class FocalPointAlignerCore:
                 aligned, _ = render_aligned(
                     img, (fx, fy), target_w, target_h,
                     max_zoom=self.max_zoom,
-                    crop_scale=self.crop_scales.get(idx, DEFAULT_CROP_SCALE),
+                    crop_scale=crop_scale,
                 )
             
             output_folder = Path(output_folder)
@@ -4752,54 +4793,26 @@ class FocalPointAlignerCore:
             dest = self.preview_path(img_file, orientation)
             if dest.exists() and idx not in self.preview_dirty:
                 continue
-            current_focal = self.focal_points.get(idx)
-            if current_focal is None:
-                dims = self._ensure_dims(idx)
-                if dims:
-                    current_focal = (dims[0] / 2, dims[1] / 2)
-            
-            if current_focal is not None:
-                self.align_single_image(
-                    idx, img_file, current_focal, self.preview_cache_folder, orientation,
-                    output_name=dest.name,
-                )
-                self.preview_dirty.discard(idx)
+            self._render_preview(idx, orientation)
+            self.preview_dirty.discard(idx)
         
         self.save_focal_points()
     
     def ensure_preview_for_current(self, orientation="landscape"):
         """Ensure preview exists for current image, generating if needed."""
-        if not (0 <= self.current_idx < len(self.image_files)):
+        return self.ensure_preview(self.current_idx, orientation)
+
+    def ensure_preview(self, idx, orientation="landscape"):
+        """Ensure item ``idx``'s preview exists, generating it if needed (current_idx stays)."""
+        if not (0 <= idx < len(self.image_files)):
             return False
-        preview_path = self.preview_path(self.image_files[self.current_idx], orientation)
-        
         with self._preview_generation_lock:
-            is_dirty = self.current_idx in self.preview_dirty
-        
-        logger.info(f"[ensure_preview] idx={self.current_idx}, file={preview_path.name}, exists={preview_path.exists()}, is_dirty={is_dirty}")
-        
-        if preview_path.exists() and not is_dirty:
+            is_dirty = idx in self.preview_dirty
+        if self.preview_path(self.image_files[idx], orientation).exists() and not is_dirty:
             return True
-        
-        current_focal = self.focal_points.get(self.current_idx)
-        if current_focal is None:
-            dims = self._ensure_dims(self.current_idx)
-            if not dims:
-                return False
-            # Display-only center; do not persist a focal the user never set.
-            current_focal = (dims[0] / 2, dims[1] / 2)
-        
-        logger.info(f"[ensure_preview] Generating preview for idx={self.current_idx}")
-        success = self.align_single_image(
-            self.current_idx,
-            self.image_files[self.current_idx],
-            current_focal,
-            self.preview_cache_folder,
-            orientation,
-            output_name=preview_path.name,
-        )
+        success = self._render_preview(idx, orientation)
         with self._preview_generation_lock:
-            self.preview_dirty.discard(self.current_idx)
+            self.preview_dirty.discard(idx)
         return success
     
     def navigate(self, direction):

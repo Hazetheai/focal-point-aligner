@@ -1218,10 +1218,7 @@ def media_preview(idx: int, orientation: str = "landscape"):
     core = _core()
     if not (0 <= idx < core.total_images):
         raise HTTPException(404, "Index out of range")
-    old = core.current_idx
-    core.current_idx = idx
-    core.ensure_preview_for_current(orientation)
-    core.current_idx = old
+    core.ensure_preview(idx, orientation)   # by index: other requests act on current_idx meanwhile
     path = core.preview_path(core.image_files[idx], orientation)
     return _media_file(path, cache=False)
 

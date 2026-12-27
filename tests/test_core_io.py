@@ -1,5 +1,6 @@
 """Core I/O: header-only dims, filename-keyed cache, confirm does not write full-res."""
 
+import json
 from pathlib import Path
 
 import cv2
@@ -98,13 +99,13 @@ def test_thumb_and_preview_keyed_by_filename(tmp_path):
     core.focal_points[0] = (960.0, 540.0)
     thumb = core.ensure_thumbnail(0)
     assert thumb is not None and thumb.exists()
-    assert thumb.name == "image0000.jpg"
+    assert thumb.name.startswith("image0000.jpg_")
     assert ".fpa_cache" in str(thumb)
 
     assert core.ensure_preview_for_current("landscape") is True
     preview = core.preview_path(core.image_files[0], "landscape")
     assert preview.exists()
-    assert preview.name == "image0000_landscape_u8_f00.jpg"
+    assert preview.name.startswith("image0000.jpg_") and "_landscape_" in preview.name
 
 
 def test_load_image_safely_scales_10bit_uint16(tmp_path):
@@ -224,3 +225,95 @@ def test_a_file_that_cannot_be_read_now_stays_where_it_is(tmp_path, monkeypatch)
 def _make_core_at(img_dir, tmp_path, **config):
     return FocalPointAlignerCore({"input_folder": str(img_dir), "output_folder": str(tmp_path / "out"),
                                   "target_width": 640, "target_height": 360, **config})
+
+
+def _colour(path):
+    b, g, r = cv2.imread(str(path))[10, 10]
+    return "red" if r > 150 and b < 100 else "blue" if b > 150 and r < 100 else (r, g, b)
+
+
+def test_same_name_with_another_ending_is_another_picture(tmp_path):
+    """photo.jpg and photo.png (or clip.mov beside clip.mp4) showed each other's thumb and preview."""
+    img_dir = tmp_path / "set"
+    img_dir.mkdir()
+    cv2.imwrite(str(img_dir / "photo.jpg"), np.full((90, 160, 3), (0, 0, 255), np.uint8))
+    cv2.imwrite(str(img_dir / "photo.png"), np.full((90, 160, 3), (255, 0, 0), np.uint8))
+    core = _make_core_at(img_dir, tmp_path)
+    assert [_colour(core.ensure_thumbnail(i)) for i in range(2)] == ["red", "blue"]
+    assert core.ensure_preview(0) and core.ensure_preview(1)
+    assert [_colour(core.preview_path(f)) for f in core.image_files] == ["red", "blue"]
+    assert core.frame_cache_path("clip.mov", 3) != core.frame_cache_path("clip.mp4", 3)
+    # A picture replaced by a newer version is drawn again; a very long name works too.
+    cv2.imwrite(str(img_dir / "photo.jpg"), np.full((180, 320, 3), (255, 0, 0), np.uint8))
+    assert _colour(core.ensure_thumbnail(0)) == "blue"
+    (img_dir / "photo.png").rename(img_dir / ("n" * 240 + ".png"))
+    core = _make_core_at(img_dir, tmp_path)
+    assert core.ensure_preview(0) and core.preview_path(core.image_files[0]).is_file()
+
+
+def test_a_preview_made_before_an_edit_is_never_shown(tmp_path):
+    """In the other orientation, or when another program moved the focal point while the set was closed."""
+    img_dir = tmp_path / "set"
+    img_dir.mkdir()
+    half = np.zeros((400, 1600, 3), np.uint8)
+    half[:, :800], half[:, 800:] = (0, 0, 255), (255, 0, 0)
+    cv2.imwrite(str(img_dir / "a.png"), half)
+
+    def make():
+        return FocalPointAlignerCore({"input_folder": str(img_dir), "output_folder": str(tmp_path / "out"),
+                                      "target_width": 200, "target_height": 100})
+
+    def shown(core, orientation):
+        assert core.ensure_preview(0, orientation)
+        return _colour(core.preview_path(core.image_files[0], orientation))
+
+    core = make()
+    core.focal_points[0] = (200.0, 200.0)
+    core.save_focal_points()
+    assert (shown(core, "landscape"), shown(core, "portrait")) == ("red", "red")
+    core.focal_points[0] = (1400.0, 200.0)
+    core.preview_dirty.add(0)
+    assert (shown(core, "landscape"), shown(core, "portrait")) == ("blue", "blue")
+    core.save_focal_points()
+    data = json.loads(core.json_path.read_text())
+    data["a.png"]["focal_x"] = 200.0
+    core.json_path.write_text(json.dumps(data))
+    core = make()
+    assert (shown(core, "landscape"), shown(core, "portrait")) == ("red", "red")
+    assert len(list(core.preview_cache_folder.iterdir())) == 2, "the old ones are removed"
+
+
+def test_drawing_a_preview_does_not_move_the_selection(tmp_path, monkeypatch):
+    """Arrange asks for many previews at once; a discard or save meanwhile used to act on the picture
+    being drawn, and a drag meanwhile drew it with its neighbour's settings."""
+    img_dir = tmp_path / "set"
+    img_dir.mkdir()
+    half = np.zeros((90, 320, 3), np.uint8)
+    half[:, :160], half[:, 160:] = (0, 0, 255), (255, 0, 0)
+    for i in range(3):
+        cv2.imwrite(str(img_dir / f"{i}.png"), half)
+    core = FocalPointAlignerCore({"input_folder": str(img_dir), "output_folder": str(tmp_path / "out"),
+                                  "target_width": 40, "target_height": 30})
+    core.focal_points = {i: (60.0, 45.0) for i in range(3)}
+    core.flip_h[2] = True
+    core.focal_points[2] = (60.0, 45.0)
+    seen = []
+    real = aligner_core.load_image_safely
+
+    def slow(path):
+        seen.append(core.current_idx)
+        if len(seen) == 1:
+            core.apply_arrange_order([2, 1, 0])    # dragged while 0.png is loading
+        return real(path)
+
+    monkeypatch.setattr(aligner_core, "load_image_safely", slow)
+    core.crop_scales = {0: 1.0, 2: 0.5}
+    first = core.image_files[0]
+    core.navigate_to(1)
+    want = core.preview_path(first)
+    assert core.ensure_preview(0)
+    assert seen == [1] and core.current_idx == 1
+    assert core.preview_path(first) == want and want.is_file()
+    drawn = want.read_bytes()
+    want.unlink()
+    assert core.ensure_preview(2) and want.read_bytes() == drawn
