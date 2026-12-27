@@ -3574,10 +3574,10 @@ class FocalPointAlignerCore:
             return False
         # (up to 0.8.1 they were named <stem>_<orientation>_u8…)
         prefix = (f"{self._cache_name(img_file)}_{orientation}_", f"{img_file.stem}_{orientation}_u8")
-        for old in self.preview_cache_folder.iterdir():
-            if old.name.startswith(prefix) and old.name != dest.name:
+        for old in os.listdir(self.preview_cache_folder):   # (names only: this runs for every preview)
+            if old.startswith(prefix) and old != dest.name:
                 try:
-                    old.unlink()
+                    (self.preview_cache_folder / old).unlink()
                 except OSError:
                     pass
         return True
