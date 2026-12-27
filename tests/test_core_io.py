@@ -146,3 +146,44 @@ def test_discard_preserves_remaining_order(tmp_path):
     core.discard_current()
     names = [f.name for f in core.image_files]
     assert names == ["image0003.jpg", "image0001.jpg", "image0000.jpg"]
+
+
+def test_pictures_are_written_without_opencvs_file_access(tmp_path, monkeypatch):
+    """OpenCV cannot open names with an umlaut on Windows and only answers False / None: the preview
+    was missing and the export counted as done with no file written."""
+    img_dir = tmp_path / "Käfer"
+    img_dir.mkdir()
+    _make_images(tmp_path / "src", 1, size=(320, 180))
+    (tmp_path / "src" / "image0000.jpg").rename(img_dir / "Grüße.jpg")
+    monkeypatch.setattr(cv2, "imwrite", lambda *a, **k: False)
+    monkeypatch.setattr(cv2, "imread", lambda *a, **k: None)
+    core = FocalPointAlignerCore({"input_folder": str(img_dir), "output_folder": str(tmp_path / "Ausgänge"),
+                                  "target_width": 160, "target_height": 90})
+    core.set_focal_point(100, 80)
+    assert core.ensure_preview_for_current("landscape")
+    assert core.preview_path(core.image_files[0]).is_file()
+    assert core.export_aligned(core.output_folder) == 1
+    assert (core.output_folder / "0000.jpg").is_file()
+
+
+def test_export_reports_a_picture_it_cannot_read_or_write(tmp_path, monkeypatch):
+    """It used to export a grey picture and count it as done."""
+    core = _make_core(tmp_path, 3)
+    core.focal_points = {i: (100, 100) for i in range(3)}
+    core.image_files[1].write_bytes(b"cut off by a failed copy")
+    real = Path.write_bytes
+
+    def disk_full(self, data):
+        if self.parent == core.output_folder and disk_full.on:
+            raise OSError(28, "No space left on device")
+        return real(self, data)
+
+    events = []
+    disk_full.on = False
+    monkeypatch.setattr(Path, "write_bytes", disk_full)
+    n = core.export_aligned(core.output_folder, progress_callback=lambda *a, error=None: events.append((a[2], error)))
+    assert n == 2
+    assert [name for name, error in events if error] == ["image0001.jpg"]
+    assert sorted(p.name for p in core.output_folder.glob("*.jpg")) == ["0000.jpg", "0002.jpg"]
+    disk_full.on = True
+    assert core.export_aligned(core.output_folder) == 0

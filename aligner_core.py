@@ -506,6 +506,30 @@ def crop_to_widget(crop_x, crop_y, crop_w, crop_h, img_x, img_y, disp_w, disp_h,
     return (int(round(wx)), int(round(wy)), int(round(ww)), int(round(wh)))
 
 
+def write_image(path, img, params=None) -> None:
+    """``cv2.imwrite`` that raises OSError when it fails, for any name (OpenCV's own file writing
+    returns False silently and on Windows garbles names outside the ANSI code page)."""
+    path = Path(path)
+    ok, buf = cv2.imencode(path.suffix, img, params or [])
+    if not ok:
+        raise OSError(f"Could not encode {path.name}")
+    tmp = path.with_name(f".w{os.getpid()}-{threading.get_ident()}")   # never seen half written
+    try:
+        tmp.write_bytes(buf.tobytes())
+        replace_when_free(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def read_image(path, flags=cv2.IMREAD_UNCHANGED):
+    """``cv2.imread`` for any name (see ``write_image``); None when it cannot be read or decoded."""
+    try:
+        data = np.fromfile(str(path), dtype=np.uint8)
+        return cv2.imdecode(data, flags) if data.size else None
+    except (OSError, cv2.error):
+        return None
+
+
 def _exif_orientation(img_path):
     if not PIL_AVAILABLE:
         return 1
@@ -626,7 +650,7 @@ def load_image_safely(img_path):
     so preview/export JPEGs are not clipped to near-white.
     """
     orientation = _exif_orientation(img_path)
-    img = cv2.imread(str(img_path), cv2.IMREAD_UNCHANGED)
+    img = read_image(img_path)
     if img is not None and img.size > 0:
         img = _to_uint8_bgr(img)
         if img is not None:
@@ -1665,7 +1689,7 @@ class FocalPointAlignerCore:
         frame = extract_video_frame(img_file, frame_idx)
         if frame is None:
             return None
-        cv2.imwrite(str(path), frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        write_image(path, frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
         return path
 
     def set_video_range(self, idx, in_frame=None, out_frame=None, work_frame=None):
@@ -3354,7 +3378,7 @@ class FocalPointAlignerCore:
             scale = min(THUMB_MAX / max(w, 1), THUMB_MAX / max(h, 1), 1.0)
             nw, nh = max(1, int(w * scale)), max(1, int(h * scale))
             small = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA)
-            cv2.imwrite(str(path), small, [cv2.IMWRITE_JPEG_QUALITY, 75])
+            write_image(path, small, [cv2.IMWRITE_JPEG_QUALITY, 75])
             return path
         if PIL_AVAILABLE:
             try:
@@ -3375,7 +3399,7 @@ class FocalPointAlignerCore:
         scale = min(THUMB_MAX / max(w, 1), THUMB_MAX / max(h, 1), 1.0)
         nw, nh = max(1, int(w * scale)), max(1, int(h * scale))
         small = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_AREA)
-        cv2.imwrite(str(path), small, [cv2.IMWRITE_JPEG_QUALITY, 75])
+        write_image(path, small, [cv2.IMWRITE_JPEG_QUALITY, 75])
         return path
 
     def ensure_thumbnails(self, progress_callback=None):
@@ -3537,10 +3561,14 @@ class FocalPointAlignerCore:
                 else:
                     ok = self.align_single_image(
                         i, img_file, focal, output_folder, orientation,
-                        output_name=f"{i:04d}.jpg",
+                        output_name=f"{i:04d}.jpg", placeholder=False,
                     )
                     if ok:
                         exported += 1
+                    elif progress_callback:
+                        self._emit_export_progress(
+                            progress_callback, i + 1, total, img_file.name, error="Could not be read or written",
+                        )
                 out = [f for f in output_folder.glob(f"{i:04d}.*") if f.suffix.lower() in EXPORT_SUFFIXES]
                 if out:
                     written[i] = out[0].name
@@ -4002,7 +4030,7 @@ class FocalPointAlignerCore:
         """Load previous image(s) for thumbnail."""
         prev_idx = self.current_idx - count
         if prev_idx >= 0:
-            img = cv2.imread(str(self.image_files[prev_idx]))
+            img = read_image(self.image_files[prev_idx], cv2.IMREAD_COLOR)
             if img is not None:
                 return img, self.focal_points.get(prev_idx)
         return None, None
@@ -4011,7 +4039,7 @@ class FocalPointAlignerCore:
         """Load next image(s) for thumbnail."""
         next_idx = self.current_idx + count
         if next_idx < len(self.image_files):
-            img = cv2.imread(str(self.image_files[next_idx]))
+            img = read_image(self.image_files[next_idx], cv2.IMREAD_COLOR)
             if img is not None:
                 return img, self.focal_points.get(next_idx)
         return None, None
@@ -4037,7 +4065,7 @@ class FocalPointAlignerCore:
         preview_path = self.preview_path(self.image_files[self.current_idx], orientation)
         logger.info(f"[get_preview_image] Looking for: {preview_path}, exists={preview_path.exists()}")
         if preview_path.exists():
-            return cv2.imread(str(preview_path))
+            return read_image(preview_path, cv2.IMREAD_COLOR)
         return None
     
     # ---------------------------------------------------------------- framing
@@ -4229,7 +4257,7 @@ class FocalPointAlignerCore:
             output_name = f"{idx:04d}.jpg"
             output_path = folder / output_name
             placeholder = np.zeros((100, 100, 3), dtype=np.uint8)
-            cv2.imwrite(str(output_path), placeholder, [cv2.IMWRITE_JPEG_QUALITY, 50])
+            write_image(output_path, placeholder, [cv2.IMWRITE_JPEG_QUALITY, 50])
         
         def background_task():
             total = len(self.image_files)
@@ -4391,7 +4419,7 @@ class FocalPointAlignerCore:
         
         output_name = f"{self.current_idx:04d}.jpg"
         output_path = self.output_folder / output_name
-        cv2.imwrite(str(output_path), aligned, [cv2.IMWRITE_JPEG_QUALITY, 95])
+        write_image(output_path, aligned, [cv2.IMWRITE_JPEG_QUALITY, 95])
     
     def align_single_image(self, idx, img_file, focal, output_folder, orientation, output_name=None,
                            placeholder=True):
@@ -4424,7 +4452,7 @@ class FocalPointAlignerCore:
                 output_folder.mkdir(parents=True, exist_ok=True)
                 output_path = Path(output_folder) / output_name
                 placeholder = np.full((target_h, target_w, 3), 128, dtype=np.uint8)
-                cv2.imwrite(str(output_path), placeholder, [cv2.IMWRITE_JPEG_QUALITY, 50])
+                write_image(output_path, placeholder, [cv2.IMWRITE_JPEG_QUALITY, 50])
                 return True
 
             fh = bool(self.flip_h.get(idx, False))
@@ -4459,11 +4487,12 @@ class FocalPointAlignerCore:
             output_folder.mkdir(parents=True, exist_ok=True)
             output_path = output_folder / output_name
             if output_path.suffix.lower() == ".png":
-                cv2.imwrite(str(output_path), aligned, [cv2.IMWRITE_PNG_COMPRESSION, 3])
+                write_image(output_path, aligned, [cv2.IMWRITE_PNG_COMPRESSION, 3])
             else:
-                cv2.imwrite(str(output_path), aligned, [cv2.IMWRITE_JPEG_QUALITY, 90])
+                write_image(output_path, aligned, [cv2.IMWRITE_JPEG_QUALITY, 90])
             return True
-        except Exception:
+        except Exception as e:
+            logger.warning(f"[align_single_image] {img_file.name}: {e}")
             return False
 
     def align_single_video(self, idx, img_file, focal, output_folder, orientation,

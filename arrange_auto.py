@@ -50,7 +50,8 @@ def _load_bgr(path, max_side=256, frame_idx=None):
         idx = 0 if frame_idx is None else int(frame_idx)
         img = extract_video_frame(path, idx)
     else:
-        img = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        from aligner_core import read_image
+        img = read_image(path, cv2.IMREAD_COLOR)
     if img is None:
         return None
     h, w = img.shape[:2]
