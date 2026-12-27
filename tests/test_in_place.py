@@ -188,3 +188,84 @@ def test_api_mode_and_export_choice(tmp_path, archive, fake_trash, monkeypatch):
     assert [im["filename"] for im in last["session"]["images"]][0] == "0000_img0.jpg"
     assert _media(folder)[0] == "0000_img0.jpg"
     assert client.post("/export", json={"mode": "bogus"}).status_code == 400
+
+
+def test_duplicate_without_a_focal_gets_its_own_copy(archive, fake_trash):
+    """The duplicate is a link to its original, which moves (or goes to the Trash) in the same export."""
+    proj, folder = archive
+    core = FocalPointAlignerCore(proj.core_config("archive", 40, 30))
+    core.navigate_to(0)
+    assert core.duplicate_current()[0]          # img0__dup.jpg, no focal
+    pixels = (folder / "img0.jpg").read_bytes()
+    core.navigate_to(0)
+    core.set_focal_point(20, 20)                # only the original has one: it is replaced
+    core.confirm_and_save()
+    report = core.export_in_place("landscape")
+    assert report["errors"] == []
+    assert _media(folder) == ["0000_img0.jpg", "0001_img0__dup.jpg", "0002_img1.jpg", "0003_img2.jpg", "0004_img3.jpg"]
+    assert (folder / "0001_img0__dup.jpg").read_bytes() == pixels
+    assert not (folder / IN_PLACE_STAGING).exists()
+
+
+def test_one_file_that_cannot_be_moved_does_not_stop_the_rest(archive, fake_trash, monkeypatch):
+    """img2 is open in another program (Windows): it keeps its name, everything else is finished."""
+    proj, folder = archive
+    core = FocalPointAlignerCore(proj.core_config("archive", 40, 30))
+    core.navigate_to(0)
+    core.set_focal_point(20, 20)
+    core.confirm_and_save()
+    core.navigate_to(3)
+    core.set_hold(3, 30)                        # kept as it is, with its own setting
+    real = aligner_core.replace_when_free
+
+    def locked(src, dest):
+        if Path(src).name == "img2.jpg":
+            raise PermissionError(13, "in use")
+        real(src, dest)
+
+    monkeypatch.setattr(aligner_core, "replace_when_free", locked)
+    report = core.export_in_place("landscape")
+    assert _media(folder) == ["0000_img0.jpg", "0001_img1.jpg", "0003_img3.jpg", "img2.jpg"]
+    assert not (folder / IN_PLACE_STAGING).exists()
+    assert [e["filename"] for e in report["errors"]] == ["img2.jpg"]
+    assert [f.name for f in core.image_files] == ["0000_img0.jpg", "0001_img1.jpg", "img2.jpg", "0003_img3.jpg"]
+    assert core.hold_of(3) == 30
+    assert core.focal_points == {}
+
+
+def test_name_too_long_for_a_number_is_kept(tmp_path, fake_trash):
+    folder = tmp_path / "set"
+    long = "n" * 248 + ".jpg"
+    _img(folder / long)
+    _img(folder / "b.jpg")
+    core = FocalPointAlignerCore({"input_folder": str(folder), "target_width": 40, "target_height": 30,
+                                  "export_mode": "in_place"})
+    for i in range(2):
+        core.navigate_to(i)
+        core.set_focal_point(20, 20)
+    core.save_focal_points()
+    report = core.export_in_place("landscape")
+    assert _media(folder) == ["0000_b.jpg", long]
+    assert report["exported"] == 1 and report["errors"][0]["filename"] == long
+    assert core.focal_points == {1: (20, 20)}, "still to do: its focal point stays"
+
+
+def test_stopped_while_rendering_leaves_nothing_behind(archive, fake_trash, monkeypatch):
+    """The app was closed while the pictures were rendered: no original was touched, so the next
+    export starts again instead of asking to move half of the renders into the folder."""
+    proj, folder = archive
+    core = FocalPointAlignerCore(proj.core_config("archive", 40, 30))
+    core.navigate_to(0)
+    core.set_focal_point(20, 20)
+    core.confirm_and_save()
+    staging = folder / IN_PLACE_STAGING
+    _img(staging / "0000_img0.jpg")
+    (staging / aligner_core.IN_PLACE_RENDERING).write_text("0", encoding="utf-8")   # another run's
+    with monkeypatch.context() as m:
+        m.setattr(core, "align_single_image", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt()))
+        with pytest.raises(KeyboardInterrupt):
+            core.export_in_place("landscape")
+    assert not staging.exists()
+    assert _media(folder) == ["img0.jpg", "img1.jpg", "img2.jpg", "img3.jpg"]
+    assert core.export_in_place("landscape")["exported"] == 1
+    assert _media(folder)[0] == "0000_img0.jpg"

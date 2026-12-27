@@ -59,6 +59,8 @@ THUMB_MAX = 512
 CACHE_DIR_NAME = ".fpa_cache"
 # In-place export renders into this folder inside the media folder before anything is replaced.
 IN_PLACE_STAGING = ".fpa_in_place"
+# In that folder while it holds only renders (nothing replaced yet): the process writing them.
+IN_PLACE_RENDERING = ".rendering"
 # Written beside the exports: which original each numbered file came from (Montage reads it).
 EXPORT_RECORD = "fpa_export.json"
 EXPORT_FORMAT = "fpa.export"
@@ -3757,12 +3759,27 @@ class FocalPointAlignerCore:
         self.set_alignment_mode(orientation)
         folder = self.input_folder
         staging = folder / IN_PLACE_STAGING
+        rendering = staging / IN_PLACE_RENDERING
+        if rendering.is_file():
+            if rendering.read_text(encoding="utf-8") == str(os.getpid()):
+                raise RuntimeError("An in-place export of this folder is still running.")
+            shutil.rmtree(staging)   # stopped while rendering: the originals were not touched
         if staging.exists() and any(staging.iterdir()):
             raise RuntimeError(
                 f"An earlier in-place export did not finish. Its files are in {staging}: "
                 "move them back into the folder, then delete that folder."
             )
         staging.mkdir(parents=True, exist_ok=True)
+        rendering.write_text(str(os.getpid()), encoding="utf-8")
+        try:
+            return self._export_in_place_staged(staging, rendering, orientation, progress_callback, trash)
+        except BaseException:
+            if rendering.is_file():
+                shutil.rmtree(staging, ignore_errors=True)
+            raise
+
+    def _export_in_place_staged(self, staging, rendering, orientation, progress_callback, trash) -> dict:
+        folder = self.input_folder
         total = len(self.image_files)
         names = self.in_place_names(orientation)
         old_files = list(self.image_files)
@@ -3786,15 +3803,30 @@ class FocalPointAlignerCore:
                 if ok and staged.is_file() and staged.stat().st_size > 0:
                     rendered[i] = staged
                 else:
-                    staged.unlink(missing_ok=True)
+                    try:
+                        staged.unlink(missing_ok=True)
+                    except OSError:   # the name is too long to exist
+                        pass
                     errors.append({"filename": src.name, "error": err or "Could not render"})
                     if progress_callback and err:
                         self._emit_export_progress(progress_callback, i + 1, total, src.name, error=err)
             if progress_callback:
                 self._emit_export_progress(progress_callback, i + 1, total, src.name)
 
+        # A duplicate without a focal is a link to its original: give it its own copy of the picture
+        # while the original is still there.
+        copied = set()
+        try:
+            for i, src in enumerate(old_files):
+                if i not in rendered and src.is_symlink():
+                    shutil.copy2(src, staging / names[i])
+                    copied.add(i)
+        except OSError as e:
+            raise RuntimeError(f"{old_files[i].name} could not be copied ({e}); nothing was changed.") from e
+
         # Nothing outside the staging folder has changed yet. Now replace.
-        trashed, kept_by_error = [], []
+        rendering.unlink()
+        trashed = []
 
         def discard_file(path: Path) -> bool:
             if path.is_symlink() or self._is_own_media(path):
@@ -3808,12 +3840,11 @@ class FocalPointAlignerCore:
                 return False
 
         for i, staged in list(rendered.items()):
-            if discard_file(old_files[i]):
+            if staged.is_file() and discard_file(old_files[i]):
                 trashed.append(old_files[i].name)
             else:  # original stays: drop its render, keep the file (renamed)
                 staged.unlink(missing_ok=True)
                 del rendered[i]
-                kept_by_error.append(i)
                 stem = Path(names[i]).stem
                 names[i] = f"{stem}{old_files[i].suffix}"
 
@@ -3827,27 +3858,41 @@ class FocalPointAlignerCore:
             else:
                 still_discarded.add(name)
 
-        # Items kept as they are: move into staging under their new name.
+        # Items kept as they are: move into staging under their new name. One that cannot be moved
+        # (open in another program, gone, name too long) stays where it is; the rest goes on.
+        unmoved = set()
         for i, src in enumerate(old_files):
             if i in rendered:
                 continue
             dest = staging / names[i]
-            if src.is_symlink():
-                shutil.copy2(src, dest)  # the duplicate's own copy of the picture
-                src.unlink()
-            else:
-                shutil.move(str(src), str(dest))
+            try:
+                if i in copied:
+                    src.unlink()
+                elif src.parent == folder:
+                    replace_when_free(src, dest)
+                else:
+                    shutil.move(str(src), str(dest))
+            except OSError as e:
+                errors.append({"filename": src.name, "error": f"Kept under its old name: {e}"})
+                if i not in copied:
+                    unmoved.add(i)
 
         # Staged files into the folder.
         final_names = []
         for i in range(total):
+            if i in unmoved:
+                final_names.append(old_files[i].name)
+                continue
             staged = staging / names[i]
             dest = folder / names[i]
             n = 2
             while dest.exists() or dest.is_symlink():
                 dest = folder / f"{Path(names[i]).stem}_{n}{Path(names[i]).suffix}"
                 n += 1
-            os.replace(staged, dest)
+            try:
+                replace_when_free(staged, dest)
+            except OSError as e:
+                errors.append({"filename": names[i], "error": f"Still in {staging}, move it into the folder: {e}"})
             final_names.append(dest.name)
         try:
             staging.rmdir()
