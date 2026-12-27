@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   DndContext,
   PointerSensor,
@@ -2001,6 +2001,12 @@ function FocalStage({
   )
 }
 
+let previewSize = null // the frame's last size: the next picture starts with it, so nothing jumps while it loads
+function sizePreview(canvas, stage, w, h) {
+  previewSize = [w, h]
+  for (const el of [canvas, stage]) { el.style.width = `${w}px`; el.style.height = `${h}px` }
+}
+
 function PreviewStage({
   session, onCommit, onSession, onError, showGrid, draftFlushRef,
   maskImage, showMask, maskInvert, maskHalfOpacity, maskFit,
@@ -2015,6 +2021,9 @@ function PreviewStage({
   const drawLatest = useRef(() => {})
   const loadGenRef = useRef(0)
   const viewRef = useRef({ x: 0, y: 0, cropScale: 1, flipH: false, flipV: false })
+  useLayoutEffect(() => {
+    if (previewSize && canvasRef.current && stageRef.current) sizePreview(canvasRef.current, stageRef.current, ...previewSize)
+  }, [])
   const img = session.images[session.current_idx]
   const prevImg = session.images[session.current_idx - 1]
   const nextImg = session.images[session.current_idx + 1]
@@ -2120,10 +2129,7 @@ function PreviewStage({
     const dh = Math.max(1, Math.round(target.h * fit))
     canvas.width = dw
     canvas.height = dh
-    canvas.style.width = `${dw}px`
-    canvas.style.height = `${dh}px`
-    stage.style.width = `${dw}px`
-    stage.style.height = `${dh}px`
+    sizePreview(canvas, stage, dw, dh)
     const w = image.naturalWidth
     const h = image.naturalHeight
     let vx = viewRef.current.x
@@ -2475,10 +2481,7 @@ function PreviewStage({
     const dh = Math.max(1, Math.round(target.h * fit))
     canvas.width = dw
     canvas.height = dh
-    canvas.style.width = `${dw}px`
-    canvas.style.height = `${dh}px`
-    stage.style.width = `${dw}px`
-    stage.style.height = `${dh}px`
+    sizePreview(canvas, stage, dw, dh)
     const w = image.naturalWidth
     const h = image.naturalHeight
     if (view.framing === 'place') {

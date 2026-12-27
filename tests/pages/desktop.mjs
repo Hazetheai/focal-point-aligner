@@ -244,6 +244,17 @@ export const scenarios = {
     assert.equal((await call('/session')).total, 5, 'Ctrl+X discarded the picture')
   },
 
+  /** From one picture to the next the frame keeps its size while the picture loads. */
+  async preview_keeps_size({ p, open, at, tab, setFocals }) {
+    await setFocals('one', [[0, 300, 200], [1, 300, 200], [2, 300, 200], [3, 300, 200]])
+    await open('one')
+    await tab('Preview')
+    await p.has('.preview-frame.interactive:not(.is-loading)')
+    await p.still('.preview-frame canvas')
+    await p.js(`(() => { window.__sizes = new Set(); const look = () => { const r = document.querySelector('.preview-frame canvas')?.getBoundingClientRect(); if (r) window.__sizes.add([Math.round(r.width), Math.round(r.height)].join('x')); requestAnimationFrame(look) }; look() })()`)
+    for (const n of ['a2.jpg', 'a3.jpg', 'a4.jpg']) { await p.keys('ArrowRight'); await at(n); await p.idle() }
+    assert.equal(await p.js('window.__sizes.size'), 1, `the frame jumps: ${await p.js('[...window.__sizes].join(", ")')}`)
+  },
 
   // ---- the next picture takes the discarded one's place
   async discard_in_preview({ p, open, at, tab, saved, setFocals, pan }) {
