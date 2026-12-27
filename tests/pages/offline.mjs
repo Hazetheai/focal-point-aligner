@@ -54,4 +54,35 @@ export const scenarios = {
     assert.equal(await version(), 'three')
     await keeps('three')
   },
+  /** A connection so slow that the kept page is shown each time: the new version still arrives, behind it. */
+  async slow_page({ p, html, script, load, version, keeps, slow, offline }) {
+    script('one'); html('one')
+    await load()
+    await p.until('navigator.serviceWorker.controller', 'the service worker')
+    await keeps('one')
+    script('two'); html('two')
+    slow(4000)
+    await load()
+    assert.equal(await version(), 'one')
+    await keeps('two')
+    await load()
+    assert.equal(await version(), 'two', 'on a slow connection the app stays on the old version for ever')
+  },
+  /** From the service worker of 0.8.0 and 0.8.1 to this one, then offline. Icons are fetched again. */
+  async from_0_8_1({ p, html, script, icon, worker, oldWorker, load, version, keeps, keptText, offline }) {
+    worker(oldWorker)
+    script('one'); html('one'); icon('old icon')
+    await load()
+    await p.until('navigator.serviceWorker.controller', 'the service worker')
+    await p.until(async () => await keptText('icon.png') === 'old icon', 'the icon to be kept')
+    worker()
+    script('two'); html('two'); icon('new icon')
+    await load()
+    assert.equal(await version(), 'two')
+    await keeps('two')
+    await p.until(async () => await keptText('icon.png') === 'new icon', 'the new icon', 5000)
+    await offline()
+    await load()
+    assert.equal(await version(), 'two')
+  },
 }
