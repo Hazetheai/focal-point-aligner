@@ -222,6 +222,23 @@ const scenarios = {
     assert.ok(byName(await saved('one'), 'a1.jpg').hold_frames, 'the length set just before Esc was lost')
   },
 
+  async arrange_then_discard({ p, open, tab, at }) {
+    await open('one')
+    await p.keys('ArrowRight')
+    await at('a2.jpg')
+    await tab('Arrange')
+    await p.click('.arrange-action-cluster [title="Color"]')
+    for (let i = 0; i < 100; i += 1) {
+      if ((await call('/session')).arrangement_active !== 'original') break
+      await sleep(20)
+    }
+    await sleep(150) // the engine has the new order
+    const shown = await p.text('.header-meta h2')
+    await p.keys('x')
+    await sleep(1500)
+    assert.ok(!names(await call('/session')).includes(shown), `X on ${shown} discarded another picture`)
+  },
+
   // ---- clips
   async clip_zoom_then_seek({ p, open }) {
     await setFocals('film', [[0, 160, 90, 0]])

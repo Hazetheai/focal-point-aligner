@@ -3721,8 +3721,10 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     // Drain progress events slowly so the float stays readable.
     const PROGRESS_DWELL_MS = 110
     let progressChain = Promise.resolve()
+    let finished = false // the new order is in: show it at once, whatever progress is left to tell
     const enqueueProgress = (fn) => {
       progressChain = progressChain.then(async () => {
+        if (finished) return
         fn()
         await new Promise((r) => window.setTimeout(r, PROGRESS_DWELL_MS))
       })
@@ -3747,7 +3749,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           setError(ev.error || 'AutoArrange failed')
         }
       })
-      await progressChain
+      finished = true
       if (!next || next.phase === 'error' || next.error) {
         throw new Error(next?.error || 'AutoArrange failed')
       }
@@ -3762,6 +3764,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       window.setTimeout(() => setArrangeStatus((s) => (s.startsWith('Saved') || s.startsWith('Done') ? '' : s)), 2800)
     } catch (err) {
       setError(err.message)
+      finished = true
       setArrangeStatus('')
       setArrangeProgress(null)
     } finally {
