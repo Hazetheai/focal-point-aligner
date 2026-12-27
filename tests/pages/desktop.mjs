@@ -278,6 +278,18 @@ export const scenarios = {
     await p.after(250)
     assert.equal(byName(await saved('one'), 'a2.jpg').hold_frames ?? null, null, "the discarded picture's length went to the next one")
   },
+  /** The slider is saving by itself when X comes: the two must not cross in the engine. */
+  async hold_saving_then_discard({ p, open, at, tab, saved, setHold }) {
+    await open('one')
+    await tab('Preview')
+    await p.net({ slow: 600, match: '/framing' })
+    await setHold()
+    await p.until(`window.__net.log.some((l) => l.includes('/framing'))`, 'the slider to save')
+    await p.keys('x')
+    await at('a2.jpg')
+    await p.idle()
+    assert.equal(byName(await saved('one'), 'a2.jpg').hold_frames ?? null, null, "the discarded picture's length went to the next one")
+  },
   async hold_then_leave({ p, open, tab, saved, setHold }) {
     await open('one')
     await tab('Preview')
@@ -287,6 +299,52 @@ export const scenarios = {
     assert.ok(byName(await saved('one'), 'a1.jpg').hold_frames, 'the length set just before Esc was lost')
   },
 
+  async hold_save_fails({ p, open, tab, saved, setHold }) {
+    await open('one')
+    await tab('Preview')
+    await p.net({ fail: '/framing' })
+    await p.timers({ 250: 600000 }) // Esc comes before the slider saves by itself
+    await setHold()
+    await p.keys('Escape')
+    await p.has('.toast')
+    assert.ok(await p.js('!!document.querySelector(".tabs")'), 'left the set although the length could not be saved')
+    await p.net({ fail: '' })
+    await p.keys('Escape')
+    await p.has('.set-row')
+    assert.ok(byName(await saved('one'), 'a1.jpg').hold_frames, 'the length was not saved by leaving again')
+  },
+  /** Left without the length: it must not go to the picture of the same name in the next set. */
+  async hold_next_set({ p, call, at, tab, setHold }) {
+    await p.click('[data-tour="work-through"]')
+    await at('c1.mp4')
+    await p.keys('Escape')
+    await at('a1.jpg')
+    await p.keys('Escape')
+    await at('b1.jpg')
+    await tab('Preview')
+    await p.net({ fail: '/framing' })
+    await p.timers({ 250: 600000 }) // Esc comes before the slider saves by itself
+    await setHold()
+    await p.keys('Escape')
+    await p.has('.toast')
+    await p.js('window.__net.log.length = 0; window.__net.fail = ""; window.__net.hang = "/framing"; 0')
+    await p.timers({ 10000: 500 })
+    await p.keys('Escape')
+    await p.until(async () => (await call('/session')).total === 1, 'the next set')
+    await p.js('new Promise((ok) => setTimeout(ok, 300))') // not idle(): one request never ends
+    assert.equal((await p.log()).filter((l) => l.includes('/framing')).length, 1, 'the length was sent for the next set')
+  },
+  async hold_save_keeps_failing({ p, open, tab, setHold }) {
+    await open('one')
+    await tab('Preview')
+    await p.net({ fail: '/framing' })
+    await p.timers({ 250: 600000 }) // Esc comes before the slider saves by itself
+    await setHold()
+    await p.keys('Escape')
+    await p.has('.toast')
+    await p.keys('Escape')
+    await p.has('.set-row')
+  },
 
   async arrange_then_discard({ p, call, open, at, tab }) {
     await open('one')

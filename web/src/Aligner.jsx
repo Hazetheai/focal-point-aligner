@@ -3478,7 +3478,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   const sessionRef = useRef(session)
   sessionRef.current = session
   const leaving = useRef(false)
-  const notSaved = useRef(null) // the edit that could not be saved when leaving
+  const notSaved = useRef(undefined) // the edit that could not be saved when leaving (null: a length)
   colsRef.current = cols
   pendingRef.current = pending
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }))
@@ -3649,14 +3649,16 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     return next
   }
 
-  /** A picture's own length, by name: it is saved a moment later, when its place may be another's. */
-  const saveHold = async (name, frames) => {
-    const index = sessionRef.current.images.findIndex((im) => im.filename === name)
+  /** A picture's own length, by set and name: it is saved a moment later, when its place may be another's. */
+  const saveHold = async (folder, name, frames) => {
+    const { input_folder: here, images } = sessionRef.current
+    const index = here === folder ? images.findIndex((im) => im.filename === name) : -1
     if (index < 0) return
     try {
       setSession(await api.setFraming(frames == null ? { index, clear_hold: true } : { index, hold_frames: frames }))
     } catch (err) {
       setError(err.message)
+      throw err
     }
   }
 
@@ -3677,7 +3679,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           }
         }
       }
-      notSaved.current = null
+      notSaved.current = undefined
       setPending(null)
       pendingRef.current = null
       previewDraftRef.current = null
@@ -3959,6 +3961,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     if (discarding.current) return
     discarding.current = true
     try {
+      await holdFlushRef.current?.().catch(() => {}) // it goes by position: not after another picture took this one's
       const next = await api.discard(session.current_idx)
       if (next.empty) await leave({ save: false })
       else apply(next)
@@ -4727,7 +4730,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           showGrid={showGrid}
           draftFlushRef={previewDraftRef}
           holdFlushRef={holdFlushRef}
-          onHold={saveHold}
+          onHold={(name, frames) => saveHold(session.input_folder, name, frames)}
           maskImage={maskImage}
           showMask={showMask}
           maskInvert={maskInvert}
