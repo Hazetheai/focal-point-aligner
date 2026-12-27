@@ -109,7 +109,7 @@ def test_a_day_becomes_a_set_in_the_order_it_was_taken(place):
     photo(place.phone / "IMG_0003.JPG", "2026:12:26 10:00:00")
     photo(place.phone / "DSC01.jpg", "2026:12:26 11:00:00", (1, 2, 200))
     heic(place.phone / "IMG_0001.HEIC", "2026:12:26 12:30:00")
-    movie(place.phone / "Turmstraße 4.m4a", "2026-12-26T13:00:00", 40)
+    movie(place.phone / "Süßer Brunnen 4.m4a", "2026-12-26T13:00:00", 40)
     photo(place.phone / "IMG_0000.JPG", "2026:12:24 09:00:00")
     before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in place.phone.iterdir()}
 
@@ -123,7 +123,7 @@ def test_a_day_becomes_a_set_in_the_order_it_was_taken(place):
     assert (r["photos"], r["converted"], r["voice"]) == (3, 1, 1)
     folder = place.project.workdir / DAY2
     assert _names(folder) == ["DSC01.jpg", "IMG_0001.jpg", "IMG_0003.JPG"]
-    assert _names(place.voice) == [f"{DAY2} Turmstraße 4.m4a"]
+    assert _names(place.voice) == [f"{DAY2} Süßer Brunnen 4.m4a"]
 
     core = FocalPointAlignerCore(place.project.core_config(DAY2, 40, 30))
     order = ["IMG_0003.JPG", "DSC01.jpg", "IMG_0001.jpg"]
