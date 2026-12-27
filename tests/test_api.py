@@ -390,3 +390,16 @@ def test_dialog_text_stays_text(client, monkeypatch):
                           ' of type {"txt}) & (do shell script x", "zip"})')
     assert scripts[1].splitlines()[0] == \
         'set fs to (choose folder with prompt "Pick" with multiple selections allowed)'
+
+
+def test_prefs_survive_requests_side_by_side(client, tmp_path):
+    """A request that read the file while another wrote it saw no preferences and saved that: working
+    directory and recent folders were gone."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    api_app.save_prefs({"workdir": "/somewhere", "recent_workdirs": [f"/folder/{i}" * 40 for i in range(200)]})
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda i: api_app.save_prefs({f"key{i % 40}": i}), range(400)))
+    prefs = api_app.load_prefs()
+    assert prefs["workdir"] == "/somewhere" and {f"key{i}" for i in range(40)} <= set(prefs)
+    assert [p.name for p in tmp_path.iterdir()] == ["config.json"]

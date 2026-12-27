@@ -32,6 +32,7 @@ from batch import (
     move_aligned_outputs,
 )
 
+from focal_merge import read_when_free, replace_when_free
 from project import Project  # noqa: E402
 from api import win_dialogs
 
@@ -53,20 +54,25 @@ def _core() -> FocalPointAlignerCore:
     return _session
 
 
+_prefs_lock = threading.Lock()   # requests run side by side
+
+
 def load_prefs() -> dict:
-    if PREFS_PATH.exists():
-        try:
-            return json.loads(PREFS_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
-    return {}
+    try:
+        data = json.loads(read_when_free(PREFS_PATH).decode("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def save_prefs(data: dict) -> dict:
-    merged = load_prefs()
-    merged.update({k: v for k, v in data.items() if v is not None})
-    PREFS_PATH.write_text(json.dumps(merged, indent=2), encoding="utf-8")
-    return merged
+    with _prefs_lock:
+        merged = load_prefs()
+        merged.update({k: v for k, v in data.items() if v is not None})
+        tmp = PREFS_PATH.with_name(f".{PREFS_PATH.name}.tmp{os.getpid()}")   # never seen half written
+        tmp.write_text(json.dumps(merged, indent=2), encoding="utf-8")
+        replace_when_free(tmp, PREFS_PATH)
+        return merged
 
 
 # The app's own pages: the dev server and this engine (any port), and the desktop window
