@@ -265,3 +265,26 @@ def test_pausing_a_clip_lets_the_chosen_keyframe_go():
         {"frame": 18, "selected": None}, {"frame": 59, "selected": 59},
         {"frame": 18, "selected": None}, {"frame": 7, "selected": None}]
     assert "pauseAt({" in (root / "web" / "src" / "Aligner.jsx").read_text(encoding="utf-8")
+
+
+def test_moving_the_focal_point_keeps_where_it_sits_on_the_canvas(video_core):
+    """Place clip gliding from left to right: a click in Original (no place given) dropped the
+    keyframe's position, so the clip jumped to the middle there."""
+    core = video_core
+    core.set_focal_point(20, 20, keyframe_frame=0, framing="place", place_x=0.2, place_y=0.3)
+    core.set_focal_point(20, 20, keyframe_frame=11, place_x=0.8, place_y=0.3)
+    core.set_framing(0, place_x=0.5, place_y=0.5)
+    core.set_focal_point(24, 22, keyframe_frame=0)
+    assert core.place_at(0, 0) == (0.2, 0.3)
+    halfway = core.place_at(0, 5)
+    core.set_focal_point(24, 22, keyframe_frame=5)      # a new keyframe in between
+    assert core.place_at(0, 5) == pytest.approx(halfway)
+    assert core.place_at(0, 11) == (0.8, 0.3)
+
+
+def test_a_small_place_picture_is_reported_as_it_is_saved(video_core):
+    """Place shrinks further than Fill: after 8 the UI was told 8, while the export used the real size."""
+    core = video_core
+    core.set_focal_point(20, 20, crop_scale=20, framing="place")
+    assert core.session_snapshot()["images"][0]["crop_scale"] == 20
+    assert core.interpolate_focal_at(0, 3)[2] == 20

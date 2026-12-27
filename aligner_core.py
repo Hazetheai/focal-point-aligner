@@ -1874,8 +1874,8 @@ class FocalPointAlignerCore:
                 return got
         if idx in self.focal_points:
             fx, fy = self.focal_points[idx]
-            return (float(fx), float(fy), clamp_crop_scale(self.crop_scales.get(idx, DEFAULT_CROP_SCALE)))
-        return (w / 2.0, h / 2.0, clamp_crop_scale(self.crop_scales.get(idx, DEFAULT_CROP_SCALE)))
+            return (float(fx), float(fy), clamp_place_scale(self.crop_scales.get(idx, DEFAULT_CROP_SCALE)))
+        return (w / 2.0, h / 2.0, clamp_place_scale(self.crop_scales.get(idx, DEFAULT_CROP_SCALE)))
 
     def _sync_display_focal_from_keyframes(self, idx):
         """Keep top-level focal/crop_scale aligned with work_frame interpolation."""
@@ -2002,12 +2002,16 @@ class FocalPointAlignerCore:
                 self.save_focal_points()
                 return True
             prev = by_frame.get(frame) or {}
+            placed = {}
+            if any("place_x" in k for k in existing):   # where it sits on the canvas stays as it was here
+                placed["place_x"], placed["place_y"] = self.place_at(idx, frame)
             by_frame[frame] = {
                 "frame": frame,
                 "focal_x": fx,
                 "focal_y": fy,
                 "crop_scale": cs,
                 "ease": normalize_ease(ease if ease is not None else prev.get("ease", ease_v)),
+                **placed,
             }
             if in_f not in by_frame:
                 seed = by_frame[min(by_frame.keys())]
@@ -2573,7 +2577,7 @@ class FocalPointAlignerCore:
             elif has_focal and is_video_path(img_file):
                 # Migrate legacy single focal → In/Out keyframes at work or mid.
                 fx, fy = self.focal_points[idx]
-                cs = clamp_crop_scale(self.crop_scales.get(idx, DEFAULT_CROP_SCALE))
+                cs = clamp_place_scale(self.crop_scales.get(idx, DEFAULT_CROP_SCALE))
                 n = int(number("frame_count") or 1)
                 din, dout, dwork = default_video_range(n)
                 in_f = self.in_frames.get(idx, din)
@@ -3650,7 +3654,9 @@ class FocalPointAlignerCore:
                 "completed": i in self.completed,
                 "auto_center": bool(self.auto_center_flags.get(i, False)),
                 "focal_at_center": self.is_focal_at_center_idx(i),
-                "crop_scale": clamp_crop_scale(self.crop_scales.get(i, DEFAULT_CROP_SCALE)) if focal else DEFAULT_CROP_SCALE,
+                # Place goes further out than Fill (up to 64): shown as it is saved and exported.
+                "crop_scale": (clamp_place_scale if self.framing_for(i)["framing"] == "place" else clamp_crop_scale)(
+                    self.crop_scales.get(i, DEFAULT_CROP_SCALE)) if focal else DEFAULT_CROP_SCALE,
                 "flip_h": bool(self.flip_h.get(i, False)),
                 "flip_v": bool(self.flip_v.get(i, False)),
                 **self.framing_for(i),
