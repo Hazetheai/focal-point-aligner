@@ -323,12 +323,11 @@ def rename_keys(folder, renames: dict) -> bool:
         assets = sc.get("assets")
         if not assets:
             return False
-        changed = False
-        for old, new in renames.items():
-            if old == new or old not in assets:
-                continue
-            assets[new] = _merge_entry(assets.get(new), assets.pop(old))
-            changed = True
+        # All out first: a new name can be another file's old one (0000_a.jpg <-> 0001_a.jpg).
+        moved = {old: assets.pop(old) for old, new in renames.items() if old != new and old in assets}
+        changed = bool(moved)
+        for old, entry in moved.items():
+            assets[renames[old]] = _merge_entry(assets.get(renames[old]), entry)
         if changed:
             write_sidecar(folder, sc)
         return changed

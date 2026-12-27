@@ -299,3 +299,15 @@ def test_api_tags_refuses_unreadable(client, tmp_path):
     assert r.status_code == 409
     assert "Tags not saved" in r.json()["detail"]
     assert (src / "montage.json").read_text(encoding="utf-8") == "{oops"
+
+
+def test_rename_onto_each_others_names_keeps_tags_apart(tmp_path):
+    """Work in place numbers a.jpg and a.png as 0000_a.jpg and 0001_a.jpg; exported again in the other
+    order they swap names."""
+    folder = tmp_path / "set"
+    folder.mkdir()
+    montage_tags.edit_tags(folder, ["0000_a.jpg"], add=["one"])
+    montage_tags.edit_tags(folder, ["0001_a.jpg"], add=["two"])
+    assert montage_tags.rename_keys(folder, {"0000_a.jpg": "0001_a.jpg", "0001_a.jpg": "0000_a.jpg"})
+    assert montage_tags.folder_tags(folder, ["0000_a.jpg", "0001_a.jpg"])["files"] == {
+        "0000_a.jpg": ["two"], "0001_a.jpg": ["one"]}
