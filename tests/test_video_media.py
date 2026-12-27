@@ -289,3 +289,27 @@ def test_export_place_video_is_hap_alpha(tmp_path):
     frame = np.frombuffer(raw, dtype=np.uint8).reshape(72, 128, 4)
     assert frame[:, 70:, 3].max() == 0          # clear right of the picture (it spans x 0..64)
     assert frame[20:50, 10:50, 3].min() > 200   # picture is opaque
+
+
+def test_moving_a_clip_takes_its_trim_and_keyframes_along(mixed_folder, tmp_path):
+    """/shift and the CLI's move-image left them at the old position: on another clip."""
+    core = FocalPointAlignerCore({"input_folder": str(mixed_folder), "output_folder": str(tmp_path / "out"),
+                                  "target_width": 160, "target_height": 90})
+    vid = next(i for i in range(core.total_images) if core.is_video(i))
+    name = core.image_files[vid].name
+    core.navigate_to(vid)
+    core.set_video_range(vid, in_frame=2, out_frame=5)
+    core.set_focal_point(20, 20)
+    want = (2, 5, core.keyframes_for(vid), core.video_meta[vid])
+
+    def now():
+        i = [f.name for f in core.image_files].index(name)
+        return core.in_frames.get(i), core.out_frames.get(i), core.keyframes_for(i), core.video_meta.get(i)
+
+    last = core.total_images - 1
+    core.move_image(vid, 0 if vid else last)
+    assert now() == want
+    core.move_image([f.name for f in core.image_files].index(name), last)
+    core.navigate_to(last)
+    core.shift_current(-1)
+    assert now() == want

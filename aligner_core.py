@@ -4921,7 +4921,8 @@ class FocalPointAlignerCore:
         self.crop_scales = new_crop_scales
         self.flip_h = new_flip_h
         self.flip_v = new_flip_v
-        self.framing = {old_to_new.get(k, k): v for k, v in self.framing.items()}
+        for name in ("framing", *self._VIDEO_DICTS):
+            setattr(self, name, {old_to_new.get(k, k): v for k, v in getattr(self, name).items()})
         
         old_current = self.current_idx
         self.current_idx = old_to_new.get(old_current, old_current)
@@ -4977,9 +4978,10 @@ class FocalPointAlignerCore:
             return out
         self.flip_h = _swap_flag_map(self.flip_h)
         self.flip_v = _swap_flag_map(self.flip_v)
-        self.framing = {
-            (j if k == i else i if k == j else k): v for k, v in self.framing.items()
-        }
+        for name in ("framing", *self._VIDEO_DICTS):
+            setattr(self, name, {
+                (j if k == i else i if k == j else k): v for k, v in getattr(self, name).items()
+            })
         
         new_completed = set()
         for idx in self.completed:
