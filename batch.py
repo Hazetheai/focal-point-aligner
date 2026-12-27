@@ -5,6 +5,7 @@ Provides discovery / done-detection / ordering for batch (root-folder) mode,
 plus the merge and move-aligned operations.
 """
 
+import filecmp
 import json
 import logging
 import shutil
@@ -170,6 +171,11 @@ def merge_folders(sources, dest, use_aligned=True, delete_sources=False, prefixe
     failed_sources = set()
     used_names = set()
 
+    def taken(name, img):
+        """Used in this merge, or another picture's in the folder already (the same one: a merge run again)."""
+        there = dest / name
+        return name.lower() in used_names or (there.exists() and not filecmp.cmp(img, there, shallow=False))
+
     for i, src in enumerate(sources):
         src = Path(src)
         src_name = prefixes[i] if prefixes and i < len(prefixes) else src.name
@@ -192,17 +198,20 @@ def merge_folders(sources, dest, use_aligned=True, delete_sources=False, prefixe
 
         for img in imgs:
             new_name = f"{src_name}_{img.name}"
-            if new_name.lower() in used_names:
-                stem, ext = img.stem, img.suffix
-                k = 2
-                while f"{src_name}_{stem}_{k}{ext}".lower() in used_names:
-                    k += 1
-                new_name = f"{src_name}_{stem}_{k}{ext}"
-            used_names.add(new_name.lower())
             try:
+                k = 2
+                while taken(new_name, img):
+                    new_name = f"{src_name}_{img.stem}_{k}{img.suffix}"
+                    k += 1
+                used_names.add(new_name.lower())
                 if merged_count == 0:
                     dest.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(img, dest / new_name)
+                part = dest / f".{new_name}.part"   # a merge that is stopped leaves no half picture
+                try:
+                    shutil.copy2(img, part)
+                    replace_when_free(part, dest / new_name)
+                finally:
+                    part.unlink(missing_ok=True)
                 merged_count += 1
             except OSError as e:
                 skipped += 1

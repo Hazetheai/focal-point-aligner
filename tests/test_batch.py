@@ -1,6 +1,9 @@
 """Tests for batch.py - UI-free batch pipeline logic."""
+import shutil
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -284,3 +287,38 @@ def test_merge_keeps_every_file_of_folders_with_the_same_name(tmp_path):
     report = merge_folders(folders, dest, use_aligned=False, delete_sources=True)
     assert report["merged_count"] == 4
     assert sorted(p.read_bytes() for p in dest.iterdir()) == [bytes([i]) for i in range(4)]
+
+
+def test_a_second_merge_into_the_same_folder_replaces_nothing(tmp_path):
+    """Two cards with the same folder name, merged one after the other with their sources deleted: the first
+    card's pictures were replaced, and they were nowhere else."""
+    for card, text in (("one", b"first"), ("two", b"second")):
+        folder = tmp_path / card / "DCIM"
+        folder.mkdir(parents=True)
+        (folder / "001.jpg").write_bytes(text)
+        merge_folders([folder], tmp_path / "all", use_aligned=False, delete_sources=True)
+        assert not folder.exists()
+    assert sorted(f.read_bytes() for f in (tmp_path / "all").iterdir()) == [b"first", b"second"]
+
+
+def test_a_merge_that_was_stopped_can_be_run_again(tmp_path, monkeypatch):
+    """No picture twice, and no half copied one left."""
+    src = tmp_path / "DCIM"
+    src.mkdir()
+    for i in range(3):
+        (src / f"{i}.jpg").write_bytes(bytes([i]) * 9)
+    real = shutil.copy2
+
+    def stopped(a, b):
+        if Path(a).name == "1.jpg":
+            Path(b).write_bytes(b"half")
+            raise KeyboardInterrupt
+        return real(a, b)
+
+    with monkeypatch.context() as m:
+        m.setattr(shutil, "copy2", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            merge_folders([src], tmp_path / "all", use_aligned=False, delete_sources=True)
+    merge_folders([src], tmp_path / "all", use_aligned=False, delete_sources=True)
+    assert {f.name: f.read_bytes() for f in (tmp_path / "all").iterdir()} == {
+        f"DCIM_{i}.jpg": bytes([i]) * 9 for i in range(3)}
