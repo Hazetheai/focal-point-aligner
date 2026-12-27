@@ -22,6 +22,7 @@ import {
   drawRuleOfThirds,
   drawCompositionMask,
   interpolateFromKeyframes,
+  savedFraming,
   normalizeFraming,
   clampPlaceScale,
   clampPlace,
@@ -2045,15 +2046,13 @@ function PreviewStage({
         placeY: clampPlace(kf.place_y ?? placeY),
       }
     }
+    const saved = savedFraming(img)
     return {
-      x: img?.focal?.[0] ?? (img?.width || 0) / 2,
-      y: img?.focal?.[1] ?? (img?.height || 0) / 2,
-      cropScale: clampScaleFor(img, img?.crop_scale ?? DEFAULT_CROP_SCALE),
+      ...saved,
+      cropScale: clampScaleFor(img, saved.cropScale),
       flipH: Boolean(img?.flip_h),
       flipV: Boolean(img?.flip_v),
       framing,
-      placeX,
-      placeY,
     }
   }, [img, selectedKfFrame])
   const placeMode = committed.framing === 'place'

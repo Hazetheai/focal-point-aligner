@@ -379,3 +379,19 @@ export function interpolateFromKeyframes(keyframes, frame, placeDefault = { x: 0
   }
   return at(kfs[kfs.length - 1])
 }
+
+/**
+ * The saved framing of an item as it is shown: a clip with keyframes has the one of the frame at its
+ * playhead (its own `focal` may still be that of an earlier playhead), anything else its focal and scale.
+ */
+export function savedFraming(img) {
+  const placeX = clampPlace(img?.place_x)
+  const placeY = clampPlace(img?.place_y)
+  return interpolateFromKeyframes(img?.keyframes, img?.work_frame ?? 0, { x: placeX, y: placeY }) || {
+    x: img?.focal?.[0] ?? (img?.width || 0) / 2,
+    y: img?.focal?.[1] ?? (img?.height || 0) / 2,
+    cropScale: img?.crop_scale ?? DEFAULT_CROP_SCALE,
+    placeX,
+    placeY,
+  }
+}

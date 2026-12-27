@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -226,3 +228,22 @@ def test_clear_focal_removes_all_video_keyframes(video_core):
     assert core.keyframes_for(vidx) == []
     assert vidx not in core.focal_points
     assert vidx not in core.completed
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
+def test_preview_shows_the_framing_of_the_frame_at_the_playhead():
+    # Opening Original puts the playhead at In without saving it: `focal` is still that of frame 62.
+    clip = {"width": 1280, "height": 720, "focal": [757, 305], "crop_scale": 1, "work_frame": 0,
+            "place_x": 0.25, "place_y": 0.5,
+            "keyframes": [{"frame": 0, "focal_x": 256, "focal_y": 446, "crop_scale": 2},
+                          {"frame": 89, "focal_x": 1024, "focal_y": 230, "crop_scale": 1}]}
+    photo = {"width": 400, "height": 300, "focal": [100, 50], "crop_scale": 1.5, "keyframes": []}
+    crop_js = (Path(__file__).resolve().parent.parent / "web" / "src" / "crop.js").as_uri()
+    script = "import {savedFraming} from %s; console.log(JSON.stringify(%s.map(savedFraming)))" % (
+        json.dumps(crop_js), json.dumps([clip, photo, {"width": 400, "height": 300}]))
+    proc = subprocess.run(["node", "--input-type=module", "-e", script],
+                          capture_output=True, text=True, check=True)
+    got = json.loads(proc.stdout)
+    assert got[0] == {"x": 256, "y": 446, "cropScale": 2, "placeX": 0.25, "placeY": 0.5}
+    assert (got[1]["x"], got[1]["y"], got[1]["cropScale"]) == (100, 50, 1.5)
+    assert (got[2]["x"], got[2]["y"]) == (200, 150)
