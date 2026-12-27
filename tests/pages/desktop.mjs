@@ -145,6 +145,20 @@ export const scenarios = {
     await p.has('.set-row')
     await p.until(async () => byName(await saved('one'), 'a1.jpg').focal, 'the focal point placed before a reload')
   },
+  /** Closed while X, Del or Reset is on its way: what it was to remove must not be saved again. */
+  async reload_while_dropping({ p, url, call, open }) {
+    for (const [key, what] of [['x', 'the picture after the discarded one'], ['Delete', 'a focal point just cleared']]) {
+      await open('one')
+      await p.mouse(STAGE, [0.4, 0.4])
+      await p.net({ late: 60000 }) // done in the engine, the answer still to come
+      await p.keys(key)
+      await p.until('window.__net.answered', 'the engine to do it')
+      await p.go(url)
+      await p.has('.set-row')
+      await p.idle()
+      assert.deepEqual(focals(await call('/session')), Object.fromEntries((await call('/session')).images.map((im) => [im.filename, null])), `closing saved the edit to ${what}`)
+    }
+  },
   /** Only looking, on every tab and through a clip's keyframes, writes nothing. */
   async only_looked({ p, open, at, tab, setFocals, pick }) {
     await setFocals('film', [[0, 160, 90, 0], [0, 100, 60, 15], [0, 200, 90, 29]])

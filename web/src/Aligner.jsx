@@ -3479,6 +3479,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   sessionRef.current = session
   const leaving = useRef(false)
   const notSaved = useRef(undefined) // the edit that could not be saved when leaving (null: a length)
+  const dropping = useRef(false) // X, Del or Reset is on its way: closing the page must not save the edit it drops
   colsRef.current = cols
   pendingRef.current = pending
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }))
@@ -3619,9 +3620,16 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     }
   }
 
+  /** Run a request that throws the edit in progress away. */
+  const drop = async (request) => {
+    dropping.current = true
+    try { return await request() } finally { dropping.current = false }
+  }
+
   // Closing or reloading the page: the request outlives it.
   const onPageHide = useRef(null)
   onPageHide.current = () => {
+    if (dropping.current) return
     const p = pendingRef.current || previewDraftRef.current
     if (p && !p.saved) api.setFocal(focalBody(p), { keepalive: true }).catch(() => {})
   }
@@ -3962,7 +3970,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     discarding.current = true
     try {
       await holdFlushRef.current?.().catch(() => {}) // it goes by position: not after another picture took this one's
-      const next = await api.discard(session.current_idx)
+      const next = await drop(() => api.discard(session.current_idx))
       if (next.empty) await leave({ save: false })
       else apply(next)
     } finally {
@@ -4078,7 +4086,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           }
           return
         }
-        apply(await api.clearFocal(session.current_idx))
+        apply(await drop(() => api.clearFocal(session.current_idx)))
       } else if (k === 'p' || k === 'P') await switchTab(tab === 'preview' ? 'original' : 'preview')
       else if (k === 'o' || k === 'O') {
         const mode = session.alignment_mode === 'portrait' ? 'landscape' : 'portrait'
@@ -4160,7 +4168,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     setResetting(true)
     setError('')
     try {
-      apply(await api.reset())
+      apply(await drop(() => api.reset()))
       setResetOpen(false)
     } catch (err) {
       setError(err.message)
@@ -4924,7 +4932,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             kbd="Del"
             label={img?.media_kind === 'video' ? 'Clear KFs' : 'Clear'}
             danger
-            onClick={async () => { try { apply(await api.clearFocal(session.current_idx)) } catch (err) { setError(err.message) } }}
+            onClick={async () => { try { apply(await drop(() => api.clearFocal(session.current_idx))) } catch (err) { setError(err.message) } }}
           />
         )}
         <Hotkey kbd="P" label="Preview" onClick={() => switchTab(tab === 'preview' ? 'original' : 'preview')} />
