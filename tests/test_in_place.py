@@ -269,3 +269,14 @@ def test_stopped_while_rendering_leaves_nothing_behind(archive, fake_trash, monk
     assert _media(folder) == ["img0.jpg", "img1.jpg", "img2.jpg", "img3.jpg"]
     assert core.export_in_place("landscape")["exported"] == 1
     assert _media(folder)[0] == "0000_img0.jpg"
+
+
+def test_a_damaged_file_nobody_discarded_is_not_trashed(archive, fake_trash):
+    proj, folder = archive
+    (folder / "half.jpg").write_bytes(b"cut off")
+    core = FocalPointAlignerCore(proj.core_config("archive", 40, 30))
+    assert "half.jpg" not in [f.name for f in core.image_files]
+    core.save_focal_points()
+    FocalPointAlignerCore(proj.core_config("archive", 40, 30)).export_in_place("landscape")
+    assert (folder / "half.jpg").read_bytes() == b"cut off"
+    assert list(fake_trash.iterdir()) == []

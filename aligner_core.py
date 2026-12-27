@@ -531,6 +531,17 @@ def read_image(path, flags=cv2.IMREAD_UNCHANGED):
         return None
 
 
+def _can_judge(path) -> bool:
+    """Whether a failed probe says something about the file itself: its bytes can be read and, for a
+    clip, ffmpeg is there to decode it."""
+    try:
+        with open(path, "rb") as f:
+            f.read(1)
+    except OSError:
+        return False
+    return not is_video_path(path) or (ffmpeg_available() and shutil.which("ffprobe") is not None)
+
+
 def _exif_orientation(img_path):
     if not PIL_AVAILABLE:
         return 1
@@ -2701,18 +2712,25 @@ class FocalPointAlignerCore:
     def _validate_and_discard_images(self):
         """Validate media via header/video probe; move undecodable files aside.
 
-        Stores original (width, height) in image_dimensions without a full decode.
+        Stores original (width, height) in image_dimensions without a full decode. A file that
+        cannot be judged now (online-only while offline, locked, no rights, a clip without ffmpeg)
+        is only left out of this session.
         """
         if not self.image_files:
             return
         
         invalid_indices = []
+        unread = set()
         
         for idx, img_file in enumerate(self.image_files):
             meta = probe_media_meta(img_file)
             if meta is None:
-                logger.warning(f"[VALIDATE] Invalid media (cannot probe): {img_file.name}")
                 invalid_indices.append(idx)
+                if not _can_judge(img_file):
+                    logger.warning(f"[VALIDATE] Cannot be read now, left out: {img_file.name}")
+                    unread.add(idx)
+                    continue
+                logger.warning(f"[VALIDATE] Invalid media (cannot probe): {img_file.name}")
                 self.invalid_images.add(img_file.name)
                 continue
             self.image_dimensions[idx] = (meta["width"], meta["height"])
@@ -2730,14 +2748,14 @@ class FocalPointAlignerCore:
         
         logger.info(f"[VALIDATE] Found {len(invalid_indices)} invalid files, moving to discarded/invalid/")
         
-        if self.virtual_media:
-            # Read-only source: remember the names instead of moving the files.
-            for idx in invalid_indices:
-                self.discarded.add(self.image_files[idx].name)
-        else:
+        # A read-only source is not changed: the file is left out each time it is opened. (Not counted
+        # as discarded, which Work in place moves to the Trash.)
+        if not self.virtual_media and len(unread) < len(invalid_indices):
             invalid_folder = self.input_folder / "discarded" / "invalid"
             invalid_folder.mkdir(parents=True, exist_ok=True)
             for idx in reversed(invalid_indices):
+                if idx in unread:
+                    continue
                 img_file = self.image_files[idx]
                 dest = invalid_folder / img_file.name
                 if img_file.exists():

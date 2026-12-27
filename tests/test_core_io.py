@@ -5,6 +5,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+import aligner_core
 from aligner_core import FocalPointAlignerCore, probe_image_meta, probe_image_size
 
 
@@ -187,3 +188,39 @@ def test_export_reports_a_picture_it_cannot_read_or_write(tmp_path, monkeypatch)
     assert sorted(p.name for p in core.output_folder.glob("*.jpg")) == ["0000.jpg", "0002.jpg"]
     disk_full.on = True
     assert core.export_aligned(core.output_folder) == 0
+
+
+def test_a_file_that_cannot_be_read_now_stays_where_it_is(tmp_path, monkeypatch):
+    """Online-only while offline, locked, or a clip without ffmpeg: not damaged, so never moved."""
+    img_dir = tmp_path / "photos"
+    _make_images(img_dir, 3)
+    core = _make_core_at(img_dir, tmp_path)
+    core.focal_points = {i: (100 + i, 50) for i in range(3)}
+    core.save_focal_points()
+    (img_dir / "clip.mov").write_bytes(b"HAP without ffmpeg")
+    (img_dir / "broken.jpg").write_bytes(b"really damaged")
+    real_open, blocked = open, img_dir / "image0001.jpg"
+
+    def offline(path, *a, **k):
+        if str(path) == str(blocked):
+            raise TimeoutError(60, "Operation timed out")
+        return real_open(path, *a, **k)
+
+    with monkeypatch.context() as m:
+        m.setattr("builtins.open", offline)
+        m.setattr(aligner_core, "probe_media_meta",
+                  lambda p, real=aligner_core.probe_media_meta: None if Path(p) == blocked else real(p))
+        m.setattr(aligner_core, "ffmpeg_available", lambda: False)
+        core = _make_core_at(img_dir, tmp_path)
+        assert [f.name for f in core.image_files] == ["image0000.jpg", "image0002.jpg"]
+        core.save_focal_points()
+    assert blocked.is_file() and (img_dir / "clip.mov").is_file()
+    assert [p.name for p in (img_dir / "discarded" / "invalid").iterdir()] == ["broken.jpg"]
+    (img_dir / "clip.mov").unlink()
+    core = _make_core_at(img_dir, tmp_path)
+    assert core.focal_points == {i: (100 + i, 50) for i in range(3)}
+
+
+def _make_core_at(img_dir, tmp_path, **config):
+    return FocalPointAlignerCore({"input_folder": str(img_dir), "output_folder": str(tmp_path / "out"),
+                                  "target_width": 640, "target_height": 360, **config})
