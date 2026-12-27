@@ -290,11 +290,20 @@ class Project:
     def sets(self):
         out = self.internal_sets()
         names = {s["name"] for s in self.sources}
+        clash = {n.lower() for n in names}
+        first = set()   # names an in-workdir folder keeps although an added one has them too
         for s in out:  # an in-workdir folder that appeared later must not take an added set's focal data
-            s["name"] = self._unique_name(s["name"], names)
+            if s["name"].lower() in clash and self._state_is_of(s["name"], s["source"]):
+                first.add(s["name"].lower())   # up to 0.8.1 it did, and the data under the name is its own now
+            else:
+                s["name"] = self._unique_name(s["name"], names)
             names.add(s["name"])
         for src in self.sources:
-            out.append({"name": src["name"], "source": Path(src["path"]), "external": True})
+            name = src["name"]
+            if name.lower() in first:
+                name = self._unique_name(name, names)
+                names.add(name)
+            out.append({"name": name, "source": Path(src["path"]), "external": True})
         return out
 
     def get(self, name: str):
@@ -311,6 +320,12 @@ class Project:
             name = f"{base}-{n}"
             n += 1
         return name
+
+    def _state_is_of(self, name: str, folder: Path) -> bool:
+        """Whether the focal data under ``name`` was last saved for ``folder``."""
+        state = self.state_dir(name)
+        made_for = provenance.resolve_stored(_read_json(state / "focal_points.json").get("_meta"), "source_folder", state)
+        return made_for is not None and made_for.resolve() == Path(folder).resolve()
 
     def _state_fits(self, name: str, folder: Path) -> bool:
         """Whether focal data left under ``name`` can be ``folder``'s: it is unless it was made for
@@ -730,7 +745,9 @@ class Project:
         tags in the folder's montage.json (``fix_media_extensions``).
         """
         folders = []
-        for s in (self.sets() if self.in_place else self.internal_sets()):
+        for s in self.sets():
+            if s["external"] and not self.in_place:
+                continue
             if not Path(s["source"]).is_dir():
                 continue
             state = self.state_dir(s["name"])

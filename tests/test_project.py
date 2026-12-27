@@ -254,3 +254,33 @@ def test_two_folders_with_one_name_never_share_focal_points(tmp_path):
     (tmp_path / "x" / "Berlin").rename(tmp_path / "Berlin")
     assert proj.add_sources([tmp_path / "Berlin"]) == ["Berlin"]
     assert _focal(proj, "Berlin") == {0: (5, 5)}
+
+
+def test_a_working_directory_from_081_keeps_its_focal_points_when_names_clash(tmp_path):
+    """Up to 0.8.1 the folder in the working directory had the name and the added one "-2": each still
+    finds the focal points saved for it."""
+    _img(tmp_path / "x" / "cats" / "1.jpg")
+    _img(tmp_path / "work" / "cats" / "1.jpg")
+    proj = Project(tmp_path / "work")
+    proj.sources = [{"name": "cats", "path": str(tmp_path / "x" / "cats")}]
+    proj.save()
+    for name, folder, x in (("cats", tmp_path / "work" / "cats", 11), ("cats-2", tmp_path / "x" / "cats", 22)):
+        core = FocalPointAlignerCore({"input_folder": str(folder), "state_folder": str(proj.state_dir(name)),
+                                      "output_folder": str(proj.output_dir(name))})
+        core.focal_points[0] = (x, x)
+        core.save_focal_points()
+    proj = Project(tmp_path / "work")
+    assert _names(proj) == [("cats", "work"), ("cats-2", "x")]
+    assert (_focal(proj, "cats"), _focal(proj, "cats-2")) == ({0: (11, 11)}, {0: (22, 22)})
+
+
+def test_fix_extensions_leaves_an_added_set_of_the_same_name_alone(tmp_path):
+    _img(tmp_path / "x" / "cats" / "1.jpg")
+    proj = Project(tmp_path / "work")
+    proj.add_sources([tmp_path / "x" / "cats"])
+    _with_focal(proj, "cats")
+    (tmp_path / "work" / "cats").mkdir()
+    Image.new("RGB", (80, 60)).save(tmp_path / "work" / "cats" / "1.jpg", format="PNG")
+    _with_focal(proj, "cats-2", x=9)
+    assert proj.fix_extensions()["renamed"] == 1
+    assert (_focal(proj, "cats"), _focal(proj, "cats-2")) == ({0: (5, 5)}, {0: (9, 9)})
