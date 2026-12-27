@@ -2557,7 +2557,9 @@ class FocalPointAlignerCore:
                 has_focal = True
             ow = coords.get("original_width", 0)
             oh = coords.get("original_height", 0)
-            if ow and oh:
+            # The file's own size counts: up to 0.8.1 a preview that finished after the order had changed could
+            # save another picture's size here.
+            if ow and oh and not all(self.image_dimensions.get(idx) or (0, 0)):
                 self.image_dimensions[idx] = (ow, oh)
             self.auto_center_flags[idx] = coords.get("auto_center", False)
             if "crop_scale" in coords:

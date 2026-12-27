@@ -383,3 +383,16 @@ def test_an_order_with_an_item_twice_is_refused(tmp_path):
     for order in ([0, 0, 1], [0, 1, 3], [-1, 0, 1]):
         assert not core.apply_arrange_order(order)
     assert [f.name for f in core.image_files] == ["p0.jpg", "p1.jpg", "p2.jpg"]
+
+
+def test_a_wrong_size_saved_by_an_older_version_is_put_right(tmp_path):
+    """0.8.1: Enter, then a new order while the preview was still being drawn. The size of the picture that had
+    the place before was saved, and the crop box was drawn for it."""
+    folder = tmp_path / "set"
+    _make_images(folder, 1, size=(640, 360))
+    (folder / "focal_points.json").write_text(json.dumps({"_meta": {"version": "2.0"}, "image0000.jpg": {
+        "focal_x": 600, "focal_y": 300, "original_width": 300, "original_height": 200}}))
+    core = FocalPointAlignerCore({"input_folder": str(folder), "output_folder": str(tmp_path / "out"),
+                                  "target_width": 160, "target_height": 90})
+    assert core.image_dimensions == {0: (640, 360)} and core.focal_points == {0: (600, 300)}
+    assert core.session_snapshot()["images"][0]["width"] == 640
