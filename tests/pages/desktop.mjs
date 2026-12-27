@@ -201,6 +201,50 @@ export const scenarios = {
   },
 
   // ---- keys faster than the server answers
+  /** Keys typed after Esc were meant for the set being left. */
+  async keys_after_leaving({ p, call, at }) {
+    await p.click('[data-tour="work-through"]')
+    await at('c1.mp4')
+    await p.net({ slow: 300 })
+    await p.keys('ArrowRight', 'Escape', 'x')
+    await at('a1.jpg')
+    await p.idle()
+    assert.equal((await call('/session')).total, 5, 'X typed in the last set discarded a picture of the next one')
+  },
+  /** One request that is never answered must not take the keyboard with it. */
+  async hung_request({ p, open, at }) {
+    await p.timers({ 10000: 500 })
+    await open('one')
+    await p.net({ hang: '/navigate' })
+    await p.keys('ArrowRight', 'x')
+    await p.has('.toast')
+    await p.net({ hang: '' })
+    await p.keys('ArrowRight')
+    await at('a2.jpg')
+    await p.keys('Escape')
+    await p.has('.set-row')
+  },
+  /** Leaving while the save is never answered: the same message as for one that fails. */
+  async hung_leave({ p, open }) {
+    await p.timers({ 10000: 500 })
+    await open('one')
+    await p.mouse(STAGE, [0.4, 0.4])
+    await p.net({ hang: '/focal' })
+    await p.click('[data-tour="done"]')
+    await p.has('.toast')
+    await p.click('[data-tour="done"]')
+    await p.has('.set-row')
+  },
+  /** The engine is stuck for a while and someone presses X again and again: one picture goes. */
+  async impatient_discard({ p, open, saved }) {
+    await open('one')
+    await p.net({ slow: 4000 })
+    await p.keys('x')
+    await p.js('new Promise((ok) => setTimeout(ok, 2200))')
+    await p.keys('x', 'x')
+    await p.idle()
+    assert.equal((await saved('one')).total, 4)
+  },
   async fast_enter({ p, open, at, saved }) {
     await open('one')
     await p.net({ slow: 150 })

@@ -3398,6 +3398,10 @@ function ArrangeTagsPanel({ tagState, files, open, setOpen, rootRef }) {
   )
 }
 
+const KEY_WAIT_MS = 2000
+const NO_ANSWER_MS = 10000
+const noAnswer = () => new Promise((_, no) => { setTimeout(() => no(new Error('the engine does not answer')), NO_ANSWER_MS) })
+
 export default function Aligner({ session, setSession, batchMode, onFinished, theme = 'dark', onToggleTheme, onOpenHelp }) {
   const [tab, setTab] = useState('original')
   const [pending, setPending] = useState(null)
@@ -3674,11 +3678,12 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   const leave = async ({ save = true } = {}) => {
     if (leaving.current) return
     leaving.current = true
+    keyQueue.current = [] // typed for the set being left, not for the next one
     try {
       if (save) {
         const edit = pendingRef.current || previewDraftRef.current
         try {
-          await flushPending()
+          await Promise.race([flushPending(), noAnswer()])
         } catch (err) {
           if (notSaved.current !== edit) {
             notSaved.current = edit
@@ -4135,15 +4140,29 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   }, [session, pending, tab, exportOpen, playerOpen, resetOpen, resetting, clearSlotOpen, clearingSlot, onFinished, setShowGrid, maskImage, previewWrap])
 
   // One key at a time: a key pressed while the last one is still saving waits, and then acts on
-  // the picture shown by then (Enter Enter saved the same picture twice and skipped one).
+  // the picture shown by then (Enter Enter saved the same picture twice and skipped one). When the
+  // engine is stuck, keys pressed after KEY_WAIT_MS are dropped (X pressed again out of impatience
+  // is not meant for the next picture), and after NO_ANSWER_MS the keyboard stops waiting for it.
   const onKeyRef = useRef(onKey)
   onKeyRef.current = onKey
   const keyQueue = useRef([])
   const keyBusy = useRef(false)
   const [keysDone, setKeysDone] = useState(0)
+  const keyRun = useRef({ since: 0 })
   const runKey = useCallback((e) => {
+    const run = { since: performance.now() }
+    keyRun.current = run
     keyBusy.current = true
-    onKeyRef.current(e).finally(() => setKeysDone((n) => n + 1))
+    const stuck = setTimeout(() => {
+      keyRun.current = {}
+      keyQueue.current = []
+      keyBusy.current = false
+      setError('The engine has not answered for 10 seconds.')
+    }, NO_ANSWER_MS)
+    onKeyRef.current(e).finally(() => {
+      clearTimeout(stuck)
+      if (keyRun.current === run) setKeysDone((n) => n + 1)
+    })
   }, [])
   useEffect(() => { // runs once the page shows what the last key did
     const next = keyQueue.current.shift()
@@ -4157,7 +4176,8 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       if (!['original', 'preview', 'arrange'].some((t) => hotkeyAllowed(t, e.key))) return
       if (!keyBusy.current) { runKey(e); return }
       e.preventDefault()
-      if (!e.repeat && !leaving.current) keyQueue.current.push(e)
+      if (e.repeat || leaving.current || e.timeStamp - keyRun.current.since > KEY_WAIT_MS) return
+      keyQueue.current.push(e)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
