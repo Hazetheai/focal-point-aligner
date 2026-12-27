@@ -2,7 +2,7 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
-## Unreleased
+## 0.8.2 (2026-12-28)
 
 Fixes from a review of the whole app. **If you use it on two computers, update both together:** 0.8.1 still drops the
 focal points of files that have not arrived through Dropbox yet.
@@ -12,6 +12,10 @@ focal points of files that have not arrived through Dropbox yet.
 - **Work in place** no longer stops halfway because of one locked file or one duplicate without a focal point. If it is
   stopped (the app quits, the computer switches off), it finishes the next time you open the set. If it cannot, the
   message says what to do.
+- **Export** no longer leaves half a clip behind when the app quits, crashes or the disk fills up. The files of an earlier
+  export stay as they were until all new ones are ready, and a set counts as exported only when every file is there.
+- **Closing the app** saves the focal point or length you changed just before. It closes within a few seconds even when
+  its engine hangs.
 - Focal points are no longer lost when a set is opened before Dropbox has fetched all its pictures, when one value in the
   file is damaged, for names with umlauts used on a Mac and a PC, or when two windows change the working directory.
 - Merging folders of the same name no longer replaces files of the same name.
