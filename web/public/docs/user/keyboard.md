@@ -31,8 +31,8 @@ The strip at the bottom of the window always shows the shortcuts that work in th
 | F | Switch Fill / Place |
 | K | Trim (Place only) |
 | N | Neighbours: beside, above & below, or off |
-| Del | Remove the focal point (videos: all keyframes) |
-| G / I | Grid / composition mask |
+| Del or Backspace | Remove the focal point (videos: all keyframes) |
+| G / I | Grid / composition mask (load one in the **Guides** menu first) |
 
 ## Preview
 

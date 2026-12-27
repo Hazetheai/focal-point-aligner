@@ -39,7 +39,7 @@ Opener pickers use `POST /dialog/folder` (`multiple: true` → osascript "with m
 - Windows: `.\scripts\build_windows.ps1` → `src-tauri\target\release\bundle\nsis\`
 - Windows **portable zip** (exe + Python sources + venv for a collaborator): `.\scripts\pack_windows_portable.ps1` → `releases/FocalPointAligner-portable-v*.zip` (build on native Windows; no signing cert required)
 - `./scripts/open-app.sh` / `.\scripts\open-app.ps1` set `FPA_ROOT` and open the built app
-- First open: macOS Finder → right-click → **Open** (Gatekeeper); Windows may show SmartScreen (unsigned)
+- First open: if macOS blocks it, System Settings → **Privacy & Security** → **Open Anyway** (Gatekeeper); Windows may show SmartScreen (unsigned)
 - Dev/checkout shell embeds the web UI and spawns project venv Python `-m api.app` (needs this checkout + venv, or `FPA_ROOT` / `FPA_PYTHON`); portable zip embeds its own `venv` next to the exe
 - Engine lifecycle (`src-tauri/src/lib.rs`): the shell passes `FPA_PARENT_PID`, and `api.app.exit_with_parent()` exits the engine when the app process ends (even a crash / force quit). On quit the shell also kills it (`RunEvent::Exit`; managed state is not dropped). At start, if port 8765 answers `/health` with `pid` + `root` of this same checkout, the leftover engine is stopped first; anything else on the port is left alone (logged).
 - User docs: `docs/user/` bundled as Tauri resources; native **Help** menu emits `open-docs`; `web/src/Help.jsx` viewer (+ Help button in browser). See "Help, help levels, tour"

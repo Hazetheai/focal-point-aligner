@@ -32,7 +32,7 @@ Press **A** for **Arrange** and drag the thumbnails, or let **Color / Depth / Le
 
 ## 7. Export
 
-Press **E**, then **Landscape** (or **Portrait**). The files land in `<working directory>/<set>_aligned`. Press **Done** to go back to your sets.
+Press **E**, then **Landscape** (or **Portrait**). The files land in `<working directory>/<set>_aligned`; pictures without a focal point are left out. Press **Done** to go back to your sets.
 
 Tidying a folder for good instead (an archive)? Choose **Work in place** on the start screen, or in the export window. Then export replaces the pictures in their own folder, numbered in your order (`0000_name`, `0001_name`, …), and the originals go to the Trash. See [The screens → Work in place](screens.md#work-in-place).
 

@@ -10,7 +10,7 @@ End-user docs ship with the app (**Help** menu / in-app Help button). Source: [`
 
 | | Dev (`npm run dev`) | Desktop build |
 |-|---------------------|---------------|
-| Node.js 18+ | yes | yes |
+| Node.js 20.19+ or 22.12+ | yes | yes |
 | Python 3.10+ | yes | yes |
 | Rust / Cargo | — | yes |
 | ffmpeg on `PATH` | for video | for video |
@@ -31,10 +31,10 @@ Creates `./venv` if needed, installs deps, starts the API on **8765**, Vite on *
 
 `npm run dev` is cross-platform: Unix uses `scripts/dev.sh`, **native Windows PowerShell** uses `scripts/dev.ps1` (no WSL required).
 
-**Windows (PowerShell)** — after installing Node 18+ and Python 3.10+ with “Add to PATH”:
+**Windows (PowerShell)** — after installing Node 22.12+ and Python 3.10+ with “Add to PATH”:
 
 ```powershell
-cd FocalPointAligner
+cd focal-point-aligner
 npm install
 npm --prefix web install
 npm run dev
@@ -54,7 +54,7 @@ The desktop shell still needs **this checkout + `./venv`**. Set `FPA_ROOT` (and 
 
 Output: `src-tauri/target/release/bundle/macos/Focal Point Aligner.app`
 
-- **Unsigned:** first launch via Finder → right-click → **Open** (Gatekeeper).
+- **Unsigned:** if macOS blocks the first launch, allow it in System Settings → **Privacy & Security** → **Open Anyway** (Gatekeeper).
 - Dev window without a full release build: `npm run desktop`.
 
 ### Windows
@@ -97,7 +97,7 @@ There is no PyQt / PyInstaller app path anymore.
 3. **Preview** — the exported result: pan/zoom fine-tune; Flip X / Flip Y; overlay the previous/next picture; Compare (**C**) + Commit (**Enter**). Videos: **Play** / **Space**, Keyframes popover.
 4. **Arrange** — Original/Aligned thumbnails; Reverse; slots **0–6**; AutoArrange Color / Depth / Lead / Faces; drag to reorder; restore discarded pictures.
 5. **Framing** per picture (set default too; **F** toggles): **Fill** covers the frame (JPEG / MP4); **Place** keeps the whole picture anywhere on a transparent canvas, with Fit / Fill size / 1:1 / Center, snapping and **Trim** (**K**) (PNG / HAP Alpha `.mov`).
-6. **E** / Export writes `{idx:04d}.jpg|png|mp4|mov` into `<workdir>/<set>_aligned` in Arrange order (ffmpeg for video). With **Work in place** it replaces the files in the set's own folder instead, renamed `0000_name.ext` in order (see below); the export window can switch for one export. **Esc** / Done returns to the sets (or the next set when working through).
+6. **E** / Export writes `{idx:04d}.jpg|png|mp4|mov` into `<workdir>/<set>_aligned` in Arrange order (ffmpeg for video); pictures without a focal point are left out. With **Work in place** it replaces the files in the set's own folder instead, renamed `0000_name.ext` in order (see below); the export window can switch for one export. **Esc** / Done returns to the sets (or the next set when working through).
 
 **Help** (header button / Help menu): plain-language guide with annotated screenshots, **Check setup** (`GET /diagnostics`) on the troubleshooting page, help levels (High explains every button on hover, Medium = normal tooltips, Low = name only after a pause) and an on-screen tour of each screen.
 

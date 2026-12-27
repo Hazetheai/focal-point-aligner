@@ -4,7 +4,7 @@ Use **native Windows PowerShell** (not WSL) for both `npm run dev` and the Tauri
 
 ## Quick start (dev UI)
 
-1. Install **Git**, **Node.js 18+**, **Python 3.10+** (check “Add python.exe to PATH”), and **ffmpeg** on PATH for video.
+1. Install **Git**, **Node.js 22.12+**, **Python 3.10+** (check “Add python.exe to PATH”), and **ffmpeg** on PATH for video.
 2. Clone the repo, open PowerShell in the repo root.
 3. `npm install` then `npm run dev` (runs `scripts/dev.ps1`).
 

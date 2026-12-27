@@ -45,7 +45,7 @@ Open:
 ./scripts/open-app.sh
 ```
 
-First Gatekeeper open: Finder → right-click the `.app` → **Open**.
+If Gatekeeper blocks the first open: System Settings → **Privacy & Security** → **Open Anyway**.
 The app still needs this checkout + `./venv`.
 
 ## Ship a Windows build

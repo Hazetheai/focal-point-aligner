@@ -136,7 +136,7 @@ ditto "$APP_SRC" "$APP_DST"
   echo "  # or: ./scripts/open-app.sh"
   echo ""
   echo "Needs this checkout + ./venv (FPA_ROOT is set by open-app.sh)."
-  echo "Unsigned: first open via Finder → right-click → Open."
+  echo "Unsigned: if macOS blocks the first open, System Settings → Privacy & Security → Open Anyway."
 } >"$OUT_DIR/NOTES.txt"
 
 ln -sfn "$TAG" "$ROOT/releases/latest"

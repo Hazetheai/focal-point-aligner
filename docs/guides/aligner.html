@@ -91,7 +91,6 @@ details h3{margin-top:14px}
 <div class="wrap">
 
 <h1>Focal Point Aligner</h1>
-<p class="muted">User guide · version 0.8.0</p>
 <nav class="toc" aria-label="Sections">
   <a href="#what">What it is</a><a href="#need">What you need</a><a href="#start">Start here</a>
   <a href="#controls">The controls that matter</a><a href="#tools">With the other tools</a><a href="#problems">When something's wrong</a>
@@ -126,18 +125,18 @@ details h3{margin-top:14px}
 <h2 id="need">What you need</h2>
 <ul>
   <li>An app, not a <code>.tox</code>: a Python engine with a web page, in the browser or its own window, on Windows or the Mac.</li>
-  <li><b>Node.js</b> 18 or newer and <b>Python</b> 3.10 or newer. <b>ffmpeg</b> on the PATH for clips; photos work without it.</li>
+  <li><b>Node.js</b> 22.12 or newer and <b>Python</b> 3.10 or newer. <b>ffmpeg</b> on the PATH for clips; photos work without it.</li>
   <li>Optional: <b>Montage</b> in <code>C:\Dev\montage</code> or <code>~/Dev/montage</code>, for <b>Open in Montage</b>.</li>
 </ul>
 
 <h2 id="start">Start here</h2>
 <ol>
   <li>Get the app: the <code>focal-point-aligner</code> repo, on the PC in <code>C:\Dev\focal-point-aligner</code> (elsewhere, clone <code>github.com/Hazetheai/focal-point-aligner</code>). Desktop builds are made from it and still need it.</li>
-  <li>In that folder run <code>npm run dev</code>: it sets itself up, starts the app and opens the browser (<kbd>Ctrl</kbd>+<kbd>C</kbd> stops it). Or open a build with <code>.\scripts\open-app.ps1</code> (Mac: <code>./scripts/open-app.sh</code>).</li>
+  <li>In that folder run <code>npm run dev</code>: it sets itself up, starts the app and opens the browser (<kbd>Ctrl</kbd>+<kbd>C</kbd> stops it). Or, once a desktop build is made (see the README), open it with <code>.\scripts\open-app.ps1</code> (Mac: <code>./scripts/open-app.sh</code>).</li>
   <li><b>Choose working directory</b>: an empty folder for everything the app makes. Your originals are not changed. <b>Add folders</b>: each folder of photos or clips becomes a <b>set</b>. Click one to open it.</li>
   <li>A set has three tabs: <b>Original</b> (the focal points), <b>Preview</b> (the exact result) and <b>Arrange</b> (the order). Pick the <b>Size</b> in the action bar, such as <i>16:9 · 1920×1080</i>. On Original, click the spot that matters; <kbd>Enter</kbd> saves and goes to the next picture.</li>
   <li><kbd>P</kbd> opens Preview to check; <kbd>A</kbd> opens Arrange to drag them into order.</li>
-  <li><kbd>E</kbd> exports. Size sets the shape; <b>Landscape</b> / <b>Portrait</b> turns it. Files land in <code>&lt;working directory&gt;\&lt;set&gt;_aligned\</code> as <code>0000.jpg</code>, <code>0001.jpg</code>, …</li>
+  <li><kbd>E</kbd> exports. Size sets the shape; <b>Landscape</b> / <b>Portrait</b> turns it. Files land in <code>&lt;working directory&gt;\&lt;set&gt;_aligned\</code> as <code>0000.jpg</code>, <code>0001.jpg</code>, … Pictures without a focal point are left out, and so is their number.</li>
 </ol>
 <p class="muted">Work is saved as you go. <b>Done</b> or <kbd>Esc</kbd> goes back to the sets.</p>
 
@@ -190,11 +189,11 @@ details h3{margin-top:14px}
   <table class="keys">
     <tr><td><kbd>Space</kbd></td><td>Original: skip a picture. Preview: play or pause a clip.</td></tr>
     <tr><td>Double-click</td><td>Original: same as <kbd>Enter</kbd>.</td></tr>
-    <tr><td><kbd>Del</kbd></td><td>Remove the focal point (a clip: all its keyframes).</td></tr>
+    <tr><td><kbd>Del</kbd> / <kbd>⌫</kbd></td><td>Remove the focal point (a clip: all its keyframes).</td></tr>
     <tr><td><kbd>T</kbd></td><td>Tags for the file (Montage reads them).</td></tr>
     <tr><td><kbd>D</kbd></td><td>Duplicate the picture with its settings.</td></tr>
     <tr><td><kbd>N</kbd></td><td>Neighbours: previous and next beside, above and below, or off.</td></tr>
-    <tr><td><kbd>G</kbd> / <kbd>I</kbd></td><td>Grid / composition mask.</td></tr>
+    <tr><td><kbd>G</kbd> / <kbd>I</kbd></td><td>Grid / composition mask (load one in the <b>Guides</b> menu first).</td></tr>
     <tr><td><kbd>K</kbd></td><td>Trim (Place only): keep part of the picture.</td></tr>
     <tr><td><kbd>O</kbd></td><td>Landscape ↔ portrait output.</td></tr>
     <tr><td><kbd>R</kbd></td><td>Reset every focal point of the set (asks first).</td></tr>
@@ -204,8 +203,8 @@ details h3{margin-top:14px}
     <li>Clips: click a keyframe diamond to choose how it moves to the next (steady, speeding up, slowing down) or to delete it. Only In to Out is exported.</li>
     <li><b>Replace with stills</b> / <b>Stills from this clip</b> (clips, on Original) turn a clip's trim into pictures, one every few frames; each keeps the clip's focal point at its frame. Undo brings the clip back.</li>
     <li>Preview: <b>Flip</b> buttons mirror the picture or turn it upside down. <b>Length</b> (the hourglass, photos only) sets how long it shows when the sequence plays, in frames at 60 per second.</li>
-    <li>Place on Preview: <b>Fit</b>, <b>Fill size</b>, <b>1:1</b>, <b>Center</b>; dragging snaps to the edges, middle and thirds (<kbd>Alt</kbd> moves freely). The <b>Framing</b> menu sets <b>This item</b> or <b>Default for this set</b>.</li>
-    <li>Arrange: <b>Reverse</b> flips the current order; Depth sorts near to far.</li>
+    <li>Place on Preview: <b>Fit</b>, <b>Fill size</b>, <b>1:1</b>, <b>Center</b>; dragging snaps to the edges, middle and thirds (<kbd>Alt</kbd> / <kbd>⌥</kbd> moves freely). The <b>Framing</b> menu sets <b>This item</b> or <b>Default for this set</b>.</li>
+    <li>Arrange: <b>Reverse</b> flips the order of the slot you are on, <i>OG</i> too (press it again to flip it back); Depth sorts near to far.</li>
     <li>Each export writes <code>fpa_export.json</code> beside the files: which original each numbered file came from.</li>
     <li><b>Help</b> in the header: the app's own guide with screenshots, a tour, help levels and <b>Check setup</b>.</li>
   </ul>

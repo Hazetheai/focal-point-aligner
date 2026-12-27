@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- **Node.js** 18+ and **Python** 3.10+
+- **Node.js** 20.19+ or 22.12+, and **Python** 3.10+
 - **Rust / Cargo** (desktop builds only)
 - System **ffmpeg** on your `PATH` for video scrub / export
   - macOS: `brew install ffmpeg`
@@ -37,7 +37,7 @@ The Tauri shell embeds the web UI and starts the Python API from this checkout�
 ./scripts/open-app.sh     # sets FPA_ROOT and opens the .app
 ```
 
-First Gatekeeper open: Finder → right-click → **Open**.
+If Gatekeeper blocks the first open: System Settings → **Privacy & Security** → **Open Anyway**.
 
 ### Windows
 

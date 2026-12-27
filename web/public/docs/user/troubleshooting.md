@@ -4,7 +4,7 @@ Start with **Check setup** above: it tests what the app needs and tells you what
 
 ## The app will not open (Mac)
 
-The app is not signed by Apple, so the first time macOS may say it *cannot be opened*. In Finder, **right-click** the app → **Open** → **Open**. After that it opens normally.
+The app is not signed by Apple, so the first time macOS may say it *cannot be opened*. Close that message, open **System Settings** → **Privacy & Security**, scroll down and press **Open Anyway** next to the app's name. After that it opens normally.
 
 ## Windows says "Windows protected your PC"
 
@@ -59,9 +59,9 @@ Its `focal_points.json` was written by a newer version of a program (another *ma
 
 Pictures are shown the way the camera recorded them. Use the **Flip** buttons on Preview to mirror one.
 
-## Depth sorting is slow the first time
+## Depth or Faces is slow the first time
 
-**Depth** downloads a small model the first time you use it. After that it is quick.
+**Depth** and **Faces** each download a small model the first time you use them. After that it is quick.
 
 ## Still stuck?
 

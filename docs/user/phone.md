@@ -4,7 +4,7 @@ The phone app frames photos and video clips the same way as the desktop app, on 
 
 ## Start
 
-1. Open the app's web address in Safari.
+1. Open `hazetheai.github.io/focal-point-aligner` in Safari.
 2. Tap **Share**, then **Add to Home Screen**, and open the app from there. Only then does the iPhone keep your photos and focal points for good; in Safari alone it may clear them after a while.
 3. Tap **New set from Photos** and pick photos and clips. The app keeps its own copy; your Photos library is never changed.
 
@@ -18,7 +18,7 @@ A weave sits under the set it was made from, with the weave badge, and says *Wea
 
 ## Help mode
 
-Tap **?** at the top left of any screen, then tap anything: a note says what it does and, under *Right now*, what it would do at the moment (the set, the selected picture or pick, the clip on the lane). While help mode is on a tap only explains; tap **?** again or **Done** to leave it.
+Tap **?** at the top of any screen, then tap anything: a note says what it does and, under *Right now*, what it would do at the moment (the set, the selected picture or pick, the clip on the lane). While help mode is on a tap only explains; tap **?** again or **Done** to leave it.
 
 ## Focal
 
@@ -83,7 +83,7 @@ Weave several clips into one sequence: frames and short runs from each clip, in 
   - **End: loop / stop / skip**: what happens when a clip runs out: it loops back to where it started, the pattern stops, or that clip drops out and the others carry on;
   - the line under its name: how long it plays and how many pieces Done makes (300 at most).
   On the lane, stripes show the frames the pattern plays from that clip; drag the white box around them to start the clip elsewhere. **Play** loops the pattern in the preview (the first round may stutter while the frames are read). **Break apart** turns it into ordinary picks you can slip and trim one by one. Done makes each step played into a short run that shares the clip's file, so a pattern takes no extra space; opening the weave again gives you the pattern back, rules and all.
-- **The chosen pick** (right): **Loop** plays a run over and over, **From here** plays the weave from this pick on, **In clip** shows where it came from on the lane, the bin deletes it (**Undo** in the message brings it back). **Length** is how many frames the pick takes from its clip (a photo's **Hold** is how long it stays). For a run, **Split into … stills** replaces it with stills, **Stills apart** frames from each other; choose whether the stills keep **the player's pace** (hourglass) or **the clip's timing** (film).
+- **The chosen pick** (right): for a run ▶ plays it over and over, for a still or photo the first button plays the weave full screen from there; the magnifier shows where the pick came from on the lane, the bin deletes it (**Undo** in the message brings it back). **Length** is how many frames the pick takes from its clip (a photo's **Hold** is how long it stays). For a run, **Split into … stills** replaces it with stills, **Stills apart** frames from each other; choose whether the stills keep **the player's pace** (hourglass) or **the clip's timing** (film).
 - **Full screen** (top right) plays the weave at the set's picture size. Turn the phone and the picture turns with it, so a portrait weave fills the phone held upright.
 - **Done** makes the stills and runs and goes back to the set. Original is the order of the weave: a first suggestion. Done again after changes makes only what changed; nothing is made twice. Until then the set's title says *changes not made yet*. Arrange, sort and reverse it as any set; the numbered arrangements keep your changes. **Weave** in that set opens the weave again.
 

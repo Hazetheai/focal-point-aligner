@@ -5,6 +5,6 @@
   "guides": [
     {"id": "aligner", "title": "Focal Point Aligner guide", "file": "aligner.html",
      "summary": "Click the spot that matters in each picture, then export the set aligned at one size: starting, the controls, Montage and DepthSeg, and common problems.",
-     "updated": "2026-12-19"}
+     "updated": "2026-12-27"}
   ]
 }

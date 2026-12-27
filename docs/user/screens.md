@@ -62,7 +62,7 @@ The **order** of the set. Exported files are numbered in this order.
 ![The Arrange tab with aligned thumbnails](img/arrange.webp)
 
 1. **Original / Aligned view**: show the pictures as they are, or as they will be exported (here every balloon sits in the same place).
-2. **Reverse** the order.
+2. **Reverse** the order of the slot you are on, *OG* too. The button stays lit; press it again to put the order back.
 3. **Slots**: *OG* is the original order; 1 to 6 remember other orders you made. Keys **0**–**6** switch between them.
 4. **Sort for me**: by colour, by depth (near to far), by likeness to the selected picture, or by where faces are.
 5. **A thumbnail**: drag to move it. Hold Cmd/Ctrl or Shift to pick several and move them together.
@@ -79,7 +79,7 @@ Two buttons at the right of the Arrange toolbar show the order as a sequence:
 
 ## Export
 
-**Export** (E) shows where the files go and how many of each kind, then writes them into `<working directory>/<set>_aligned`, numbered 0000, 0001, … in the Arrange order.
+**Export** (E) shows where the files go and how many of each kind, then writes them into `<working directory>/<set>_aligned`, numbered 0000, 0001, … in the Arrange order. Pictures without a focal point are left out, and their numbers are skipped.
 
 ![The export window](img/export.webp)
 
