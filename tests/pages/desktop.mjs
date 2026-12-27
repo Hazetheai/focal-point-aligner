@@ -150,6 +150,24 @@ const scenarios = {
     await at('a3.jpg')
     assert.equal(byName(await saved('one'), 'a2.jpg').focal[0], 300, "the discarded picture's pan was saved to the next one")
   },
+
+  // ---- clips
+  async clip_stills_range({ p, open, at }) {
+    await open('film')
+    await p.mouse('.video-scrubber-handle.in', [0.5, 0.5], [12, 0.5]) // In dragged along the track
+    await p.until(`/^start [1-9]/.test(document.querySelector('.video-scrubber-meta').textContent.trim())`, 'the new In')
+    await sleep(300)
+    const from = async () => {
+      await p.click('.stills-panel button')
+      const v = await p.js(`Number(document.querySelector('.stills-section input[type=number]').value)`)
+      await p.click('.stills-panel button')
+      return v
+    }
+    assert.equal(await from(), byName(await call('/session'), 'c1.mp4').in_frame, 'the stills start before In')
+    await p.keys('x')
+    await at('c2.mp4')
+    assert.equal(await from(), 0, "the discarded clip's frames were offered for the next clip")
+  },
 }
 
 await main(scenarios, setup)
