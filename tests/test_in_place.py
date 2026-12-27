@@ -13,6 +13,7 @@ import pytest
 from PIL import Image
 
 import aligner_core
+import in_place
 import tags as montage_tags
 from aligner_core import IN_PLACE_STAGING, FocalPointAlignerCore
 from project import Project
@@ -263,7 +264,7 @@ def test_stopped_while_rendering_leaves_nothing_behind(archive, fake_trash, monk
     core.confirm_and_save()
     staging = folder / IN_PLACE_STAGING
     _img(staging / "0000_img0.jpg")
-    (staging / aligner_core.IN_PLACE_RENDERING).write_text("0", encoding="utf-8")   # another run's
+    (staging / in_place.MARKER).write_text("0", encoding="utf-8")   # another run's
     with monkeypatch.context() as m:
         m.setattr(core, "align_single_image", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt()))
         with pytest.raises(KeyboardInterrupt):
@@ -512,7 +513,7 @@ def test_renders_of_another_computer_are_left_alone(archive, fake_trash):
     proj, folder = archive
     staging = folder / IN_PLACE_STAGING
     _img(staging / "0000_img0.jpg")
-    (staging / aligner_core.IN_PLACE_RENDERING).write_text('{"name": "elsewhere", "id": "1"}', encoding="utf-8")
+    (staging / in_place.MARKER).write_text('{"name": "elsewhere", "id": "1"}', encoding="utf-8")
     core = FocalPointAlignerCore(proj.core_config("archive", 40, 30))      # nothing has changed: it can be opened
     with pytest.raises(RuntimeError, match="on elsewhere"):
         core.export_in_place()
@@ -577,7 +578,7 @@ def test_renders_that_cannot_be_deleted_are_not_called_pictures(archive, fake_tr
     proj, folder = archive
     staging = folder / IN_PLACE_STAGING
     _img(staging / "0000_img0.jpg")
-    (staging / aligner_core.IN_PLACE_RENDERING).write_text("{}", encoding="utf-8")
+    (staging / in_place.MARKER).write_text("{}", encoding="utf-8")
 
     def locked(_):
         raise PermissionError(13, "in use")

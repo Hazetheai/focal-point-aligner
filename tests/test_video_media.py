@@ -394,7 +394,7 @@ def test_damaged_clip_is_an_error_not_a_black_clip(tmp_path, monkeypatch, framin
     errors = []
     n = core.export_aligned(core.output_folder, progress_callback=lambda *a, error=None: errors.append(error))
     assert n == 0 and any(errors)
-    assert [p.name for p in core.output_folder.iterdir()] == ["fpa_export.json"], "no half clip left"
+    assert list(core.output_folder.iterdir()) == [], "no half clip left"
     core = FocalPointAlignerCore({**config, "export_mode": "in_place"})
     report = core.export_in_place(trash=trashed.append)
     assert report["exported"] == 0 and report["errors"] and trashed == []

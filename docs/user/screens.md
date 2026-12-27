@@ -81,6 +81,8 @@ Two buttons at the right of the Arrange toolbar show the order as a sequence:
 
 **Export** (E) shows where the files go and how many of each kind, then writes them into `<working directory>/<set>_aligned`, numbered 0000, 0001, … in the Arrange order. Pictures without a focal point are left out, and their numbers are skipped.
 
+The new files take the place of an earlier export when all of them are ready. If the export is stopped before that (the app quits, the disk is full), the earlier one stays as it was: export again. A set counts as *exported* only when every file is there. Exporting again needs room for the new files beside the old ones.
+
 ![The export window](img/export.webp)
 
 *Landscape* and *Portrait* swap the output size's width and height for this export.

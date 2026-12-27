@@ -178,7 +178,7 @@ def test_export_reports_a_picture_it_cannot_read_or_write(tmp_path, monkeypatch)
     real = Path.write_bytes
 
     def disk_full(self, data):
-        if self.parent == core.output_folder and disk_full.on:
+        if core.output_folder in self.parents and disk_full.on:
             raise OSError(28, "No space left on device")
         return real(self, data)
 
@@ -189,8 +189,11 @@ def test_export_reports_a_picture_it_cannot_read_or_write(tmp_path, monkeypatch)
     assert n == 2
     assert [name for name, error in events if error] == ["image0001.jpg"]
     assert sorted(p.name for p in core.output_folder.glob("*.jpg")) == ["0000.jpg", "0002.jpg"]
+    before = {p.name: p.read_bytes() for p in core.output_folder.iterdir() if p.is_file()}
     disk_full.on = True
-    assert core.export_aligned(core.output_folder) == 0
+    with pytest.raises(RuntimeError, match="disk is full"):
+        core.export_aligned(core.output_folder)
+    assert {p.name: p.read_bytes() for p in core.output_folder.iterdir() if p.is_file()} == before
 
 
 def test_a_file_that_cannot_be_read_now_stays_where_it_is(tmp_path, monkeypatch):

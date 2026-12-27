@@ -5,6 +5,7 @@ UI-free; used by the FastAPI backend and CLI.
 """
 
 import copy
+import errno
 import hashlib
 import json
 import logging
@@ -66,7 +67,6 @@ THUMB_MAX = 512
 CACHE_DIR_NAME = ".fpa_cache"
 # In-place export renders into this folder inside the media folder before anything is replaced (in_place.py).
 IN_PLACE_STAGING = in_place.STAGING
-IN_PLACE_RENDERING = in_place.MARKER
 # Written beside the exports: which original each numbered file came from (Montage reads it).
 EXPORT_RECORD = "fpa_export.json"
 EXPORT_FORMAT = "fpa.export"
@@ -3756,56 +3756,80 @@ class FocalPointAlignerCore:
         if output_folder.resolve() == self.input_folder.resolve():
             raise ValueError("The export folder is the folder of the originals: choose another one")
         output_folder.mkdir(parents=True, exist_ok=True)
+        staging = output_folder / in_place.EXPORT_STAGING
+        with in_place.folder_lock(output_folder) as free:
+            if not free:
+                raise RuntimeError("This set is being exported already. Wait until that export is done.")
+            try:
+                in_place.clear_export(output_folder)
+            except OSError as e:
+                raise RuntimeError(f"An export that was stopped still has a file open: {e}. Export again in a moment.") from e
+            staging.mkdir(exist_ok=True)
+            try:
+                return self._export_into(output_folder, staging, orientation, progress_callback)
+            finally:   # (after a whole export the folder is gone already)
+                try:
+                    in_place.clear_export(output_folder)
+                except OSError as e:
+                    logger.warning(f"Renders left in {staging}: {e}")
+
+    def _export_into(self, output_folder, staging, orientation, progress_callback) -> int:
+        """Render every item into ``staging``, then move the files into place: until then the export of
+        before stays as it is."""
         removable = self._own_exports(output_folder)
         self.set_alignment_mode(orientation)
         total = len(self.image_files)
-        exported = 0
         written = {}  # idx -> file name in output_folder
+        failed = 0
+
+        def not_written(i, error):
+            nonlocal failed
+            failed += 1
+            if progress_callback:
+                self._emit_export_progress(progress_callback, i + 1, total, self.image_files[i].name, error=error)
+
         for i, img_file in enumerate(self.image_files):
             focal = self.focal_points.get(i)
             if focal is not None:
-                # An item that switched Fill <-> Place changes extension: drop the old file.
-                for old in output_folder.glob(f"{i:04d}.*"):
-                    if removable(old.name):
-                        try:
-                            old.unlink()
-                        except OSError:
-                            pass
-                if self.is_video(i):
-                    ok, err = self.align_single_video(
-                        i, img_file, focal, output_folder, orientation,
-                        output_name=f"{i:04d}.mp4",
-                        progress_callback=progress_callback,
-                        file_index=i,
-                        file_total=total,
-                    )
-                    if ok:
-                        exported += 1
-                    elif progress_callback and err:
-                        self._emit_export_progress(
-                            progress_callback, i + 1, total, img_file.name, error=err,
-                        )
-                else:
-                    ok = self.align_single_image(
-                        i, img_file, focal, output_folder, orientation,
-                        output_name=f"{i:04d}.jpg", placeholder=False,
-                    )
-                    if ok:
-                        exported += 1
-                    elif progress_callback:
-                        self._emit_export_progress(
-                            progress_callback, i + 1, total, img_file.name, error="Could not be read or written",
-                        )
-                # By name: the item's old file can still be there (open in Montage, or not this app's).
+                # By name: an item that switched Fill <-> Place changes extension.
                 placed = self.framing_for(i)["framing"] == "place"
                 name = f"{i:04d}{('.mov' if placed else '.mp4') if self.is_video(i) else '.png' if placed else '.jpg'}"
-                if ok and (output_folder / name).is_file():
+                errors = []
+                if self.is_video(i):
+                    ok, err = self.align_single_video(
+                        i, img_file, focal, staging, orientation, output_name=name,
+                        progress_callback=progress_callback, file_index=i, file_total=total,
+                    )
+                else:
+                    ok = self.align_single_image(
+                        i, img_file, focal, staging, orientation, output_name=name, placeholder=False, errors=errors,
+                    )
+                    err = None
+                if ok and (staging / name).is_file():
                     written[i] = name
+                elif any(getattr(e, "errno", None) == errno.ENOSPC for e in errors) or "No space left" in (err or ""):
+                    raise RuntimeError(f"The disk is full: {img_file.name} could not be written. Nothing was exported, "
+                                       "and an earlier export is still as it was. Make room and export again.")
+                else:
+                    not_written(i, err or "Could not be read or written")
             if progress_callback:
                 self._emit_export_progress(progress_callback, i + 1, total, img_file.name)
-        # Numbered files from an earlier export that this one did not write (an item that lost
-        # its focal, a shorter list) would show the wrong picture at that place: remove them.
-        keep = set(written.values())
+        if failed and not written:   # nothing to put in the place of an earlier export
+            return 0
+
+        (staging / in_place.PLACING).touch()
+        keep = set()
+        for i, name in list(written.items()):
+            keep.add(name)
+            try:
+                replace_when_free(staging / name, output_folder / name)
+            except OSError as e:
+                logger.warning(f"[export] {name}: {e}")
+                del written[i]
+                not_written(i, f"{name} is open in another program (Montage?), so the earlier one stayed. "
+                               "Close it there and export again")
+        # Numbered files from an earlier export that this one did not write (an item that lost its
+        # focal or changed its extension, a shorter list) would show the wrong picture at that place.
         for f in output_folder.iterdir():
             if f.is_file() and removable(f.name) and f.name not in keep:
                 try:
@@ -3813,7 +3837,9 @@ class FocalPointAlignerCore:
                 except OSError:
                     pass
         self.write_export_record(output_folder, orientation, written)
-        return exported
+        if not failed:
+            in_place.clear_export(output_folder, whole=True)
+        return len(written)
 
     def _own_exports(self, output_folder):
         """Which files in the folder an export may remove, as ``name -> bool``: numbered ones in this
@@ -3877,7 +3903,7 @@ class FocalPointAlignerCore:
             "files": files,
         })
         path = Path(output_folder) / EXPORT_RECORD
-        tmp = path.with_name(f".{EXPORT_RECORD}.tmp{os.getpid()}")
+        tmp = path.with_name(f".{EXPORT_RECORD}.tmp")   # (one left by a stopped export is written over)
         tmp.write_text(json.dumps(record, indent=1), encoding="utf-8")
         replace_when_free(tmp, path)
         return path
@@ -3912,13 +3938,13 @@ class FocalPointAlignerCore:
         return "sha256:" + hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
     def export_status(self) -> dict:
-        """``{current, reason}`` for the last export: reason ``missing`` (no readable record),
+        """``{current, reason}`` for the last export: reason ``missing`` (no readable record, or not whole),
         ``order`` (other files or order), ``content`` (focal points / settings changed since; only
         records from 0.6.2 on carry ``content_hash``, older ones are judged by order alone) or None."""
         try:
             rec = json.loads((self.output_folder / EXPORT_RECORD).read_text(encoding="utf-8"))
-            if not isinstance(rec, dict):
-                raise ValueError("not a JSON object")
+            if not isinstance(rec, dict) or in_place.export_unfinished(self.output_folder):
+                raise ValueError("not a JSON object, or files are missing")
         except (OSError, ValueError):
             return {"current": False, "reason": "missing"}
         if rec.get("order") != [f.name for f in self.image_files]:
@@ -4830,11 +4856,12 @@ class FocalPointAlignerCore:
         write_image(output_path, aligned, [cv2.IMWRITE_JPEG_QUALITY, 95])
     
     def align_single_image(self, idx, img_file, focal, output_folder, orientation, output_name=None,
-                           placeholder=True):
+                           placeholder=True, errors=None):
         """Align a single image (or video work-frame) with given focal point.
         
         Returns True if successful, False otherwise. For videos this writes a
         preview JPEG of the work frame; use align_single_video for MP4 export.
+        ``errors``: a list that gets the exception behind a False.
         """
         # Use swapped dimensions for portrait orientation
         if orientation == "portrait":
@@ -4905,6 +4932,8 @@ class FocalPointAlignerCore:
             return True
         except Exception as e:
             logger.warning(f"[align_single_image] {img_file.name}: {e}")
+            if errors is not None:
+                errors.append(e)
             return False
 
     def align_single_video(self, idx, img_file, focal, output_folder, orientation,
@@ -5034,7 +5063,7 @@ class FocalPointAlignerCore:
                     aligned = canvas
                 try:
                     proc.stdin.write(aligned.tobytes())
-                except BrokenPipeError:
+                except OSError:   # ffmpeg has ended (Windows does not call it a broken pipe)
                     err = (proc.stderr.read() if proc.stderr else b"").decode("utf-8", errors="replace")
                     return False, err or "ffmpeg pipe broken"
                 if progress_callback:
@@ -5043,7 +5072,10 @@ class FocalPointAlignerCore:
                         file_index, file_total,
                         f"{img_file.name} [{fi + 1}/{frame_total}]",
                     )
-            proc.stdin.close()
+            try:
+                proc.stdin.close()
+            except OSError:   # ffmpeg has ended: it says why
+                pass
             stderr = proc.stderr.read() if proc.stderr else b""
             rc = proc.wait(timeout=600)
             if read < frame_total - max(2, frame_total // 20):

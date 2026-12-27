@@ -319,7 +319,7 @@ def cmd_export(args):
     dest = Path(args.output).resolve() if getattr(args, "output", None) else core.output_folder
     try:
         exported = core.export_aligned(dest, orientation)
-    except (ValueError, OSError) as e:
+    except (ValueError, OSError, RuntimeError) as e:
         output_error(str(e), args.json)
         return 1
     if getattr(args, "cleanup", False):

@@ -42,13 +42,18 @@ def _contains_media(path: Path) -> bool:
 _contains_images = _contains_media
 
 
+def _has_export(output: Path) -> bool:
+    """True when an export folder holds a whole export (one that was stopped does not count)."""
+    return _contains_media(output) and not in_place.export_unfinished(output)
+
+
 def _aligned_output_for(folder: Path) -> Path:
     return folder.parent / f"{folder.name}_aligned"
 
 
 def _aligned_media(folder: Path):
     out = _aligned_output_for(folder)
-    if not out.is_dir():
+    if not _has_export(out):
         return None
     imgs = sorted(
         f for f in out.iterdir()
@@ -67,8 +72,8 @@ def folder_is_aligned(folder, use_aligned=True) -> bool:
     media, or (only when use_aligned) it has an aligned output with media."""
     folder = Path(folder)
     if folder.name.lower().endswith("_aligned"):
-        return _contains_media(folder)
-    return use_aligned and _contains_media(_aligned_output_for(folder))
+        return _has_export(folder)
+    return use_aligned and _has_export(_aligned_output_for(folder))
 
 
 class BatchManager:
@@ -85,7 +90,7 @@ class BatchManager:
 
     def is_done(self, folder: Path) -> bool:
         """A batch item is done when its aligned output exists and has media."""
-        return _contains_media(self.aligned_output_for(folder))
+        return _has_export(self.aligned_output_for(folder))
 
     def discover_subfolders(self) -> list:
         """Folders to process: media-bearing sub-folders (or un-done aligned
@@ -136,7 +141,7 @@ class BatchManager:
                 name = folder.name
             done = self.is_done(folder)
             if not done and folder.name.lower().endswith("_aligned"):
-                done = _contains_media(folder)
+                done = _has_export(folder)
             output = self.aligned_output_for(folder)
             if folder.name.lower().endswith("_aligned"):
                 output = folder

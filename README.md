@@ -127,7 +127,7 @@ Hotkeys are tab-scoped. Discard / Del / Reset are marked as destructive in the h
 
 ## Working directory, downloads, tools
 
-- **Working directory** — sets are its media subfolders plus folders added from elsewhere (`fpa_project.json`); state in `.fpa/sets/<set>/`, exports in `<set>_aligned/`. A set is done when its `_aligned` folder has media.
+- **Working directory** — sets are its media subfolders plus folders added from elsewhere (`fpa_project.json`); state in `.fpa/sets/<set>/`, exports in `<set>_aligned/`. A set is done when its `_aligned` folder holds a whole export.
 - **Separate copies / Work in place** — a switch per working directory (`fpa_project.json` `mode`). *Work in place* is for tidying an archive: export replaces each set's media in its own folder with the aligned version, renamed `{i:04d}_{original name}` in Arrange order (items without a focal keep their pixels and are only renamed); replaced originals and discarded files go to the Trash (`send2trash`). Renders are staged in `.fpa_in_place/` first, tags follow the new names, a re-export renumbers instead of stacking prefixes. In place, **Fix extensions** covers every set.
 - **Add from URLs** downloads pasted URLs, a `.txt` list, or a folder of lists into the working directory as new sets. List file names follow a pattern (default `image_urls--{name}` → set `name`); the folder template takes `{name}`, `{n}`, `{nn}`, `{stem}`. Saved file types come from the file contents.
 - **Merge sets** copies sets into one new set (nothing deleted). **Fix extensions** renames mismatched files in sets inside the working directory and keeps their focal points and tags.

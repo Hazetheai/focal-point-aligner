@@ -42,6 +42,7 @@ from focal_merge import is_entry_key, match_names, merge_focal_data, read_when_f
 from batch import (
     MEDIA_EXTENSIONS,
     _contains_media,
+    _has_export,
     _rename_in_focal_json,
     fix_media_extensions,
     focal_json_refusal,
@@ -670,7 +671,7 @@ class Project:
         output = self.output_dir(name)
         meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else {}
         in_place_done = bool(meta.get("in_place_exported"))
-        exported = in_place_done if self.in_place else (_contains_media(output) or in_place_done)
+        exported = in_place_done if self.in_place else (_has_export(output) or in_place_done)
         if exported:
             status = "exported"
         elif focal:
@@ -722,7 +723,7 @@ class Project:
     def merge(self, names, dest_name: str, use_aligned: bool = True) -> dict:
         """Copy the chosen sets into a new in-workdir set ``dest_name``. Sources are never deleted.
 
-        With ``use_aligned`` a set's exports are used when it has any, else its source media.
+        With ``use_aligned`` a set's exports are used when it has them all, else its source media.
         """
         dest_name = (dest_name or "").strip()
         if not dest_name or "/" in dest_name or "\\" in dest_name or dest_name.startswith("."):
@@ -736,7 +737,7 @@ class Project:
             if s is None:
                 raise ValueError(f"No set named {name}")
             out = self.output_dir(name)
-            folders.append(out if use_aligned and _contains_media(out) else Path(s["source"]))
+            folders.append(out if use_aligned and _has_export(out) else Path(s["source"]))
             prefixes.append(name)
         return merge_folders(folders, dest, use_aligned=False, delete_sources=False, prefixes=prefixes)
 

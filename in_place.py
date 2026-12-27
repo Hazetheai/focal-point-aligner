@@ -13,6 +13,10 @@ deleted last, so a run stopped in between is finished from it when the set is op
   through Dropbox has its time in whole seconds (``same_file``).
 - What cannot be told is left to the person: an empty folder ``FINISH`` in the media folder says to finish
   here, and without what is missing (``may_finish``).
+
+An ordinary export (``export_aligned``) uses less of this: it renders into ``<export folder>/.fpa_export`` and
+moves the files out when all are rendered. Stopped before that, the export of before is as it was. While they
+move, and for as long as one is missing, ``PLACING`` lies in there: that export is not whole (``export_unfinished``).
 """
 
 from __future__ import annotations
@@ -35,6 +39,8 @@ STAGING = ".fpa_in_place"
 MARKER = ".rendering"
 RECORD = ".run.json"
 FINISH = "finish work in place"
+EXPORT_STAGING = ".fpa_export"
+PLACING = ".placing"
 VERSION = 1
 _SYSTEM_FILES = (".DS_Store", "Thumbs.db", "desktop.ini")
 
@@ -233,3 +239,23 @@ def close(staging) -> None:
         staging.rmdir()
     except OSError:
         pass
+
+
+def export_unfinished(folder) -> bool:
+    """Whether the numbered files in an export folder are not all of one whole export."""
+    return (Path(folder) / EXPORT_STAGING / PLACING).exists()
+
+
+def clear_export(folder, whole=False) -> None:
+    """Delete the renders of a stopped export; only a ``whole`` one takes ``PLACING`` away too."""
+    staging = Path(folder) / EXPORT_STAGING
+    if not staging.is_dir():
+        return
+    for path in staging.iterdir():
+        if path.name != PLACING:
+            when_free(lambda: shutil.rmtree(path) if path.is_dir() and not path.is_symlink()
+                      else path.unlink(missing_ok=True))
+    if whole:
+        when_free(lambda: (staging / PLACING).unlink(missing_ok=True))
+    if not export_unfinished(folder):
+        staging.rmdir()
