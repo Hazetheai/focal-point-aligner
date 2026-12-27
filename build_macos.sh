@@ -29,6 +29,6 @@ npm run build
 APP="$ROOT/src-tauri/target/release/bundle/macos/Focal Point Aligner.app"
 echo ""
 echo "App bundle: $APP"
-echo "Unsigned: first open via Finder → right-click → Open."
+echo "Unsigned: if macOS blocks the first open, System Settings → Privacy & Security → Open Anyway."
 echo "Needs this checkout + ./venv (or set FPA_ROOT / FPA_PYTHON)."
 echo "Quick launch: ./scripts/open-app.sh"
