@@ -44,7 +44,7 @@ function Home({ onOpen }) {
     const out = {}
     const gone = []
     for (const s of list) {
-      const items = (await db.listItems(s.id)).filter((it) => !it.weave_master)
+      const items = (await db.listItems(s.id)).filter((it) => !it.weave_master && !s.removed?.includes(it.id))
       // Opening Weave and leaving before any pick leaves an empty weave behind: clear it away.
       if (emptyWeave(s, items.length)) { gone.push(s.id); continue }
       const first = s.arrangements?.[s.arrangement_active]?.[0] || items[0]?.id

@@ -102,6 +102,7 @@ export async function copySet(id, name) {
   copy.arrangements = Object.fromEntries(Object.entries(set.arrangements || {}).map(([k, v]) => [k, mapList(v)]))
   copy.order = mapList(set.order)
   copy.current_id = newId(set.current_id)
+  copy.removed = mapList(set.removed)
   if (set.weave) {
     const pick = (p) => (p.kind === 'pattern' ? { ...p, id: patId(p.id) } : { ...p, id: newId(p.id) })
     copy.weave = {
@@ -134,7 +135,8 @@ export function withRemoved(set, ids) {
     const i = set.order.indexOf(current)
     current = order[Math.min(i, order.length - 1)] ?? null
   }
-  return { ...set, arrangements, order, current_id: current }
+  // Their files go after the Undo time; when the app is closed before that, at the next start.
+  return { ...set, arrangements, order, current_id: current, removed: [...(set.removed || []), ...ids] }
 }
 
 function freeSlot(set) {
@@ -201,6 +203,30 @@ export function withStills(set, clipId, stillIds, groups, keepClip) {
   return { ...next, current_id: stillIds[0] ?? next.current_id }
 }
 
+/**
+ * Undo what turned `before` into `after`: `back` returns and `out` leaves. Changes made since
+ * stay; when the order changed too, what returns goes behind the picture it used to follow.
+ */
+export function undone(cur, before, after, back, out = []) {
+  const removed = (cur.removed || []).filter((id) => !back.includes(id))
+  const shape = (s) => JSON.stringify([s.arrangement_active, s.arrangements])
+  if (shape(cur) === shape(after)) {
+    const { arrangements, arrangement_active, arrangement_methods, arrangement_modified, arrangement_reversed, order, current_id } = before
+    return { ...cur, removed, arrangements, arrangement_active, arrangement_methods, arrangement_modified, arrangement_reversed, order, current_id }
+  }
+  const arrangements = Object.fromEntries(Object.entries(cur.arrangements).map(([k, v]) => {
+    const list = v.filter((id) => !out.includes(id))
+    const was = before.arrangements[k] || before.order
+    for (const id of back) {
+      const prev = was.slice(0, Math.max(0, was.indexOf(id))).reverse().find((x) => list.includes(x))
+      list.splice(prev ? list.indexOf(prev) + 1 : 0, 0, id)
+    }
+    return [k, list]
+  }))
+  const order = arrangements[cur.arrangement_active]
+  return { ...cur, removed, arrangements, order, current_id: back[0] ?? (order.includes(cur.current_id) ? cur.current_id : order[0] ?? null) }
+}
+
 export function withRecalled(set, slot) {
   if (!set.arrangements[slot]) return set
   return { ...set, arrangement_active: slot, order: set.arrangements[slot] }
@@ -221,8 +247,11 @@ export function useSet(id, onSaveError) {
 
   useEffect(() => {
     let alive = true
-    Promise.all([db.getSet(id), db.listItems(id)]).then(([set, items]) => {
-      if (!alive || !set) return
+    Promise.all([db.getSet(id), db.listItems(id)]).then(([{ removed, ...set } = {}, all]) => {
+      if (!alive || !set.id) return
+      const left = all.filter((it) => removed?.includes(it.id)).map((it) => it.id)
+      if (left.length) db.deleteItems(left).catch(() => {})
+      const items = all.filter((it) => !left.includes(it.id)).sort((a, b) => (a.added || 0) - (b.added || 0))
       const map = new Map(items.map((it) => [it.id, it]))
       // Repair: every arrangement lists exactly the set's items (a weave's master clips stay out).
       const known = new Set(items.filter((it) => !it.weave_master).map((it) => it.id))
@@ -307,6 +336,7 @@ export function useSet(id, onSaveError) {
     if (!s) return null
     const removed = ids.map((i) => s.items.get(i)).filter(Boolean)
     const before = s.set
+    const after = withRemoved(before, ids)
     dirty.current.set = true
     setState((cur) => {
       const items = new Map(cur.items)
@@ -316,10 +346,11 @@ export function useSet(id, onSaveError) {
     return {
       undo: () => {
         dirty.current.set = true
+        for (const it of removed) dirty.current.items.add(it.id) // may have been changed just before
         setState((cur) => {
           const items = new Map(cur.items)
           for (const it of removed) items.set(it.id, it)
-          return { set: { ...before, name: cur.set.name, target_width: cur.set.target_width, target_height: cur.set.target_height }, items }
+          return { set: undone(cur.set, before, after, removed.map((it) => it.id)), items }
         })
       },
       commit: () => db.deleteItems(ids),
@@ -333,21 +364,27 @@ export function useSet(id, onSaveError) {
     const before = s.set
     const clip = s.items.get(clipId)
     const ids = stills.map((it) => it.id)
+    const stilled = (st) => {
+      const next = withStills(st, clipId, ids, groups, keepClip)
+      return keepClip ? next : { ...next, removed: [...(next.removed || []), clipId] }
+    }
+    const after = stilled(before)
     dirty.current.set = true
     setState((cur) => {
       const items = new Map(cur.items)
       for (const it of stills) items.set(it.id, it)
       if (!keepClip) items.delete(clipId)
-      return { set: withStills(cur.set, clipId, ids, groups, keepClip), items }
+      return { set: stilled(cur.set), items }
     })
     return {
       undo: () => {
         dirty.current.set = true
+        if (clip && !keepClip) dirty.current.items.add(clipId)
         setState((cur) => {
           const items = new Map(cur.items)
           for (const id of ids) items.delete(id)
-          if (clip) items.set(clipId, clip)
-          return { set: { ...before, name: cur.set.name, target_width: cur.set.target_width, target_height: cur.set.target_height }, items }
+          if (clip && !keepClip) items.set(clipId, clip)
+          return { set: undone(cur.set, before, after, keepClip ? [] : [clipId], ids), items }
         })
         db.deleteItems(ids)
       },

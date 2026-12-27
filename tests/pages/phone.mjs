@@ -124,6 +124,76 @@ const scenarios = {
     await reload()
     assert.ok((await stored()).items.find((it) => it.name === 'p1.jpg').focal_x)
   },
+  async edit_remove_undo({ p, newSet, stored, undo }) {
+    await newSet('p1.jpg', 'p2.jpg')
+    await p.mouse('.stage', [0.4, 0.45])
+    await p.click(byLabel('Remove this photo'))
+    await sleep(700)
+    await undo()
+    assert.ok((await stored()).items.find((it) => it.name === 'p1.jpg').focal_x, 'the focal point set just before removing the photo was lost')
+  },
+  async remove_add_undo({ p, newSet, choose, tab, order, undo }) {
+    await newSet('p1.jpg', 'p2.jpg')
+    await p.click(byLabel('Remove this photo'))
+    await choose('p3.jpg')
+    // The import's own message replaces Undo, so change the order instead when it does.
+    await sleep(100)
+    if (await p.js('!!document.querySelector(".toast-action")')) await undo()
+    await sleep(1500)
+    assert.ok((await order()).includes('p3.jpg'))
+  },
+  async remove_sort_undo({ p, newSet, tab, order, undo, stored }) {
+    await newSet('p1.jpg', 'p2.jpg', 'p3.jpg', 'p4.jpg')
+    await p.click(byLabel('Remove this photo'))
+    await tab('Arrange')
+    await p.click(byLabel('Reverse the order'))
+    await sleep(200)
+    await undo()
+    assert.deepEqual((await order()).filter((n) => n !== 'p1.jpg'), ['p4.jpg', 'p3.jpg', 'p2.jpg'], 'Undo also undid the new order')
+    assert.ok((await order()).includes('p1.jpg'))
+  },
+  async remove_close({ p, newSet, reload, order }) {
+    await newSet('p1.jpg', 'p2.jpg', 'p3.jpg')
+    await p.click(byLabel('Remove this photo'))
+    await sleep(700)
+    await reload()
+    await p.has('.tabbar')
+    await sleep(600)
+    assert.equal(await p.js('document.querySelectorAll(".film").length'), 2, 'the removed photo came back')
+  },
+
+  /** Closed while importing: the pictures are stored, the set does not list them yet. */
+  async import_interrupted({ p, newSet, reload, tab, order }) {
+    await newSet('p1.jpg', 'p2.jpg', 'p3.jpg', 'p4.jpg')
+    await p.js(`new Promise((ok) => { const s = window.__db.transaction('sets', 'readwrite').objectStore('sets'); s.getAll().onsuccess = (e) => { const x = e.target.result[0]; s.put({ ...x, order: [], arrangements: { original: [] }, current_id: null }).onsuccess = () => ok(1) } })`)
+    await reload()
+    await p.click(byLabel('Next photo'))
+    await sleep(700)
+    assert.deepEqual(await order(), ['p1.jpg', 'p2.jpg', 'p3.jpg', 'p4.jpg'])
+  },
+  async stills_undo({ p, newSet, tab, order, undo, stored }) {
+    await newSet('p1.jpg', 'c1.mp4', 'p2.jpg')
+    await p.click(byLabel('Next photo'))
+    await p.has(byLabel('More for this clip'))
+    const make = async () => {
+      await p.click(byLabel('More for this clip'))
+      await p.clickText('button', 'Replace with stills')
+      await p.has('.toast-action', 15000)
+      await sleep(600)
+      assert.ok(!(await order()).includes('c1.mp4'))
+    }
+    await make()
+    await undo()
+    assert.deepEqual(await order(), ['p1.jpg', 'c1.mp4', 'p2.jpg'])
+    assert.equal((await stored()).items.length, 3)
+    await p.has(byLabel('More for this clip'))
+    await make()
+    await tab('Arrange')
+    await p.click(byLabel('Reverse the order'))
+    await undo()
+    assert.deepEqual((await order()).filter((n) => n !== 'c1.mp4'), ['p2.jpg', 'p1.jpg'], 'Undo also undid the new order')
+    assert.equal((await order()).length, 3)
+  },
 
   // ---- a picture that cannot be read once
   async photo_fails_once({ p, newSet, reload }) {
