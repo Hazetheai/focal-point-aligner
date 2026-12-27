@@ -7,13 +7,13 @@ plus the merge and move-aligned operations.
 
 import json
 import logging
-import os
 import shutil
 from pathlib import Path
 from typing import Optional
 
 import file_versions
 import tags as montage_tags
+from focal_merge import read_when_free, replace_when_free, WRITE_LOCK
 from import_download import FORMAT_EXTENSIONS, extension_matches, sniff_image_format
 
 IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.bmp', '.webp', '.tiff'}
@@ -289,9 +289,14 @@ def _rename_in_focal_json(json_path: Path, renames: dict) -> bool:
     """
     if not renames or not json_path.is_file():
         return False
+    with WRITE_LOCK:
+        return _rename_keys_in(json_path, renames)
+
+
+def _rename_keys_in(json_path: Path, renames: dict) -> bool:
     try:
-        data = json.loads(json_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        data = json.loads(read_when_free(json_path).decode("utf-8"))
+    except (OSError, ValueError):
         logger.warning("Could not read %s; focal points not renamed", json_path)
         return False
     if not isinstance(data, dict):
@@ -326,7 +331,7 @@ def _rename_in_focal_json(json_path: Path, renames: dict) -> bool:
     if changed:
         tmp = json_path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(out, indent=2), encoding="utf-8")
-        os.replace(tmp, json_path)
+        replace_when_free(tmp, json_path)
     return changed
 
 

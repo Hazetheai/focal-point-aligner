@@ -37,7 +37,7 @@ import provenance
 import tags as montage_tags
 from aligner_core import JSON_VERSION
 from data_files import data_file_filter
-from focal_merge import is_entry_key, merge_focal_data
+from focal_merge import is_entry_key, merge_focal_data, read_when_free, replace_when_free, WRITE_LOCK
 from batch import (
     MEDIA_EXTENSIONS,
     _contains_media,
@@ -103,7 +103,7 @@ def media_subfolders(folder: Path):
 
 def _read_json(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_when_free(path).decode("utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -121,7 +121,7 @@ def _write_atomic(path: Path, raw: bytes) -> None:
     tmp = path.with_name(f".{path.name}.tmp{os.getpid()}")
     try:
         tmp.write_bytes(raw)
-        os.replace(tmp, path)
+        replace_when_free(tmp, path)
     finally:
         if tmp.exists():
             tmp.unlink()
@@ -224,7 +224,7 @@ class Project:
         data = {"version": 1, "mode": self.mode, "sources": self.sources}
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        os.replace(tmp, self.path)
+        replace_when_free(tmp, self.path)
 
     def set_mode(self, mode: str):
         if mode not in MODES:
@@ -513,7 +513,8 @@ class Project:
                     pass
             elif fname == "focal_points.json":
                 try:
-                    self._refresh_from_source(name, state, src, dst, resolve)
+                    with WRITE_LOCK:
+                        self._refresh_from_source(name, state, src, dst, resolve)
                 except OSError as e:  # never block listing / opening a set
                     logger.warning(f"Could not refresh {dst} from {src}: {e}")
 
@@ -538,7 +539,8 @@ class Project:
         theirs = _parse_json(src_bytes)
         if theirs is None:
             return  # unreadable (half written?): try again later
-        ours = _read_json(dst)
+        # Locked: an OSError, so nothing is written. Taken as empty, the set's edits would be dropped.
+        ours = _parse_json(read_when_free(dst)) or {}
         for which, data in (("source", theirs), ("working copy", ours)):
             status, text = file_versions.check("fpa.focal", data)
             if status == file_versions.UNKNOWN:

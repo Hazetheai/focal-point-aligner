@@ -15,7 +15,7 @@ import interop_registry
 import provenance
 import tags as montage_tags
 from aligner_core import EXPORT_RECORD, FocalPointAlignerCore
-from focal_merge import merge_focal_data
+from focal_merge import merge_focal_data, read_when_free
 from project import SEED_BASE, Project
 from tests.test_core_io import _make_images
 
@@ -374,7 +374,8 @@ def test_working_copy_with_edits_is_flagged_then_merged_on_open(workset):
                                          "img1.jpg": {"focal_x": 60, "focal_y": 10}})
     info = next(s for s in proj.list_sets() if s["name"] == "shoot")
     assert info["source_changed"]["conflicts"] == ["img0.jpg"]
-    copy = json.loads((proj.state_dir("shoot") / "focal_points.json").read_text())
+    # (The preview thread of the save above may still be saving.)
+    copy = json.loads(read_when_free(proj.state_dir("shoot") / "focal_points.json"))
     assert copy["img0.jpg"]["focal_x"] == 33, "listing never overwrites an edit"
 
     core = FocalPointAlignerCore(proj.core_config("shoot", 40, 30))  # opening the set
@@ -396,3 +397,128 @@ def test_open_set_reports_the_refresh(workset, tmp_path, monkeypatch):
     _write(folder / "focal_points.json", {"img0.jpg": {"focal_x": 20, "focal_y": 10}})
     session = c.post("/workdir/open-set", json={"name": "shoot"}).json()["session"]
     assert "took its changes for 1 picture" in session["external_merge"]["text"]
+
+
+# ---------------------------------------------------------------- a file that is open elsewhere for a moment
+# Windows refuses to open or replace focal_points.json while a preview thread's save, Dropbox or a virus
+# scanner has it. (Real handles are not used: only Windows refuses, and only for a moment.)
+
+def _locked(monkeypatch, name: str, times: int):
+    """The next ``times`` times a file called ``name`` is opened to read, or replaced, it is refused."""
+    import builtins
+    import io
+    left = {"read": times, "replace": times}
+    real_open, real_replace = builtins.open, os.replace
+
+    def refuse(what, path):
+        if Path(path).name == name and left[what] > 0:
+            left[what] -= 1
+            raise PermissionError(13, "Access is denied", str(path))
+
+    def fake_open(file, mode="r", *a, **kw):
+        if isinstance(file, (str, os.PathLike)) and "r" in mode:
+            refuse("read", file)
+        return real_open(file, mode, *a, **kw)
+
+    def fake_replace(src, dst, **kw):
+        refuse("replace", dst)
+        return real_replace(src, dst, **kw)
+
+    monkeypatch.setattr(builtins, "open", fake_open)
+    monkeypatch.setattr(io, "open", fake_open)      # Path.read_text / read_bytes
+    monkeypatch.setattr(os, "replace", fake_replace)
+    return left
+
+
+@pytest.mark.parametrize("times", [2, 10_000])
+def test_an_edited_copy_that_is_locked_is_not_taken_as_empty(workset, monkeypatch, times):
+    proj, folder = workset
+    _write(folder / "focal_points.json", {f"img{i}.jpg": {"focal_x": 10, "focal_y": 10} for i in range(2)})
+    copy = Path(proj.core_config("shoot", 40, 30)["state_folder"]) / "focal_points.json"
+    mine = {"img0.jpg": {"focal_x": 33, "focal_y": 22}, "img1.jpg": {"focal_x": 10, "focal_y": 10},
+            "img2.jpg": {"focal_x": 44, "focal_y": 11}}
+    _write(copy, mine)
+    _write(folder / "focal_points.json", {"img0.jpg": {"focal_x": 70, "focal_y": 10},
+                                         "img1.jpg": {"focal_x": 60, "focal_y": 10}})
+    with monkeypatch.context() as m:
+        left = _locked(m, "focal_points.json", 0)
+        real = Project._refresh_from_source
+
+        def refresh(self, name, state, src, dst, resolve):     # the source can be read, the copy cannot
+            raw = src.read_bytes()
+            m.setattr(Path, "read_bytes", lambda p, _r=Path.read_bytes: raw if p == src else _r(p))
+            left["read"] = times
+            try:
+                return real(self, name, state, src, dst, resolve)
+            finally:
+                left["read"] = 0
+        m.setattr(Project, "_refresh_from_source", refresh)
+        proj.core_config("shoot", 40, 30)      # opening the set
+    after = json.loads(copy.read_text())
+    assert after["img0.jpg"]["focal_x"] == 33 and after["img2.jpg"]["focal_x"] == 44, "no edit is lost"
+    assert after["img1.jpg"]["focal_x"] == (60 if times == 2 else 10), "else at the next look"
+
+
+def test_a_save_waits_until_the_file_is_free(tmp_path, monkeypatch):
+    core = _plain_core(tmp_path)
+    core.save_focal_points()
+    core.focal_points[0], core.image_dimensions[0] = (33, 22), (320, 180)
+    with monkeypatch.context() as m:
+        _locked(m, "focal_points.json", 2)
+        core.save_focal_points()
+    assert json.loads(core.json_path.read_text())[core.image_files[0].name]["focal_x"] == 33
+
+
+def test_a_save_that_fails_leaves_no_temporary_file(tmp_path, monkeypatch):
+    core = _plain_core(tmp_path)
+    core.save_focal_points()
+    with monkeypatch.context() as m:
+        _locked(m, "focal_points.json", 10_000)
+        core.save_focal_points()
+    assert [p.name for p in core.json_path.parent.iterdir() if ".tmp" in p.name] == []
+
+
+@pytest.mark.parametrize("times", [2, 10_000])
+def test_a_set_opened_while_its_file_is_locked_keeps_its_points(tmp_path, monkeypatch, times):
+    first = _plain_core(tmp_path)
+    for i, f in enumerate(first.image_files):
+        first.focal_points[i], first.image_dimensions[i] = (50 + i, 40), (320, 180)
+    first.save_focal_points()
+    names = [f.name for f in first.image_files]
+    config = {"input_folder": str(first.input_folder), "output_folder": str(first.output_folder),
+              "target_width": 160, "target_height": 90}
+    with monkeypatch.context() as m:
+        _locked(m, "focal_points.json", times)
+        core = FocalPointAlignerCore(config)
+    if times == 2:
+        assert core.focal_points[0][0] == 50
+    core.focal_points[1], core.image_dimensions[1] = (99, 9), (320, 180)
+    core.save_focal_points()
+    data = json.loads(core.json_path.read_text())
+    assert [data[n]["focal_x"] for n in names] == [50, 99, 52]
+    assert core.focal_points[0][0] == 50, "the open set shows them again too"
+
+
+def test_a_save_that_had_to_wait_keeps_what_changed_meanwhile(tmp_path, monkeypatch):
+    """The file was refused because another program was writing it: its change is merged, not overwritten."""
+    core = _plain_core(tmp_path)
+    for i in range(3):
+        core.focal_points[i], core.image_dimensions[i] = (50 + i, 40), (320, 180)
+    core.save_focal_points()
+    names = [f.name for f in core.image_files]
+    core.focal_points[0] = (33, 22)     # edited here
+    real, calls = Path.replace, []
+
+    def refused_once(self, target):
+        if not calls:
+            calls.append(target)
+            data = json.loads(core.json_path.read_text())
+            data[names[1]]["focal_x"] = 77
+            _write(core.json_path, data)
+            raise PermissionError(13, "Access is denied", str(target))
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "replace", refused_once)
+    core.save_focal_points()
+    data = json.loads(core.json_path.read_text())
+    assert calls and [data[n]["focal_x"] for n in names] == [33, 77, 52]

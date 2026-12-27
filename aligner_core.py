@@ -43,6 +43,10 @@ from focal_merge import (  # noqa: F401 - OWN_* are part of this module's interf
     describe as describe_merge,
     file_stamp,
     merge_focal_data,
+    read_when_free,
+    replace_when_free,
+    WAITS,
+    WRITE_LOCK,
 )
 
 JSON_VERSION = "2.0"
@@ -1493,8 +1497,7 @@ class FocalPointAlignerCore:
 
         if self.json_path.exists():
             try:
-                with open(self.json_path, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
+                data = json.loads(read_when_free(self.json_path).decode("utf-8"))
                 if "alignment_mode" in data and data["alignment_mode"]:
                     self.alignment_mode = data["alignment_mode"]
                 if "preview_state" in data:
@@ -2448,13 +2451,16 @@ class FocalPointAlignerCore:
 
     def load_focal_points(self):
         # Stamp first: a write between the stat and the read is then seen (and merged) at the next save.
-        self._disk_stamp = file_stamp(self.json_path)
+        stamp = file_stamp(self.json_path)
+        # Until it is read there is no stamp: when that fails (locked, damaged), the next save reads it again
+        # and merges, or keeps a copy, instead of writing over it with a session that started empty.
+        self._disk_stamp = None
         self._disk_data = {}
         self.write_refused = self.version_note = self._file_version = None
         if self.json_path.exists():
             try:
-                with open(self.json_path, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
+                data = json.loads(read_when_free(self.json_path).decode("utf-8"))
+                self._disk_stamp = stamp
                 if isinstance(data, dict):
                     self._disk_data = data
                 self._note_file_version(data)
@@ -2862,9 +2868,19 @@ class FocalPointAlignerCore:
                 k: bool(v) for k, v in self.arrangement_modified.items() if v
             }
         
-        data = self._merge_external_change(data)
-        if data is None:   # another program wrote a version this app must not write over
-            return
+        for wait in (*WAITS, None):
+            with WRITE_LOCK:
+                # Every time: whoever had the file open may have changed it.
+                data = self._merge_external_change(data)
+                if data is None:   # another program wrote a version this app must not write over
+                    return
+                if self._write_focal_file(data, last=wait is None):
+                    return
+            time.sleep(wait)
+
+    def _write_focal_file(self, data: dict, last: bool) -> bool:
+        """Write focal_points.json whole or not at all. False: it is open elsewhere, try again. (On the
+        ``last`` try, and after any other error, that is logged and the save given up.)"""
         try:
             # Own temp name per writer, so a save from another process never loses its file.
             tmp_path = self.json_path.with_name(
@@ -2874,11 +2890,22 @@ class FocalPointAlignerCore:
                 json.dump(data, f, indent=2)
             # The rename keeps the temp file's inode and mtime: this is the stamp of our write.
             stamp = file_stamp(tmp_path)
-            tmp_path.replace(self.json_path)
+            try:
+                tmp_path.replace(self.json_path)
+            except PermissionError:
+                if last:
+                    raise
+                return False
             self._disk_stamp = stamp
             self._disk_data = data
+            return True
         except Exception as e:
             logger.warning(f"Warning: Could not save focal points: {e}")
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return True
 
     # ---------------------------------------------------------------- another writer
 
@@ -2893,7 +2920,7 @@ class FocalPointAlignerCore:
         if stamp is None or stamp == self._disk_stamp:
             return data
         try:
-            theirs = json.loads(self.json_path.read_text(encoding="utf-8"))
+            theirs = json.loads(read_when_free(self.json_path).decode("utf-8"))
             if not isinstance(theirs, dict):
                 raise ValueError("not a JSON object")
         except (OSError, ValueError) as e:
@@ -3849,7 +3876,7 @@ class FocalPointAlignerCore:
         """Write focal_points.json for the renamed folder and move tags to the new names."""
         self.save_focal_points()
         try:
-            data = json.loads(self.json_path.read_text(encoding="utf-8"))
+            data = json.loads(read_when_free(self.json_path).decode("utf-8"))
         except (OSError, ValueError):
             data = {}
         meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else {}
@@ -3884,7 +3911,8 @@ class FocalPointAlignerCore:
         out["arrangement_active"] = "original"
         tmp = self.json_path.with_name(f".{self.json_path.name}.tmp{os.getpid()}-inplace")
         tmp.write_text(json.dumps(out, indent=2), encoding="utf-8")
-        tmp.replace(self.json_path)
+        with WRITE_LOCK:
+            replace_when_free(tmp, self.json_path)
         try:  # duplicates kept from the state folder now live in the media folder
             own = [old.name for old in old_files if self._is_own_media(old)]
             montage_tags.move_keys(self.extra_media_folder, self.sidecar_folder, own)

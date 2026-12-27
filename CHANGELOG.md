@@ -43,6 +43,9 @@ What changed for the person who uses the Focal Point Aligner, newest first.
   timing** in Stills from this clip when you want the clip's own speed.
 - Phone: dragging the playhead of a clip quickly could leave a blank screen. Fixed. If something else ever goes wrong,
   the phone app now shows the error and a Reload button instead of a blank page.
+- Phone: **Save, collage or send to Mac** opens again. Since Weave was added it stopped the app every time.
+- Windows: focal points are no longer lost when another program (Dropbox, a virus scanner) or the Aligner itself has the
+  set's file open for a moment while you save or open the set.
 
 ## 0.7.0 (2026-12-19)
 
