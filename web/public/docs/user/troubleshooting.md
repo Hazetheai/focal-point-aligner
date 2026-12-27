@@ -45,6 +45,15 @@ The app looks for Montage in `~/Dev/montage` (on Windows also `C:\Dev\montage`).
 
 The `focal_points.json` in the set's own folder was changed by another program (for example DepthSeg) after the set was added, and you had also changed some of the same pictures here. Open the set: the other program's changes are taken, and your own changes to those pictures are kept. A note says which ones.
 
+## A set does not open after Work in place was stopped
+
+The app finishes a stopped run by itself when you open the set. It leaves the set shut only when it cannot tell what is right, and the line at the bottom says why:
+
+- **It was running on your other computer.** Open the set there.
+- **Pictures are missing or have changed.** With Dropbox, wait until everything has arrived, then open the set again. Or put the pictures back.
+
+If neither is possible, make an empty folder named `finish work in place` in the set's folder and open the set again. The run is finished with the pictures that are there. The app removes that folder.
+
 ## Tags are greyed out
 
 The set's tag file cannot be read. With Dropbox, it is probably *online-only*: right-click it in Finder (on Windows: File Explorer) → **Make available offline**, then reopen the set.

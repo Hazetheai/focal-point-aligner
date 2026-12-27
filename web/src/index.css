@@ -1201,6 +1201,8 @@ button.hotkey.danger:hover:not(:disabled) { background: var(--red-wash); border-
 }
 .statusbar > span { overflow: hidden; text-overflow: ellipsis; }
 .statusbar .error { color: var(--red); }
+/* What to do about an error can take three lines: the bar grows into the list above it, nothing else moves. */
+.statusbar > .error { white-space: normal; overflow-wrap: anywhere; padding: var(--space-2) 0; user-select: text; }
 .statusbar .ok { color: var(--green); }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
 .status-dot.ok { background: var(--green); }

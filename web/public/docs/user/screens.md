@@ -104,4 +104,6 @@ The export window says all of this before anything happens, in red, and shows th
 
 Afterwards the set shows *Archived*. When you open it again, the pictures are the aligned versions, so they start without focal points. Export it again and the files are renumbered in the new order (`0003_beach.jpg` becomes `0000_beach.jpg`; the numbers never pile up). Tags move with the files.
 
+**If it is stopped halfway** (the app quits, the computer switches off), open the set again. If originals had already gone to the Trash, the app finishes the run; if not, the set is as it was before. A line at the bottom of the window says which. See [Troubleshooting](troubleshooting.md) if the set does not open.
+
 Switch back to **Separate copies** at any time; nothing changes until you export.

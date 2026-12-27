@@ -532,6 +532,22 @@ export const scenarios = {
     await p.has('.set-row', 8000)
     await p.cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier })
   },
+  /** What to do about an error can be long: all of it shows, and nothing above it moves. */
+  async opener_long_error({ p, url }) {
+    await p.go(url)
+    await p.has('.set-row')
+    const [clipped, moved] = await p.js(`(() => {
+      const top = () => document.querySelector('.set-row').getBoundingClientRect().top
+      const before = top()
+      const line = document.querySelector('.statusbar > span:not(.status-dot)')
+      line.className = 'error'
+      line.textContent = 'The run was on another computer. '.repeat(12)
+      const bar = document.querySelector('.statusbar').getBoundingClientRect()
+      const box = line.getBoundingClientRect()
+      return [line.scrollWidth > line.clientWidth + 1 || line.scrollHeight > line.clientHeight + 1 || box.bottom > bar.bottom + 1 || bar.bottom > innerHeight + 1, top() - before]
+    })()`)
+    if (clipped || moved) throw new Error(`clipped ${clipped}, moved ${moved}`)
+  },
   /** A first start on a slow computer can take longer than the start screen is willing to stay empty. */
   async opener_waits_long({ p, url }) {
     const { identifier } = await p.cmd('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {

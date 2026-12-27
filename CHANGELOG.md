@@ -2,6 +2,31 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
+## Unreleased
+
+Fixes from a review of the whole app. **If you use it on two computers, update both together:** 0.8.1 still drops the
+focal points of files that have not arrived through Dropbox yet.
+
+- **Only the app's own windows can use its engine.** Before, a web page open in your browser could send it requests
+  while the app was running, even start **Work in place**.
+- **Work in place** no longer stops halfway because of one locked file or one duplicate without a focal point. If it is
+  stopped (the app quits, the computer switches off), it finishes the next time you open the set. If it cannot, the
+  message says what to do.
+- Focal points are no longer lost when a set is opened before Dropbox has fetched all its pictures, when one value in the
+  file is damaged, for names with umlauts used on a Mac and a PC, or when two windows change the working directory.
+- Merging folders of the same name no longer replaces files of the same name.
+- Changes made just before leaving a set, exporting, turning the frame or reloading are saved. Fast **Enter**, **X** and **D**
+  act on the picture you see.
+- Clips: no black frames at the end; moving a clip in the order takes its trim and keyframes along; moving the playhead
+  keeps the change just made.
+- **Colours:** iPhone (Display P3) and Adobe RGB photos keep their colours, and HD clips no longer shift. New exports of HD
+  clips therefore look slightly different from older ones; the new ones match the original.
+- Previews and thumbnails always belong to the picture they are shown for.
+- `./focalpoint export --output` only replaces its own earlier exports in that folder.
+- Phone app: when the storage is full it says so and keeps your changes in memory; an update that arrives only in part no longer
+  leaves the app blank offline; **Undo** keeps what you did since; **Send to Mac** opens at the picture you were on.
+- The buttons under the picture no longer overlap in narrow windows, and long messages on the start screen show in full.
+
 ## 0.8.1 (2026-12-27)
 
 - Preview shows a clip with the crop it is exported with. When you opened a clip on Original and went to Preview, it
