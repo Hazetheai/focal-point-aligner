@@ -62,6 +62,23 @@ const scenarios = {
     await sleep(800)
     assert.ok((await stored()).items.find((it) => it.name === 'p1.jpg').focal_x, 'the focal point was never saved, also once there was space again')
   },
+  async full_new_set({ p, choose }) {
+    await p.js('window.__full = true')
+    await choose('p1.jpg')
+    await p.has('.toast', 5000)
+    assert.ok(!await p.js('!!document.querySelector(".progress-scrim")'), 'the app stays behind the progress box')
+  },
+  async new_set_bad_file({ p, choose }) {
+    await choose('p1.jpg', 'broken.jpg')
+    await p.has('.tabbar', 8000)
+    await p.until(`/could not be added/.test(document.querySelector('.toast')?.textContent || '')`, 'a message about the picture left out', 3000)
+  },
+  async new_set_only_bad_files({ p, choose, stored }) {
+    await choose('broken.jpg')
+    await p.until(`/could not be added/.test(document.querySelector('.toast')?.textContent || '')`, 'a message about the picture left out', 5000)
+    await sleep(500)
+    assert.equal((await stored()).sets.length, 0, 'an empty set was left behind')
+  },
   async full_leave({ p, newSet }) {
     await newSet('p1.jpg', 'p2.jpg')
     await p.js('window.__full = true')
@@ -71,6 +88,25 @@ const scenarios = {
     assert.ok(await p.js('!!document.querySelector(".tabbar")'), 'the set closed with the change lost')
     await p.click(byLabel('All sets'))
     await p.has('.set-list', 3000)
+  },
+  async full_copy({ p, newSet }) {
+    await newSet('p1.jpg', 'p2.jpg')
+    await p.click(byLabel('All sets'))
+    await p.has('.set-card')
+    await p.click('.set-card > .btn')
+    await p.js('window.__full = true')
+    await p.click(byLabel('Copy the set'))
+    await p.has('.toast', 5000)
+    assert.ok(!await p.js('!!document.querySelector(".progress-scrim")'), 'the app stays behind the progress box')
+  },
+  async full_rename({ p, newSet }) {
+    await newSet('p1.jpg', 'p2.jpg')
+    await p.click(byLabel('All sets'))
+    await p.has('.set-card')
+    await p.click('.set-card > .btn')
+    await p.js('window.__full = true')
+    await p.click(byLabel('Archive: move it'))
+    await p.has('.toast', 5000)
   },
   /** iOS can drop the storage connection while the app is in the background. */
   async storage_dropped({ p, newSet, stored }) {

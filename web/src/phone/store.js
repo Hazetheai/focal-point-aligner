@@ -508,7 +508,7 @@ export async function importFiles(setId, files, takenNames, onProgress) {
       await db.addItem(item, blob, thumb)
       added.push(item)
     } catch (e) {
-      failed.push(`${file.name || 'a file'}: ${e?.message || e}`)
+      failed.push(`${file.name || 'a file'}: ${db.whyNotSaved(e)}`)
     }
     if (onProgress) onProgress(i + 1, files.length)
   }

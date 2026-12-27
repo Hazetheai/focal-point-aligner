@@ -137,6 +137,7 @@ def media(tmp_path_factory):
     for i, color in enumerate([(200, 60, 60), (60, 200, 60), (60, 60, 200), (200, 200, 60)], 1):
         picture(out / f"p{i}.jpg", (600, 400), color)
     clip(out / "c1.mp4")
+    (out / "broken.jpg").write_bytes(b"not a picture")
     return out
 
 

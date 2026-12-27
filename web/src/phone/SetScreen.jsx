@@ -25,7 +25,7 @@ const TABS = [
 
 const WEAVE_KEY = 'fpa-phone-weave' // the weave set whose Weave screen is open
 
-export default function SetScreen({ setId, onClose, onOpenSet }) {
+export default function SetScreen({ setId, onClose, onOpenSet, note }) {
   const [toast, showToast] = useToast()
   const s = useSet(setId, useCallback((e) => showToast(`Not saved: ${db.whyNotSaved(e)}`), [showToast]))
   const { set, items, updateSet, updateItem, addItems, removeItems, insertStills, applyWeave, flush } = s
@@ -39,6 +39,7 @@ export default function SetScreen({ setId, onClose, onOpenSet }) {
   const pick = useRef(null)
 
   useEffect(() => { sessionStorage.setItem('fpa-phone-tab', tab) }, [tab])
+  useEffect(() => { if (note) showToast(note, { ms: 8000 }) }, [note, showToast])
   useEffect(() => {
     if (weaving) sessionStorage.setItem(WEAVE_KEY, setId)
     else if (sessionStorage.getItem(WEAVE_KEY) === setId) sessionStorage.removeItem(WEAVE_KEY)
@@ -59,7 +60,12 @@ export default function SetScreen({ setId, onClose, onOpenSet }) {
   const newWeave = async () => {
     await flush()
     const ws = newWeaveSet(set)
-    await db.putSet(ws)
+    try {
+      await db.putSet(ws)
+    } catch (e) {
+      showToast(`The weave was not made: ${db.whyNotSaved(e)}`)
+      return
+    }
     openWeave(ws.id)
   }
   /** Weave: in a weave set, its screen; elsewhere this set's weave, a choice, or a new one. */
