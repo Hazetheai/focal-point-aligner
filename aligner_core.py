@@ -69,7 +69,6 @@ IN_PLACE_RENDERING = ".rendering"
 # Written beside the exports: which original each numbered file came from (Montage reads it).
 EXPORT_RECORD = "fpa_export.json"
 EXPORT_FORMAT = "fpa.export"
-EXPORT_SUFFIXES = (".jpg", ".png", ".mp4", ".mov")
 _EXPORT_NAME = re.compile(r"^(\d{4}|[1-9]\d{4})\.(jpg|png|mp4|mov)$", re.I)   # not 20240512.jpg
 # Entry fields that do not change an exported picture (left out of the export's content_hash).
 _EXPORT_HASH_SKIP = {"timestamp", "original_width", "original_height", "auto_center", "work_frame"}
@@ -2661,7 +2660,8 @@ class FocalPointAlignerCore:
                     }
 
                 if "current_idx" in data:
-                    self.current_idx = max(0, min(int(data["current_idx"] or 0), len(self.image_files) - 1))
+                    at = data["current_idx"] if isinstance(data["current_idx"], int) else 0
+                    self.current_idx = max(0, min(at, len(self.image_files) - 1))
                     self._current_idx_loaded = True
                 
                 meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else {}

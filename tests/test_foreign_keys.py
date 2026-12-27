@@ -186,3 +186,12 @@ def test_places_of_missing_files_are_not_reported_as_a_change(tmp_path):
     core.save_focal_points()
     assert core.external_merge is None
     assert "_absent" not in json.loads(path.read_text())
+
+
+def test_a_damaged_current_idx_does_not_lose_the_focal_points(tmp_path):
+    img_dir = tmp_path / "set"
+    _make_images(img_dir, 2, size=(640, 360))
+    (img_dir / "focal_points.json").write_text(json.dumps({
+        "_meta": {"version": "2.0"}, "current_idx": "x", "image0001.jpg": {"focal_x": 1, "focal_y": 2}}))
+    core = _core(img_dir, tmp_path)
+    assert core.focal_points == {1: (1, 2)} and core.current_idx == 0
