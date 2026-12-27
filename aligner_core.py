@@ -1113,6 +1113,11 @@ def _read_ppm_frame(stream) -> Optional[np.ndarray]:
     return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
 
+def _yuv_matrix(width, height) -> str:
+    """The colour matrix players assume for a clip of this size that does not say."""
+    return "bt709" if width >= 1280 or height > 576 else "smpte170m"
+
+
 def iter_video_frames_ffmpeg(path, start, end):
     """Yield BGR frames start..end inclusive (decode index) from one ffmpeg pipe.
 
@@ -1128,11 +1133,19 @@ def iter_video_frames_ffmpeg(path, start, end):
     count = end - start + 1
     times = video_frame_times(path)
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
+    filters = []
     if times and start < len(times):
         cmd += ["-ss", f"{_ffmpeg_seek_seconds(times, start):.6f}", "-i", str(path), "-map", "0:v:0"]
     else:
         # No timestamp table: count decoded frames instead (exact, decodes from 0).
-        cmd += ["-i", str(path), "-map", "0:v:0", "-vf", f"select=gte(n\\,{start})"]
+        cmd += ["-i", str(path), "-map", "0:v:0"]
+        filters.append(f"select=gte(n\\,{start})")
+    facts = _stream_facts(path)
+    if facts and facts.get("color_space") in (None, "unknown") \
+            and _yuv_matrix(facts.get("width") or 0, facts.get("height") or 0) == "bt709":
+        filters.append("scale=in_color_matrix=bt709")   # ffmpeg itself would take it for SD
+    if filters:
+        cmd += ["-vf", ",".join(filters)]
     cmd += [
         "-fps_mode", "passthrough",
         "-frames:v", str(count),
@@ -4722,6 +4735,7 @@ class FocalPointAlignerCore:
             # Even dimensions required for yuv420p
             enc_w = target_w if target_w % 2 == 0 else target_w + 1
             enc_h = target_h if target_h % 2 == 0 else target_h + 1
+            matrix = _yuv_matrix(enc_w, enc_h)
             cmd = [
                 "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                 "-f", "rawvideo",
@@ -4730,8 +4744,10 @@ class FocalPointAlignerCore:
                 "-r", f"{fps:.6f}",
                 "-i", "pipe:0",
                 "-an",
+                "-vf", f"scale=out_color_matrix={matrix}:out_range=tv",
                 "-c:v", "libx264",
                 "-pix_fmt", "yuv420p",
+                "-colorspace", matrix, "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
                 "-preset", "veryfast",
                 "-crf", "18",
                 str(output_path),

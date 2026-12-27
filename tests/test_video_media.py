@@ -393,3 +393,34 @@ def test_10_bit_clip_is_read_by_seeking(tmp_path, monkeypatch):
     monkeypatch.setattr(aligner_core, "iter_video_frames_opencv", lambda *a: iter(()))
     frame = extract_video_frame(clip, 20)
     assert frame is not None and frame.dtype == np.uint8 and frame.shape == (120, 160, 3)
+
+
+@pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not on PATH")
+@pytest.mark.parametrize("tagged", [True, False])
+@pytest.mark.parametrize("target", [(1280, 720), (320, 180)])
+def test_clip_export_keeps_its_colours(tmp_path, tagged, target):
+    """An HD clip's export was written with the SD colour matrix and did not say so: greens came out
+    darker than in Preview and in the original."""
+    folder = tmp_path / "clips"
+    folder.mkdir()
+    vf = "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p" + ("" if tagged else ",setparams=colorspace=unknown")
+    _ffmpeg("-f", "lavfi", "-i", "color=0x64B43C:s=1280x720:r=10:d=0.5", "-vf", vf,
+            *(["-colorspace", "bt709"] if tagged else []), "-c:v", "libx264", folder / "a.mp4")
+
+    def shown(path, matrix):
+        """What a player that takes the clip for ``matrix`` shows."""
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vf", f"scale=in_color_matrix={matrix}",
+                              "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], capture_output=True).stdout
+        return np.frombuffer(raw[:3], np.uint8).astype(int)
+
+    core = FocalPointAlignerCore({"input_folder": str(folder), "output_folder": str(tmp_path / "out"),
+                                  "target_width": target[0], "target_height": target[1]})
+    core.set_focal_point(640, 360)
+    core.export_aligned(core.output_folder)
+    out = core.output_folder / "0000.mp4"
+    original = shown(folder / "a.mp4", "bt709")
+    says = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=color_space", "-of", "csv=p=0", str(out)],
+                          capture_output=True, text=True).stdout.strip()
+    assert says == ("bt709" if target[0] == 1280 else "smpte170m")
+    assert abs(shown(out, says) - original).max() <= 4
+    assert abs(extract_video_frame(folder / "a.mp4", 0)[5, 5][::-1].astype(int) - original).max() <= 4
