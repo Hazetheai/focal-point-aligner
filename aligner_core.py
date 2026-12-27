@@ -1528,8 +1528,8 @@ class FocalPointAlignerCore:
                     self.alignment_mode = data["alignment_mode"]
                 if "preview_state" in data:
                     self.preview_state = data["preview_state"]
-                if "discarded" in data:
-                    self.discarded = set(data["discarded"])
+                if isinstance(data.get("discarded"), list):
+                    self.discarded = {n for n in data["discarded"] if isinstance(n, str)}
             except:
                 pass
         
@@ -2418,8 +2418,12 @@ class FocalPointAlignerCore:
         """Load one file's saved entry into the index dicts. Returns True when it has a focal."""
         has_focal = False
         if isinstance(coords, dict):
-            if "focal_x" in coords and "focal_y" in coords:
-                self.focal_points[idx] = (coords.get("focal_x", 0), coords.get("focal_y", 0))
+            def number(key):   # a damaged value counts as absent: it must not stop the other files' entries
+                v = coords.get(key)
+                return v if isinstance(v, (int, float)) and math.isfinite(v) else None
+
+            if number("focal_x") is not None and number("focal_y") is not None:
+                self.focal_points[idx] = (coords["focal_x"], coords["focal_y"])
                 has_focal = True
             ow = coords.get("original_width", 0)
             oh = coords.get("original_height", 0)
@@ -2439,23 +2443,21 @@ class FocalPointAlignerCore:
             fr.update(still_origin(coords))
             if fr:
                 self.framing[idx] = fr
-            if "in_frame" in coords:
-                self.in_frames[idx] = int(coords["in_frame"])
-            if "out_frame" in coords:
-                self.out_frames[idx] = int(coords["out_frame"])
-            if "work_frame" in coords:
-                self.work_frames[idx] = int(coords["work_frame"])
+            for key, frames in (("in_frame", self.in_frames), ("out_frame", self.out_frames),
+                                ("work_frame", self.work_frames)):
+                if number(key) is not None:
+                    frames[idx] = int(coords[key])
             if "keyframes" in coords and isinstance(coords["keyframes"], list):
                 self.keyframes[idx] = normalize_keyframes(coords["keyframes"])
             elif has_focal and is_video_path(img_file):
                 # Migrate legacy single focal → In/Out keyframes at work or mid.
                 fx, fy = self.focal_points[idx]
                 cs = clamp_crop_scale(self.crop_scales.get(idx, DEFAULT_CROP_SCALE))
-                n = int(coords.get("frame_count") or 1)
+                n = int(number("frame_count") or 1)
                 din, dout, dwork = default_video_range(n)
-                in_f = int(coords.get("in_frame", din))
-                out_f = int(coords.get("out_frame", dout))
-                work = int(coords.get("work_frame", dwork))
+                in_f = self.in_frames.get(idx, din)
+                out_f = self.out_frames.get(idx, dout)
+                work = self.work_frames.get(idx, dwork)
                 work = max(in_f, min(out_f, work))
                 seed = [
                     {"frame": in_f, "focal_x": fx, "focal_y": fy, "crop_scale": cs, "ease": DEFAULT_KEYFRAME_EASE},
@@ -2464,12 +2466,14 @@ class FocalPointAlignerCore:
                 if work not in (in_f, out_f):
                     seed.append({"frame": work, "focal_x": fx, "focal_y": fy, "crop_scale": cs, "ease": DEFAULT_KEYFRAME_EASE})
                 self.keyframes[idx] = normalize_keyframes(seed, in_f=in_f, out_f=out_f)
-        elif isinstance(coords, list) and len(coords) >= 4:
+        elif not isinstance(coords, list) or not all(isinstance(v, (int, float)) for v in coords):
+            pass
+        elif len(coords) >= 4:
             self.focal_points[idx] = (coords[0], coords[1])
             self.image_dimensions[idx] = (coords[2], coords[3])
             self.auto_center_flags[idx] = False
             has_focal = True
-        elif isinstance(coords, list) and len(coords) >= 2:
+        elif len(coords) >= 2:
             self.focal_points[idx] = (coords[0], coords[1])
             self.auto_center_flags[idx] = False
             has_focal = True
@@ -2497,8 +2501,8 @@ class FocalPointAlignerCore:
                 if "preview_state" in data:
                     self.preview_state = data["preview_state"]
                 
-                if "discarded" in data:
-                    self.discarded = set(data["discarded"])
+                if isinstance(data.get("discarded"), list):
+                    self.discarded = {n for n in data["discarded"] if isinstance(n, str)}
 
                 if "arrangements" in data and isinstance(data["arrangements"], dict):
                     self.arrangements = {
@@ -2588,6 +2592,9 @@ class FocalPointAlignerCore:
                     self.current_idx = 0
             except Exception as e:
                 logger.warning(f"Warning: Could not load focal points: {e}")
+                # Not all of it is in this session: the next save must merge, not write over it.
+                self._disk_stamp = None
+                self._disk_data = {}
     
     def _reorder_files_by_names(self, ordered_names):
         """Reorder self.image_files to match a persisted order list (by filename).
