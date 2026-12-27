@@ -2,6 +2,17 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
+## 0.8.1 (2026-12-27)
+
+- Preview shows a clip with the crop it is exported with. When you opened a clip on Original and went to Preview, it
+  could show the first frame with the crop of another keyframe; saving there wrote that crop into the clip.
+- Preview: pausing a clip after choosing one of its **Keyframes** showed the frame it stopped on with that keyframe's
+  crop. Now pausing lets the keyframe go; if you had changed it without saving, the clip goes back to it and keeps your
+  change.
+- Guide, README and Help checked against the app, with new pictures: Node.js 20.19 or 22.12 is needed, pictures without
+  a focal point are not exported (their numbers are skipped), how to open the app on macOS 15, the phone app's address,
+  and what Reverse does.
+
 ## 0.8.0 (2026-12-27)
 
 - **Add from phone…** now takes a day's capture by USB cable. Import the iPhone into one folder (Image Capture on the
