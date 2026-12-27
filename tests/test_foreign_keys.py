@@ -1,9 +1,11 @@
 """focal_points.json written by another tool (DepthSeg's Keep a spot centred) keeps that tool's keys on save."""
 
 import json
+import unicodedata
 
 from tests.test_core_io import _make_images
 from aligner_core import FocalPointAlignerCore
+from project import Project
 
 
 def test_save_keeps_other_tools_keys(tmp_path):
@@ -112,3 +114,43 @@ def test_files_not_there_yet_keep_their_focal_points_and_places(tmp_path):
                                  for i, n in enumerate(order)}
     core.save_focal_points()
     assert "_absent" not in json.loads((img_dir / "focal_points.json").read_text())
+
+
+def test_umlauts_spelled_by_another_computer_are_the_same_file(tmp_path):
+    """"Grüße.jpg" saved on a Mac may be spelled u + dots; Dropbox gives Windows the one-character form
+    (and the other way round). The focal point, order and slots must be found on both."""
+    mac, win = (unicodedata.normalize(form, "Grüße.jpg") for form in ("NFD", "NFC"))
+    mac_gone, win_gone = (unicodedata.normalize(form, "Öl.jpg") for form in ("NFD", "NFC"))
+    assert mac != win
+    source = tmp_path / "source"
+    _make_images(source, 3, size=(640, 360))
+    (source / "image0001.jpg").rename(source / win)
+    (source / "image0002.jpg").rename(source / win_gone)
+    saved = {
+        "_meta": {"version": "2.0"},
+        "order": [mac, "image0000.jpg"],
+        "arrangements": {"original": ["image0000.jpg", mac], "1": [mac, "image0000.jpg"]},
+        "discarded": [mac_gone],
+        "original_names": {mac: "first.jpg"},
+        mac: {"focal_x": 11, "focal_y": 12, "depthseg_track": "spot1"},
+        mac_gone: {"focal_x": 13, "focal_y": 14},
+    }
+    proj = Project(tmp_path / "work")
+    (source / "focal_points.json").write_text(json.dumps(saved))
+    proj.add_sources([source])
+    assert proj.list_sets()[0]["focal_count"] == 1 and proj.list_sets()[0]["media_count"] == 2
+    core = FocalPointAlignerCore(proj.core_config("source", 640, 360))
+    assert [f.name for f in core.image_files] == [win, "image0000.jpg"]
+    assert core.focal_points == {0: (11, 12)}
+    assert core.arrangements == {"original": ["image0000.jpg", win], "1": [win, "image0000.jpg"]}
+    assert core.original_name(0) == "first.jpg"
+    core.save_focal_points()
+    data = json.loads(core.json_path.read_text())
+    assert mac not in data and data[win]["depthseg_track"] == "spot1"
+    # The Mac saves again while the set is open here.
+    data[mac] = {**data.pop(win), "focal_x": 99}
+    core.json_path.write_text(json.dumps(data))
+    core.save_focal_points()
+    assert core.focal_points == {0: (99, 12)}
+    assert core.restore_discarded(win_gone) == (True, None)
+    assert core.focal_points[2] == (13, 14)

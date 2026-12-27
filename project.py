@@ -37,7 +37,7 @@ import provenance
 import tags as montage_tags
 from aligner_core import JSON_VERSION
 from data_files import data_file_filter
-from focal_merge import is_entry_key, merge_focal_data, read_when_free, replace_when_free, WRITE_LOCK
+from focal_merge import is_entry_key, match_names, merge_focal_data, read_when_free, replace_when_free, WRITE_LOCK
 from batch import (
     MEDIA_EXTENSIONS,
     _contains_media,
@@ -548,6 +548,8 @@ class Project:
                 # does not know. The set keeps its working copy as it is.
                 logger.warning(f"{name}: {which} {text}; not refreshed")
                 return
+        names = [f.name for f in _media_files(src.parent)]
+        base, ours, theirs = (match_names(d, names) for d in (base, ours, theirs))
         if base is None:
             # Unknown starting point: the set's own keys stay, entries that differ are conflicts.
             base = {k: v for k, v in theirs.items() if not is_entry_key(k)}
@@ -591,9 +593,10 @@ class Project:
         self._seed_state(name, source)
         state = self.state_dir(name)
         data = _read_json(state / "focal_points.json")
-        discarded = set(data.get("discarded") or [])
         media = {f.name for f in _media_files(source)}
         media |= {f.name for f in _media_files(state / "media")}
+        data = match_names(data, media)
+        discarded = set(data.get("discarded") or [])
         media -= discarded
         focal = sum(
             1 for k, v in data.items()

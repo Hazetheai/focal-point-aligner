@@ -25,6 +25,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+import unicodedata
 
 # What this app writes into focal_points.json; anything else came from another tool and is kept on save.
 OWN_META_KEYS = {
@@ -90,6 +91,41 @@ def read_when_free(path) -> bytes:
 def replace_when_free(src, dest) -> None:
     """``os.replace``, trying again for a moment while ``dest`` is open elsewhere; then the OSError."""
     _when_free(lambda: os.replace(src, dest))
+
+
+def same_name(name) -> str:
+    """A name for comparing: a Mac may spell "ü" as two characters where Dropbox and Windows use one."""
+    return unicodedata.normalize("NFC", name)
+
+
+def match_names(data: dict, files) -> dict:
+    """focal_points.json's content with its file names spelled as in ``files`` (the names on this disk),
+    so what another computer wrote for "Grüße.jpg" is found here too."""
+    files = set(files)
+    here = {same_name(n): n for n in files}
+
+    def fix(name):
+        return name if name in files or not isinstance(name, str) else here.get(same_name(name), name)
+
+    def fix_keys(d):
+        return {k if fix(k) in d else fix(k): v for k, v in d.items()}
+
+    if not isinstance(data, dict) or not any(not k.isascii() for k in (*files, *data)):
+        return data
+    own = {k: v for k, v in data.items() if not is_entry_key(k)}
+    out = {**own, **fix_keys({k: v for k, v in data.items() if k not in own})}
+    for key in ("order", "discarded"):
+        if isinstance(out.get(key), list):
+            out[key] = [fix(n) for n in out[key]]
+    if isinstance(out.get("arrangements"), dict):
+        out["arrangements"] = {slot: [fix(n) for n in names] if isinstance(names, list) else names
+                               for slot, names in out["arrangements"].items()}
+    if isinstance(out.get("original_names"), dict):
+        out["original_names"] = fix_keys(out["original_names"])
+    if isinstance(out.get("_absent"), dict):
+        out["_absent"] = {slot: {fix(n): fix(before) for n, before in places.items()}
+                          for slot, places in out["_absent"].items() if isinstance(places, dict)}
+    return out
 
 
 def weave_absent(names, before) -> list:

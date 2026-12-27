@@ -42,9 +42,11 @@ from focal_merge import (  # noqa: F401 - OWN_* are part of this module's interf
     OWN_TOP_KEYS,
     describe as describe_merge,
     file_stamp,
+    match_names,
     merge_focal_data,
     read_when_free,
     replace_when_free,
+    same_name,
     weave_absent,
     WAITS,
     WRITE_LOCK,
@@ -2028,6 +2030,7 @@ class FocalPointAlignerCore:
             folders.append(self.extra_media_folder)
         seen = set()
         files = []
+        discarded = {same_name(n) for n in self.discarded}
         for folder in folders:
             is_data = data_file_filter(folder)
             for f in folder.iterdir():
@@ -2037,11 +2040,21 @@ class FocalPointAlignerCore:
                     continue
                 if f.name in seen:
                     continue
-                if self.virtual_media and f.name in self.discarded:
+                if self.virtual_media and same_name(f.name) in discarded:
                     continue
                 seen.add(f.name)
                 files.append(f)
         return sorted(files, key=lambda f: f.name)
+
+    def _names_here(self) -> set:
+        """Every media name on this disk for this set, discarded ones too."""
+        names = {f.name for f in self.image_files}
+        for folder in (self.input_folder, self.extra_media_folder, self.input_folder / "discarded"):
+            try:
+                names.update(n for n in os.listdir(folder) if Path(n).suffix.lower() in MEDIA_EXTENSIONS)
+            except OSError:
+                pass
+        return names
 
     def _name_taken(self, name: str) -> bool:
         if any(f.name == name for f in self.image_files):
@@ -2504,6 +2517,7 @@ class FocalPointAlignerCore:
         if self.json_path.exists():
             try:
                 data = json.loads(read_when_free(self.json_path).decode("utf-8"))
+                data = match_names(data, self._names_here())
                 self._disk_stamp = stamp
                 if isinstance(data, dict):
                     self._disk_data = data
@@ -2999,6 +3013,7 @@ class FocalPointAlignerCore:
             theirs = json.loads(read_when_free(self.json_path).decode("utf-8"))
             if not isinstance(theirs, dict):
                 raise ValueError("not a JSON object")
+            theirs = match_names(theirs, self._names_here())
         except (OSError, ValueError) as e:
             backup = self.json_path.with_name(
                 f"{self.json_path.name}.external-{datetime.now().strftime('%Y%m%d-%H%M%S')}")
