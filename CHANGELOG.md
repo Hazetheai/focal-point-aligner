@@ -14,6 +14,7 @@ focal points of files that have not arrived through Dropbox yet.
   message says what to do.
 - **Export** no longer leaves half a clip behind when the app quits, crashes or the disk fills up. The files of an earlier
   export stay as they were until all new ones are ready, and a set counts as exported only when every file is there.
+  An old file that cannot be replaced or removed because another program has it open is named.
 - **Closing the app** saves the focal point or length you changed just before. It closes within a few seconds even when
   its engine hangs.
 - Focal points are no longer lost when a set is opened before Dropbox has fetched all its pictures, when one value in the
@@ -21,6 +22,8 @@ focal points of files that have not arrived through Dropbox yet.
 - Merging folders of the same name no longer replaces files of the same name.
 - Changes made just before leaving a set, exporting, turning the frame or reloading are saved. Fast **Enter**, **X** and **D**
   act on the picture you see.
+- Windows: discarding a picture while the page was still loading it could fail halfway. The picture stayed in the list and
+  was gone the next time you opened the set.
 - Clips: no black frames at the end; moving a clip in the order takes its trim and keyframes along; moving the playhead
   keeps the change just made.
 - **Colours:** iPhone (Display P3) and Adobe RGB photos keep their colours, and HD clips no longer shift. New exports of HD

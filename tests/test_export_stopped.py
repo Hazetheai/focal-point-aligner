@@ -147,6 +147,31 @@ def test_a_file_open_in_another_program_is_reported_and_the_rest_is_exported(mad
     assert _status(made) == "exported" and core.export_matches_order()
 
 
+def test_an_old_file_that_cannot_be_removed_is_reported(made, monkeypatch):
+    """Windows, while Montage plays 0001.jpg: that picture is a .png now, so the old .jpg would stay beside it."""
+    assert _export(made).returncode == 0
+    core = _open(made)
+    core.set_framing(1, framing="place")
+    real, errors = Path.unlink, []
+
+    def unlink(self, *args, **kwargs):
+        if self.name == "0001.jpg":
+            raise PermissionError(13, "in use")
+        return real(self, *args, **kwargs)
+
+    def export():
+        return core.export_aligned(core.output_folder, progress_callback=lambda *a, error=None: errors.append(error))
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", unlink)
+        assert export() == 3
+    assert "0001.jpg of an earlier export is open in another program" in "".join(e for e in errors if e)
+    assert {"0001.jpg", "0001.png"} <= set(_files(made))
+    assert _status(made) == "in_progress" and core.export_status()["reason"] == "missing"
+    assert export() == 3
+    assert "0001.jpg" not in _files(made) and _status(made) == "exported"
+
+
 def test_an_export_that_makes_nothing_keeps_the_one_before(made, monkeypatch):
     assert _export(made).returncode == 0
     old = _files(made)

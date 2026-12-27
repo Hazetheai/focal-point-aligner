@@ -53,6 +53,7 @@ from focal_merge import (  # noqa: F401 - OWN_* are part of this module's interf
     replace_when_free,
     same_name,
     weave_absent,
+    when_free,
     WAITS,
     WRITE_LOCK,
 )
@@ -2499,12 +2500,9 @@ class FocalPointAlignerCore:
             if path.name not in names:
                 continue
             folders.setdefault(self.tag_folder(path), []).append(path.name)
-            for cached in (self.thumb_path(path), self.preview_path(path, "landscape"),
-                           self.preview_path(path, "portrait")):
-                if cached.exists():
-                    cached.unlink()
+            self._drop_cached(path)
+            when_free(lambda: path.unlink(missing_ok=True))
             self._drop_index(i)
-            path.unlink(missing_ok=True)
             self.image_meta.pop(path.name, None)
         for name in names & set(self.discarded):  # a still discarded since
             f = self._discarded_file(name)
@@ -3830,12 +3828,18 @@ class FocalPointAlignerCore:
                                "Close it there and export again")
         # Numbered files from an earlier export that this one did not write (an item that lost its
         # focal or changed its extension, a shorter list) would show the wrong picture at that place.
-        for f in output_folder.iterdir():
+        for f in list(output_folder.iterdir()):
             if f.is_file() and removable(f.name) and f.name not in keep:
                 try:
-                    f.unlink()
-                except OSError:
-                    pass
+                    when_free(lambda: f.unlink(missing_ok=True))
+                except OSError as e:
+                    logger.warning(f"[export] {f.name}: {e}")
+                    failed += 1
+                    if progress_callback:
+                        self._emit_export_progress(
+                            progress_callback, total, total, f.name,
+                            error=f"{f.name} of an earlier export is open in another program (Montage?) and could not "
+                                  "be removed. Close it there and export again")
         self.write_export_record(output_folder, orientation, written)
         if not failed:
             in_place.clear_export(output_folder, whole=True)
@@ -5405,6 +5409,16 @@ class FocalPointAlignerCore:
         self.save_focal_points()
         return True, None
 
+    def _drop_cached(self, img_file):
+        """Delete a file's thumbnail and previews. One that Windows refuses to delete (the page is loading it)
+        stays: it is never shown for another picture, and what is going on must not stop halfway for it."""
+        for path in (self.thumb_path(img_file), self.preview_path(img_file, "landscape"),
+                     self.preview_path(img_file, "portrait")):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
     def discard_current(self, save=True):
         """Move current image to discarded folder, preserving arrange order."""
         if not (0 <= self.current_idx < len(self.image_files)):
@@ -5427,14 +5441,7 @@ class FocalPointAlignerCore:
         if entry is not None:
             self.discarded_entries[current_file.name] = entry
         
-        for path in (
-            self.thumb_path(current_file),
-            self.preview_path(current_file, "landscape"),
-            self.preview_path(current_file, "portrait"),
-        ):
-            if path.exists():
-                path.unlink()
-        
+        self._drop_cached(current_file)
         self._drop_index(discarded_idx)
         
         if save:
@@ -5621,9 +5628,8 @@ class FocalPointAlignerCore:
         self.save_focal_points()
     
     def cleanup_preview_folders(self):
-        """Remove cache/preview folders after export."""
-        if self.cache_root.exists():
-            shutil.rmtree(self.cache_root)
+        """Remove cache/preview folders after export (a picture being loaded stays: see ``_drop_cached``)."""
+        shutil.rmtree(self.cache_root, ignore_errors=True)
     
     def _migrate_preview_naming(self):
         """Migrate from 1-based to 0-based preview naming."""

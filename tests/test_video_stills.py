@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -279,6 +280,29 @@ def test_stills_in_a_working_directory(tmp_path, clip_file, truth):
 
 
 @needs_ffmpeg
+def test_undo_stills_while_the_page_loads_one(tmp_path, clip_file, monkeypatch):
+    """Windows refuses to delete a file that is open: a thumbnail stays then, a still is waited for."""
+    proj, _, core = _workdir_core(tmp_path, clip_file)
+    order = _names(core)
+    report = core.extract_stills(_idx(core, clip_file.name), [{"from": 30, "to": 70, "every": 12, "place": "in_place"}])
+    for i in range(len(core.image_files)):
+        core.ensure_thumbnail(i)
+    real, asked = os.unlink, []
+
+    def unlink(path, *args, **kwargs):
+        p = Path(path)
+        asked.append(p.name)
+        if "thumbs" in p.parts or (p.suffix == ".jpg" and asked.count(p.name) == 1):
+            raise PermissionError(13, "in use")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+    core.undo_stills(report["token"])
+    monkeypatch.undo()
+    assert _names(core) == order == _names(FocalPointAlignerCore(proj.core_config("walk", 64, 48)))
+    assert not any((core.state_folder / "media").glob("*.jpg"))
+
+
 def test_replace_with_stills_and_undo(tmp_path, clip_file):
     proj, folder, core = _workdir_core(tmp_path, clip_file)
     clip = clip_file.name

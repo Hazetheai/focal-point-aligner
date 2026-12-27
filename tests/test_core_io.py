@@ -238,6 +238,33 @@ def _colour(path):
     return "red" if r > 150 and b < 100 else "blue" if b > 150 and r < 100 else (r, g, b)
 
 
+def test_a_cached_picture_in_use_stops_nothing(tmp_path, monkeypatch):
+    """Windows refuses to delete a thumbnail the page is loading. A discard stopped there halfway: an error, the
+    picture still in the list, and gone from it at the next start. An export that was done showed an error."""
+    core = _make_core(tmp_path, count=3)
+    core.navigate_to(1)
+    name = core.image_files[1].name
+    thumb = core.ensure_thumbnail(1)
+    assert core.ensure_preview(1)
+    real = os.unlink
+
+    def unlink(path, *args, **kwargs):
+        if str(path).endswith(".jpg"):
+            raise PermissionError(13, "in use")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", unlink)
+    core.discard_current()
+    assert name not in [f.name for f in core.image_files] and core.total_images == 2
+    saved = json.loads(core.json_path.read_text(encoding="utf-8"))
+    assert saved["discarded"] == [name] and name not in saved["order"]
+    core.cleanup_preview_folders()
+    assert Path(thumb).is_file()
+    monkeypatch.undo()
+    core.cleanup_preview_folders()
+    assert not core.cache_root.exists()
+
+
 def test_same_name_with_another_ending_is_another_picture(tmp_path):
     """photo.jpg and photo.png (or clip.mov beside clip.mp4) showed each other's thumb and preview."""
     img_dir = tmp_path / "set"
