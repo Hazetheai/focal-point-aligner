@@ -280,3 +280,17 @@ def test_a_damaged_file_nobody_discarded_is_not_trashed(archive, fake_trash):
     FocalPointAlignerCore(proj.core_config("archive", 40, 30)).export_in_place("landscape")
     assert (folder / "half.jpg").read_bytes() == b"cut off"
     assert list(fake_trash.iterdir()) == []
+
+
+def test_a_missing_files_focal_point_does_not_land_on_a_new_picture(tmp_path, fake_trash):
+    """focal_points.json keeps the entries of files that are gone; one can have the name a picture gets."""
+    folder = tmp_path / "set"
+    _img(folder / "a.jpg")
+    (folder / "focal_points.json").write_text(json.dumps({
+        "_meta": {"version": "2.0"}, "a.jpg": {"focal_x": 9, "focal_y": 9}, "gone.jpg": {"focal_x": 3, "focal_y": 3},
+        "0000_a.jpg": {"focal_x": 70, "focal_y": 50}}))
+    core = FocalPointAlignerCore({"input_folder": str(folder), "target_width": 40, "target_height": 30,
+                                  "export_mode": "in_place"})
+    core.export_in_place()
+    assert [f.name for f in core.image_files] == ["0000_a.jpg"] and core.focal_points == {}
+    assert json.loads((folder / "focal_points.json").read_text())["gone.jpg"]["focal_x"] == 3

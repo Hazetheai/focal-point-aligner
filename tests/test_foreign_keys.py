@@ -173,3 +173,16 @@ def test_discarded_picture_keeps_other_tools_keys(tmp_path):
     data = json.loads(path.read_text())
     assert [data[f"image000{i}.jpg"]["depthseg_track"] for i in range(2)] == ["a", "b"]
     assert core.focal_points[2] == (1, 2)
+
+
+def test_places_of_missing_files_are_not_reported_as_a_change(tmp_path):
+    """The other computer, where a picture had not arrived, saved while the set was open here."""
+    img_dir = tmp_path / "set"
+    _make_images(img_dir, 2, size=(640, 360))
+    core = _core(img_dir, tmp_path)
+    core.save_focal_points()
+    path = img_dir / "focal_points.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "_absent": {"order": {"image0001.jpg": "image0000.jpg"}}}))
+    core.save_focal_points()
+    assert core.external_merge is None
+    assert "_absent" not in json.loads(path.read_text())

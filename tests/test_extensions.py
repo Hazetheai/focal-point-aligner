@@ -149,3 +149,13 @@ def test_a_file_that_cannot_be_renamed_does_not_part_the_others_from_their_focal
     path.write_text("{half synced")
     report = fix_media_extensions(tmp_path)
     assert "cannot be read" in report["error"] and report["renamed"] == [] and (tmp_path / "b.png").is_file()
+
+
+def test_a_renamed_file_keeps_its_focal_point_when_a_deleted_one_had_that_name(tmp_path):
+    """focal_points.json keeps the entries of files that are gone: a.png, really a JPEG, becomes a.jpg."""
+    (tmp_path / "a.png").write_bytes(_bytes("JPEG"))
+    path = tmp_path / "focal_points.json"
+    path.write_text(json.dumps({"_meta": {"version": "2.0"}, "order": ["a.png"],
+                                "a.png": {"focal_x": 1, "focal_y": 1}, "a.jpg": {"focal_x": 2, "focal_y": 2}}))
+    assert fix_media_extensions(tmp_path)["renamed"][0]["to"] == "a.jpg"
+    assert json.loads(path.read_text())["a.jpg"]["focal_x"] == 1

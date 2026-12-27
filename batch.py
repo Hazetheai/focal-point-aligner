@@ -313,7 +313,7 @@ def _rename_keys_in(json_path: Path, renames: dict) -> bool:
         if key in renames:
             out[renames[key]] = val
             changed = True
-        else:
+        elif key not in renames.values():   # else left by a file that is gone: the name is another's now
             out[key] = val
     for list_key in ("order", "discarded"):
         lst = out.get(list_key)

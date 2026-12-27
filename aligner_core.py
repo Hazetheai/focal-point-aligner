@@ -4200,8 +4200,8 @@ class FocalPointAlignerCore:
             if i not in rendered and isinstance(data.get(old.name), dict):
                 out[new] = data[old.name]  # same pixels: focal data still fits
         for name in [*still_discarded, *self.foreign_orphans]:
-            if isinstance(data.get(name), dict):
-                out.setdefault(name, data[name])
+            if isinstance(data.get(name), dict) and name not in final_names:   # (else another picture's name now)
+                out[name] = data[name]
         out["order"] = list(final_names)
         out["original_names"] = originals
         if still_discarded:

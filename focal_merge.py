@@ -44,7 +44,7 @@ OWN_TOP_KEYS = {
     "order", "_meta", "arrangements", "arrangement_active",
     "arrangement_reversed", "arrangement_methods", "arrangement_modified", "_absent",
 }
-ALWAYS_OURS_TOP = {"current_idx"}
+ALWAYS_OURS_TOP = {"current_idx", "_absent"}
 ALWAYS_OURS_META = {"written_by", "written_at"}
 
 ENTRY_NOISE = {"timestamp", "original_width", "original_height"}
