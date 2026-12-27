@@ -272,3 +272,15 @@ def test_merge_delete_never_nukes_dest_inside_source(tmp_path):
     assert root.exists()                         # source kept; dest survived
     assert report["deleted"] == []
     assert any("merged output lies inside it" in w for w in report["warnings"])
+
+def test_merge_keeps_every_file_of_folders_with_the_same_name(tmp_path):
+    """Three cameras, each with a DCIM/001.jpg: the third replaced the second (and with
+    delete_sources its original was gone too)."""
+    folders = [tmp_path / card / "DCIM" for card in ("a", "b", "c", "d")]
+    for i, folder in enumerate(folders):
+        _img(folder, "001.jpg" if i % 2 else "001.JPG")
+        (folder / ("001.jpg" if i % 2 else "001.JPG")).write_bytes(bytes([i]))
+    dest = tmp_path / "merged"
+    report = merge_folders(folders, dest, use_aligned=False, delete_sources=True)
+    assert report["merged_count"] == 4
+    assert sorted(p.read_bytes() for p in dest.iterdir()) == [bytes([i]) for i in range(4)]

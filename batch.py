@@ -195,7 +195,7 @@ def merge_folders(sources, dest, use_aligned=True, delete_sources=False, prefixe
             if new_name.lower() in used_names:
                 stem, ext = img.stem, img.suffix
                 k = 2
-                while f"{stem}_{k}{ext}" in used_names:
+                while f"{src_name}_{stem}_{k}{ext}".lower() in used_names:
                     k += 1
                 new_name = f"{src_name}_{stem}_{k}{ext}"
             used_names.add(new_name.lower())
