@@ -9,18 +9,23 @@ deleted last, so a run stopped in between is finished from it when the set is op
   before the run and another one after it.
 - The run holds ``folder_lock``. The system lets go of it when the process ends, however it ends, so a run
   still going is never taken for a stopped one (a process number can be in use again).
-- The folder may be in Dropbox: a run of another computer (``computer``) is left alone.
+- The folder may be in Dropbox: a run of another computer (``computer``) is left alone, and a file that came
+  through Dropbox has its time in whole seconds (``same_file``).
+- What cannot be told is left to the person: an empty folder ``FINISH`` in the media folder says to finish
+  here, and without what is missing (``may_finish``).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import socket
+import sys
 import tempfile
-import uuid
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
@@ -29,6 +34,7 @@ from focal_merge import read_when_free, replace_when_free, when_free
 STAGING = ".fpa_in_place"
 MARKER = ".rendering"
 RECORD = ".run.json"
+FINISH = "finish work in place"
 VERSION = 1
 _SYSTEM_FILES = (".DS_Store", "Thumbs.db", "desktop.ini")
 
@@ -38,8 +44,21 @@ class InPlaceStopped(ValueError, RuntimeError):
 
 
 def by_hand(staging) -> str:
-    return (f"An earlier in-place export did not finish. Its files are in {staging}: "
-            "move them back into the folder, then delete that folder.")
+    hidden = " (hidden: Cmd + Shift + . shows it in the Finder)" if sys.platform == "darwin" else ""
+    return (f"An earlier in-place export did not finish. Its files are in {staging}{hidden}: move them back into the "
+            "folder (keep both when a name is taken, replace nothing), then delete that folder.")
+
+
+def ask_to_finish(folder) -> str:
+    return f'make an empty folder named "{FINISH}" in {folder} and open the set again.'
+
+
+def may_finish(folder) -> bool:
+    """The person made the empty folder a message asked for (``ask_to_finish``)."""
+    try:
+        return all(name in _SYSTEM_FILES for name in os.listdir(Path(folder) / FINISH))
+    except OSError:
+        return False
 
 
 def stamp(path) -> Optional[list]:
@@ -51,27 +70,66 @@ def stamp(path) -> Optional[list]:
     return [st.st_size, st.st_mtime_ns]
 
 
+def forget_answer(folder) -> None:
+    """Remove the person's empty folder: the next stopped run asks again."""
+    if may_finish(folder):
+        for name in _SYSTEM_FILES:
+            (Path(folder) / FINISH / name).unlink(missing_ok=True)
+        (Path(folder) / FINISH).rmdir()
+
+
+def same_file(there, wanted) -> bool:
+    """Whether a stamp on disk is the recorded one; Dropbox brings a file with its time in whole seconds."""
+    if not there or not wanted or there[0] != wanted[0]:
+        return False
+    return there[1] == wanted[1] or (there[1] % 10**9 == 0 and abs(there[1] - wanted[1]) < 10**9)
+
+
 def find(folder, name, wanted) -> Optional[Path]:
     """The file ``name`` (or ``name`` with _2, _3… when the name was taken) in ``folder`` with that stamp."""
     path, n = Path(folder) / name, 2
-    while (found := stamp(path)) is not None:
-        if found == wanted:
+    while (found := stamp(path)) is not None or n == 2:   # (what had taken the name can be gone by now)
+        if same_file(found, wanted):
             return path
         path = Path(folder) / f"{Path(name).stem}_{n}{Path(name).suffix}"
         n += 1
     return None
 
 
+@lru_cache(maxsize=1)
+def _machine_id() -> str:
+    """What stays the same for this computer ("" when the system does not say). Not its network address: a
+    Mac's, like its name, is another one in the next network."""
+    try:
+        if os.name == "nt":
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
+                                winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+                raw = str(winreg.QueryValueEx(key, "MachineGuid")[0]).encode()
+        elif sys.platform == "darwin":
+            import ctypes
+            buf = (ctypes.c_ubyte * 16)()
+            if ctypes.CDLL(None).gethostuuid(buf, (ctypes.c_long * 2)(5, 0)) != 0:
+                return ""
+            raw = bytes(buf)
+        else:
+            raw = Path("/etc/machine-id").read_bytes().strip()
+    except (OSError, AttributeError, ImportError):
+        return ""
+    return hashlib.sha256(raw).hexdigest()[:12]
+
+
 def computer() -> dict:
-    return {"name": socket.gethostname().split(".")[0], "id": f"{uuid.getnode():012x}"}
+    return {"name": socket.gethostname().split(".")[0], "id": _machine_id()}
 
 
 def other_computer(where) -> Optional[str]:
     """The name of the computer in a marker or record when it is not this one."""
     if not isinstance(where, dict) or not where.get("name"):
         return None
-    here = computer()   # a Mac's name can change with the network, its id with the adapter
-    return None if where["name"] == here["name"] or where.get("id") == here["id"] else str(where["name"])
+    here = computer()
+    key = "id" if where.get("id") and here["id"] else "name"
+    return None if where[key] == here[key] else str(where["name"])
 
 
 @contextmanager
@@ -99,6 +157,16 @@ def folder_lock(folder):
                 msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
+def unfinished(folder) -> bool:
+    """Whether a stopped run can still have pictures of ``folder`` in its own folder (renders alone do not count)."""
+    staging = Path(folder) / STAGING
+    if not staging.is_dir():
+        return False
+    marker = read_marker(staging)
+    return (staging / RECORD).exists() or bool(marker and marker.get("moving")) or (marker is None and any(
+        not name.startswith(".") for name in os.listdir(staging)))
+
+
 def write_record(staging, record) -> None:
     tmp = Path(staging) / f"{RECORD}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -113,12 +181,22 @@ def read_record(staging) -> Optional[dict]:
     if not path.is_file():
         return None
     try:
-        record = json.loads(read_when_free(path).decode("utf-8"))
+        raw = read_when_free(path)
+    except OSError as e:   # in use, or online-only without a network: that passes
+        raise InPlaceStopped(f"An earlier in-place export did not finish, and its record cannot be read now: {e}. "
+                             "Nothing was changed. Open the set again in a moment.") from e
+    try:
+        record = json.loads(raw.decode("utf-8"))
         if record["version"] != VERSION:
             raise ValueError("written by another version of this app")
         return record
-    except (OSError, ValueError, KeyError, TypeError) as e:
+    except (ValueError, KeyError, TypeError) as e:
         raise InPlaceStopped(f"{by_hand(staging)} (Its record cannot be used: {e})") from e
+
+
+def write_marker(staging, moving=False) -> None:
+    """``moving``: from here on ``staging`` can hold originals, so the marker no longer says to throw it away."""
+    (Path(staging) / MARKER).write_text(json.dumps({**computer(), "moving": moving}), encoding="utf-8")
 
 
 def read_marker(staging) -> Optional[dict]:
@@ -146,6 +224,7 @@ def throw_away(staging) -> None:
 def close(staging) -> None:
     """Everything is in place: delete the record, then the folder (it stays when something else is in it)."""
     staging = Path(staging)
+    forget_answer(staging.parent)
     for name in (MARKER, RECORD):   # the marker first: alone it would mean that nothing has changed yet
         when_free(lambda: (staging / name).unlink(missing_ok=True))
     try:

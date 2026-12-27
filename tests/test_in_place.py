@@ -586,3 +586,244 @@ def test_renders_that_cannot_be_deleted_are_not_called_pictures(archive, fake_tr
     core = FocalPointAlignerCore(proj.core_config("archive", 40, 30))
     with pytest.raises(RuntimeError, match="no original was changed"):
         core.export_in_place()
+
+
+# ---------------------------------------------------------------- stopped, and the folder is not as it was left
+
+def _color(path):
+    return Image.open(path).convert("RGB").getpixel((5, 5))
+
+
+def _finish_anyway(folder):
+    import in_place
+    (folder / in_place.FINISH).mkdir()
+
+
+def test_merge_leaves_a_stopped_set_alone(halfway, tmp_path):
+    """With "delete sources" the pictures still in the run's own folder were deleted with it."""
+    from batch import merge_folders
+    folder, config, _ = halfway(2)
+    before = _all_files(folder)
+    report = merge_folders([folder], tmp_path / "all", delete_sources=True)
+    assert report["merged_count"] == 0 and not report["deleted"] and "open the set first" in report["warnings"][0]
+    assert _all_files(folder) == before
+
+
+def test_a_lost_record_does_not_make_originals_renders(halfway, monkeypatch):
+    """Only the marker is left (Dropbox, a restored backup): the originals waiting there were deleted."""
+    folder, config, core = halfway(1)
+    real = aligner_core.replace_when_free
+
+    def stop(src, dest):
+        if Path(dest).name == "0000_img0.jpg":      # every picture is in the run's own folder now
+            raise KeyboardInterrupt
+        real(src, dest)
+    with monkeypatch.context() as m:
+        m.setattr(aligner_core, "replace_when_free", stop)
+        with pytest.raises(KeyboardInterrupt):
+            core.export_in_place()
+    staging = folder / IN_PLACE_STAGING
+    (staging / ".run.json").unlink()
+    assert _media(staging) == DONE
+    with pytest.raises(ValueError, match="move them back"):
+        FocalPointAlignerCore(config)
+    assert _media(staging) == DONE
+
+
+def test_times_in_whole_seconds_are_the_same_files(halfway):
+    """Dropbox brings a file with its time in whole seconds."""
+    import os
+    folder, config, _ = halfway(2)
+    for f in folder.rglob("*.jpg"):
+        t = f.stat().st_mtime_ns // 10**9 * 10**9
+        os.utime(f, ns=(t, t))
+    assert [f.name for f in FocalPointAlignerCore(config).image_files] == DONE
+
+
+def test_another_computers_run_can_be_finished_here_when_asked(halfway, monkeypatch, fake_trash):
+    """The other computer is gone: the set stayed shut for good."""
+    import in_place
+    folder, config, _ = halfway(2)
+    with monkeypatch.context() as m:
+        m.setattr(in_place, "computer", lambda: {"name": "PC", "id": "1"})
+        with pytest.raises(ValueError, match=f'Open the set on.*wait until Dropbox.*"{in_place.FINISH}"'):
+            FocalPointAlignerCore(config)
+        _finish_anyway(folder)
+        core = FocalPointAlignerCore(config)
+    assert [f.name for f in core.image_files] == DONE and not (folder / in_place.FINISH).exists()
+    assert sorted(f.name for f in fake_trash.iterdir()) == ["img0.jpg", "img1.jpg"]
+
+
+def test_a_run_taken_over_before_its_files_have_come_asks_again(halfway, monkeypatch):
+    """Going on would have deleted the record, on the other computer too."""
+    import in_place
+    folder, config, _ = halfway(2)
+    (folder / "img3.jpg").rename(folder.parent / "still in Dropbox.jpg")
+    with monkeypatch.context() as m:
+        m.setattr(in_place, "computer", lambda: {"name": "PC", "id": "1"})
+        _finish_anyway(folder)
+        with pytest.raises(ValueError, match="img3.jpg is missing.*wait until Dropbox"):
+            FocalPointAlignerCore(config)
+        assert (folder / IN_PLACE_STAGING / ".run.json").exists() and not (folder / in_place.FINISH).exists()
+        (folder.parent / "still in Dropbox.jpg").rename(folder / "img3.jpg")
+        assert [f.name for f in FocalPointAlignerCore(config).image_files] == DONE
+
+
+def test_this_computer_is_known_by_more_than_its_name(monkeypatch):
+    """A Mac gets another name, and another network address, in the next network."""
+    import socket
+    import uuid
+    import in_place
+    was = in_place.computer()
+    monkeypatch.setattr(socket, "gethostname", lambda: "somewhere-else.local")
+    monkeypatch.setattr(uuid, "getnode", lambda: 1)
+    assert was["id"] and in_place.other_computer(was) is None
+    assert in_place.other_computer({**was, "id": "1"}) == was["name"]
+
+
+def test_going_on_without_a_missing_and_with_a_changed_picture(halfway, fake_trash):
+    folder, config, core = halfway(2)
+    montage_tags.edit_tags(folder, ["img2.jpg"], add=["two"])
+    montage_tags.edit_tags(folder, ["img3.jpg"], add=["three"])
+    (folder / "img2.jpg").unlink()
+    _img(folder / "img3.jpg", color=(1, 200, 3))
+    with pytest.raises(ValueError, match='img2.jpg is missing.*without the missing ones.*empty folder named'):
+        FocalPointAlignerCore(config)
+    _finish_anyway(folder)
+    core = FocalPointAlignerCore(config)
+    assert [f.name for f in core.image_files] == ["0000_img0.jpg", "0001_img1.jpg", "0003_img3.jpg"]
+    assert _color(folder / "0003_img3.jpg")[1] > 150
+    assert montage_tags.folder_tags(folder, ["0003_img3.jpg", "img2.jpg"])["files"] == {"0003_img3.jpg": ["three"], "img2.jpg": ["two"]}
+    assert not (folder / IN_PLACE_STAGING).exists() and core.export_in_place()["exported"] == 0
+
+
+def test_tags_of_a_run_moved_back_by_hand_do_not_land_on_other_pictures(halfway, monkeypatch):
+    folder, config, core = halfway(1)
+    for i in range(4):
+        montage_tags.edit_tags(folder, [f"img{i}.jpg"], add=[f"t{i}"])
+    park = montage_tags.park_keys
+
+    def stop(*args):
+        park(*args)
+        raise KeyboardInterrupt
+    with monkeypatch.context() as m:
+        m.setattr(montage_tags, "park_keys", stop)
+        with pytest.raises(KeyboardInterrupt):
+            core.export_in_place()
+    shutil.rmtree(folder / IN_PLACE_STAGING)        # (nothing but the record was left in it)
+    core = FocalPointAlignerCore(config)
+    assert core.apply_arrange_order([3, 2, 1, 0])
+    core.export_in_place()
+    tags = montage_tags.folder_tags(folder, [f.name for f in core.image_files])["files"]
+    assert [tags[f.name] for f in core.image_files] == [["t3"], ["t2"], ["t1"], ["t0"]]
+    assert [round(_color(f)[0] / 40) for f in core.image_files] == [3, 2, 1, 0]
+
+
+def test_a_picture_added_in_another_window_keeps_its_focal_point(halfway):
+    folder, config, _ = halfway(1)
+    _img(folder / "new.jpg")
+    data = json.loads((folder / "focal_points.json").read_text())
+    data["new.jpg"] = {"focal_x": 7, "focal_y": 8}
+    (folder / "focal_points.json").write_text(json.dumps(data))
+    core = FocalPointAlignerCore(config)
+    assert [f.name for f in core.image_files] == [*DONE, "new.jpg"] and core.focal_points == {4: (7, 8)}
+
+
+def test_a_name_that_was_taken_and_is_free_again(halfway, monkeypatch):
+    """0002_img2.jpg was another picture's, so img2 became 0002_img2_2.jpg; then that one was deleted."""
+    import in_place
+    folder, config, core = halfway(1)
+    _img(folder / "0002_img2.jpg", color=(9, 9, 9))
+    write = in_place.write_record
+
+    def stop(staging, record):
+        if "final" in record:
+            raise KeyboardInterrupt
+        write(staging, record)
+    with monkeypatch.context() as m:
+        m.setattr(in_place, "write_record", stop)
+        with pytest.raises(KeyboardInterrupt):
+            FocalPointAlignerCore(config)
+    (folder / "0002_img2.jpg").unlink()
+    core = FocalPointAlignerCore(config)
+    assert [f.name for f in core.image_files] == DONE
+
+
+def test_two_pictures_with_the_same_size_and_time_that_swap_names(tmp_path, monkeypatch):
+    """a.jpg and a.png were exported as 0000_a.jpg and 0001_a.jpg; one replaced the other."""
+    import os
+    folder = tmp_path / "set"
+    for name, color in (("0000_a.jpg", (250, 0, 0)), ("0001_a.jpg", (0, 0, 250))):
+        _img(folder / name, color=color)
+        with open(folder / name, "ab") as f:
+            f.write(b"\0" * (5000 - f.tell()))
+        os.utime(folder / name, (1_700_000_000, 1_700_000_000))
+    (folder / "focal_points.json").write_text(json.dumps({
+        "_meta": {"version": aligner_core.JSON_VERSION, "in_place_exported": "2026-12-01T10:00:00"}, "order": ["0001_a.jpg", "0000_a.jpg"],
+        "original_names": {"0000_a.jpg": "a.jpg", "0001_a.jpg": "a.png"}}))
+    config = {"input_folder": str(folder), "target_width": 40, "target_height": 30, "export_mode": "in_place"}
+    core = FocalPointAlignerCore(config)
+    assert [f.name for f in core.image_files] == ["0001_a.jpg", "0000_a.jpg"]
+    real = aligner_core.replace_when_free
+
+    def stop(src, dest):
+        if Path(src).parent.name == IN_PLACE_STAGING and Path(dest).name == "0001_a.jpg":
+            raise KeyboardInterrupt         # the first one is in its place, the second one still waits
+        real(src, dest)
+    with monkeypatch.context() as m:
+        m.setattr(aligner_core, "replace_when_free", stop)
+        with pytest.raises(KeyboardInterrupt):
+            core.export_in_place()
+    core = FocalPointAlignerCore(config)
+    assert [f.name for f in core.image_files] == ["0000_a.jpg", "0001_a.jpg"]
+    assert _color(folder / "0000_a.jpg")[2] > 200 and _color(folder / "0001_a.jpg")[0] > 200
+
+
+def test_a_duplicate_whose_render_is_gone_is_not_replaced_by_its_link(archive, fake_trash):
+    """The link would lead to an original that is in the Trash."""
+    proj, folder = archive
+    core = FocalPointAlignerCore(proj.core_config("archive", 40, 30))
+    assert core.duplicate_current()[0]
+    core.focal_points = {0: (20, 20), 1: (20, 20)}
+    core.save_focal_points()
+
+    def stop(path):
+        raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        core.export_in_place(trash=stop)
+    (folder / IN_PLACE_STAGING / "0001_img0__dup.jpg").unlink()
+    with pytest.raises(ValueError, match="img0__dup.jpg is missing"):
+        FocalPointAlignerCore(proj.core_config("archive", 40, 30))
+
+
+def test_a_changed_render_is_not_written_over_by_its_original(halfway, fake_trash):
+    folder, config, _ = halfway(1)
+    _img(folder / IN_PLACE_STAGING / "0001_img1.jpg", color=(1, 200, 3))
+    with pytest.raises(ValueError, match="0001_img1.jpg has changed"):
+        FocalPointAlignerCore(config)
+    _finish_anyway(folder)
+    assert [f.name for f in FocalPointAlignerCore(config).image_files] == DONE
+    assert _color(folder / "0001_img1.jpg")[1] > 150 and (fake_trash / "img1.jpg").exists()
+
+
+def test_damaged_tags_after_the_stop_say_what_to_do(halfway):
+    folder, config, _ = halfway(1)
+    (folder / "montage.json").write_text("{", encoding="utf-8")
+    with pytest.raises(ValueError, match="montage.json.*move it out of the folder"):
+        FocalPointAlignerCore(config)
+    (folder / "montage.json").unlink()
+    assert [f.name for f in FocalPointAlignerCore(config).image_files] == DONE
+
+
+def test_a_record_in_use_is_not_a_damaged_one(halfway, monkeypatch):
+    """The old message had the person move the files back by hand, which costs tags and order."""
+    import in_place
+    folder, config, _ = halfway(2)
+
+    def busy(_):
+        raise PermissionError(13, "in use")
+    with monkeypatch.context() as m:
+        m.setattr(in_place, "read_when_free", busy)
+        with pytest.raises(ValueError, match="cannot be read now.*again in a moment"):
+            FocalPointAlignerCore(config)
+    assert [f.name for f in FocalPointAlignerCore(config).image_files] == DONE

@@ -45,6 +45,7 @@ from focal_merge import (  # noqa: F401 - OWN_* are part of this module's interf
     OWN_TOP_KEYS,
     describe as describe_merge,
     file_stamp,
+    is_entry_key,
     match_names,
     merge_focal_data,
     read_when_free,
@@ -4041,19 +4042,23 @@ class FocalPointAlignerCore:
                 raise in_place.InPlaceStopped("An in-place export of this folder is still running.")
             marker = in_place.read_marker(staging)
             other = in_place.other_computer(marker)
-            if marker is not None and not other:
+            if marker is not None and not other and not marker.get("moving"):
                 raise in_place.InPlaceStopped(
                     f"The renders of a stopped export could not be deleted. Delete {staging} and export again: "
                     "no original was changed.")
             if other:
+                then = "and open the set again" if marker.get("moving") else f"then put {staging} in the Trash"
                 raise in_place.InPlaceStopped(
                     f"Work in place was started in this folder on {other}. Nothing was changed. When it is not "
-                    f"running there any more, open the set there once, or delete {staging}.")
+                    f"running there any more, open the set there once. If that is not possible, wait until Dropbox is "
+                    f"up to date, {then}.")
             if staging.exists() and any(staging.iterdir()):
                 raise in_place.InPlaceStopped(in_place.by_hand(staging))
+            in_place.forget_answer(folder)
             staging.mkdir(parents=True, exist_ok=True)
-            (staging / IN_PLACE_RENDERING).write_text(json.dumps(in_place.computer()), encoding="utf-8")
+            in_place.write_marker(staging)
             try:
+                montage_tags.unpark_keys(self.sidecar_folder)   # of a run whose files were moved back by hand
                 record = self._render_in_place(staging, orientation, progress_callback)
                 in_place.write_record(staging, record)
             except BaseException:
@@ -4062,6 +4067,11 @@ class FocalPointAlignerCore:
                 except OSError as e:
                     logger.warning(f"Renders left in {staging}: {e}")
                 raise
+            try:
+                in_place.write_marker(staging, moving=True)
+            except OSError as e:
+                raise in_place.InPlaceStopped(
+                    f"Work in place could not go on: {e}. No picture was changed. Open the set again to finish it.") from e
             report = self._finish_in_place(staging, record, trash)
             # Reload: files, dimensions and every index dict come from the new state.
             self.__init__(self._config)
@@ -4080,7 +4090,7 @@ class FocalPointAlignerCore:
             record = in_place.read_record(staging)
             if record is None:
                 marker = in_place.read_marker(staging)
-                if not free or in_place.other_computer(marker):
+                if not free or in_place.other_computer(marker) or (marker and marker.get("moving")):
                     return None
                 try:
                     if marker is None:
@@ -4095,11 +4105,22 @@ class FocalPointAlignerCore:
                 raise in_place.InPlaceStopped(
                     "Work in place is still running on this folder in another window. Open the set when it is done.")
             other = in_place.other_computer(record.get("computer"))
-            if other:
+            anyway = in_place.may_finish(folder)
+            if other and not anyway:
                 raise in_place.InPlaceStopped(
                     f"Work in place was started in this folder on {other} and is not done, or Dropbox has not "
-                    f"caught up yet. Nothing was changed here. Open the set on {other}: it is finished there.")
-            report = self._finish_in_place(staging, record, trash or move_to_trash)
+                    f"caught up yet. Nothing was changed here. Open the set on {other}: it is finished there. If that "
+                    f"is not possible, wait until Dropbox is up to date, then {in_place.ask_to_finish(folder)}")
+            if other:   # from now on it is this computer's (with files missing, that is asked on its own)
+                record["computer"] = in_place.computer()
+                anyway = False
+                try:
+                    in_place.forget_answer(folder)
+                    in_place.write_record(staging, record)
+                except OSError as e:
+                    raise in_place.InPlaceStopped(
+                        f"Work in place could not be finished: {e}. Nothing was changed. Open the set again.") from e
+            report = self._finish_in_place(staging, record, trash or move_to_trash, anyway)
         done = f"{report['exported']} replaced, {report['kept']} renamed"
         failed = f" {len(report['errors'])} could not be replaced and stayed." if report["errors"] else ""
         return {"note": f"Work in place had been stopped before it was done. It is finished now: {done}.{failed}",
@@ -4176,11 +4197,11 @@ class FocalPointAlignerCore:
             "state": str(self.state_folder.resolve()) if self.virtual_media else None,
             "items": items, "errors": errors, "data": data, "orphans": list(self.foreign_orphans),
             "discarded": [{"name": name, "own": self._is_own_media(path),
-                           "path": str(path.relative_to(self.extra_media_folder if self._is_own_media(path) else folder)),
+                           "path": path.relative_to(self.extra_media_folder if self._is_own_media(path) else folder).as_posix(),
                            "was": in_place.stamp(path)} for name, path in discarded if path],
         }
 
-    def _finish_in_place(self, staging, record, trash) -> dict:
+    def _finish_in_place(self, staging, record, trash, anyway=False) -> dict:
         """The second half of ``export_in_place``, from its record alone: also run when a stopped export is
         opened again, whatever part of it was done. The record goes last."""
         folder = self.input_folder
@@ -4189,7 +4210,7 @@ class FocalPointAlignerCore:
             state = self.state_folder
         try:
             if "final" not in record:
-                self._place_in_place(staging, state / "media" if record["state"] else folder, record, trash)
+                self._place_in_place(staging, state / "media" if record["state"] else folder, record, trash, anyway)
                 in_place.write_record(staging, record)
             self._rewrite_state_after_in_place(state, record)
             shutil.rmtree(state / CACHE_DIR_NAME, ignore_errors=True)
@@ -4199,7 +4220,11 @@ class FocalPointAlignerCore:
                 except OSError:
                     pass
             in_place.close(staging)
-        except (OSError, montage_tags.SidecarError) as e:
+        except montage_tags.SidecarError as e:
+            raise in_place.InPlaceStopped(
+                f"Work in place could not be finished: {e}. No picture is lost. Put that file right, or move it out of "
+                "the folder (its tags go with it), and open the set again.") from e
+        except OSError as e:
             raise in_place.InPlaceStopped(
                 f"Work in place could not be finished: {e}. No picture is lost. Open the set again to finish it.") from e
         return {
@@ -4211,14 +4236,22 @@ class FocalPointAlignerCore:
             "total": len(record["items"]),
         }
 
-    def _place_in_place(self, staging, media, record, trash):
+    def _place_in_place(self, staging, media, record, trash, anyway=False):
         """Originals out, renders in. Looks for every file first: with one missing or changed since, nothing is
-        touched. Adds ``final`` (the names in the folder), ``rendered`` and ``still_discarded`` to the record."""
+        touched, unless the person said to go on ``anyway``: then a changed file is taken as it is, and a missing
+        one leaves the set (what was saved for it stays under its old name). Adds ``final`` (the names in the
+        folder), ``rendered`` and ``still_discarded`` to the record."""
         folder = self.input_folder
         items = record["items"]
-        known = [stamp for item in items for stamp in (item["was"], item["ready"]) if stamp]
-        known += [d["was"] for d in record["discarded"]]
-        odd = []
+        known = {}   # size -> the run's own files of that size
+        for own in [*(s for item in items for s in (item["was"], item["ready"]) if s), *(d["was"] for d in record["discarded"])]:
+            known.setdefault(own[0], []).append(own)
+        odd, gone = {}, []   # (a dict: each once, in order)
+
+        def unknown(path):
+            """``path`` when a file is there that is none of this run's: one of them, changed since."""
+            there = in_place.stamp(path)
+            return path if there and not any(in_place.same_file(there, k) for k in known.get(there[0], ())) else None
 
         def kept_name(item):
             return f"{Path(item['new']).stem}{Path(item['old']).suffix}"
@@ -4226,10 +4259,9 @@ class FocalPointAlignerCore:
         def source(item):
             """Where the file was before the run, None when it is not there. (Another item's can be, by now.)"""
             path = (media if item["own"] else folder) / item.get("path", item["old"])
-            there = in_place.stamp(path)
-            if there and there not in known:
-                odd.append(f"{path.name} has changed")
-            return path if there == item["was"] else None
+            if unknown(path):
+                odd[f"{path.name} has changed"] = path
+            return path if in_place.same_file(in_place.stamp(path), item["was"]) else None
 
         ready, kept = {}, {}   # index -> where the new file is / where the file that keeps its pixels is
         for i, item in enumerate(items):
@@ -4240,19 +4272,41 @@ class FocalPointAlignerCore:
                 if new:
                     ready[i] = (new, old)
                     continue
-            name = kept_name(item)
-            old = old or in_place.find(staging, name, item["was"]) or in_place.find(folder, name, item["was"])
-            if old and (item["focal"] or not item["ready"]):   # (its render went when the Trash refused it)
+                new = unknown(staging / item["new"])
+                if new:   # not to be written over by the original
+                    odd[f"{new.name} has changed"] = new
+                    ready[i] = (new, old)
+                    continue
+            name = kept_name(item)   # in staging first: its old name can be another one's new name by now
+            old = in_place.find(staging, name, item["was"]) or old or in_place.find(folder, name, item["was"])
+            # (its render went when the Trash refused it; a duplicate that is a link is no picture without its original)
+            if old and (item["focal"] or not item["ready"]) and not old.is_symlink():
                 kept[i] = old
+                continue
+            now = item["new"] if item["ready"] else name
+            changed = unknown(staging / now) or unknown(folder / now) \
+                or (None if item["ready"] else unknown((media if item["own"] else folder) / item["old"]))
+            if not changed:
+                gone.append(i)
+                odd[f"{item['old']} is missing"] = None
+                continue
+            odd[f"{changed.name} has changed"] = changed
+            if item["ready"]:
+                ready[i] = (changed, old)
             else:
-                odd.append(f"{item['old']} is missing")
+                kept[i] = changed
         out = [(d["name"], source({**d, "old": d["name"]}), d["own"]) for d in record["discarded"]]
-        if odd:
+        if odd and not anyway:
             more = f" and {len(odd) - 3} more" if len(odd) > 3 else ""
             raise in_place.InPlaceStopped(
                 f"Work in place was stopped in this folder and the files are not as it left them: "
-                f"{', '.join(odd[:3])}{more}. Nothing was changed now. Put them back (from the Trash) and open the "
-                f"set again. Or move the files in {staging} into the folder and delete that folder.")
+                f"{', '.join(list(odd)[:3])}{more}. Nothing was changed now. Put them back (from the Trash), or wait "
+                f"until Dropbox is up to date, and open the set again. To finish without the missing ones and with the "
+                f"changed ones as they are, {in_place.ask_to_finish(folder)}")
+        if gone:
+            record["gone"] = [items[i]["old"] for i in gone]
+            record["items"] = [item for i, item in enumerate(items) if i not in gone]
+            return self._place_in_place(staging, media, record, trash, anyway)
 
         def discard_file(path: Path, own) -> bool:
             try:
@@ -4312,9 +4366,11 @@ class FocalPointAlignerCore:
         except (FileNotFoundError, ValueError):
             now = {}
         if file_versions.check("fpa.focal", now)[0] == file_versions.UNKNOWN:
-            raise OSError(f"{json_path} was written by a newer version")
+            raise OSError(f"{json_path} was written by a newer version of this app, which can finish it")
         meta = now.get("_meta") if isinstance(now.get("_meta"), dict) else {}
         if meta.get("in_place_exported") != record["at"]:
+            gone = record.get("gone", [])
+            montage_tags.drop_keys(self.sidecar_folder, [name for name in gone if name in final_names])
             own = [item["old"] for item in items if item["own"]]   # these now live in the media folder
             montage_tags.park_keys(self.sidecar_folder, state / "media", own,
                                    {item["old"]: new for item, new in zip(items, final_names)})
@@ -4335,7 +4391,9 @@ class FocalPointAlignerCore:
             for i, item in enumerate(items):
                 if i not in record["rendered"] and isinstance(data.get(item["old"]), dict):
                     out[final_names[i]] = data[item["old"]]  # same pixels: focal data still fits
-            for name in [*record["still_discarded"], *record["orphans"]]:
+            seen = {*record["data"], *gone, *(d["name"] for d in record["discarded"]), *(item["old"] for item in items)}
+            new_since = [name for name in now if is_entry_key(name) and name not in seen]   # added in another window
+            for name in [*record["still_discarded"], *record["orphans"], *gone, *new_since]:
                 if isinstance(data.get(name), dict) and name not in final_names:   # (else another picture's now)
                     out[name] = data[name]
             out["order"] = list(final_names)
