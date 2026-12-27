@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 
+import aligner_core
 from aligner_core import (
     FocalPointAlignerCore,
     MEDIA_EXTENSIONS,
@@ -313,3 +315,81 @@ def test_moving_a_clip_takes_its_trim_and_keyframes_along(mixed_folder, tmp_path
     core.navigate_to(last)
     core.shift_current(-1)
     assert now() == want
+
+
+def _ffmpeg(*args):
+    subprocess.run(["ffmpeg", "-y", "-v", "error", *map(str, args)], check=True, capture_output=True)
+
+
+def _frames(path):
+    cap = cv2.VideoCapture(str(path))
+    out = []
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            return out
+        out.append(frame)
+
+
+@pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not on PATH")
+@pytest.mark.parametrize("name", ["trimmed.mov", "vfr.webm"])
+def test_clip_ends_with_its_last_frame(tmp_path, name):
+    """A clip trimmed on the phone or in QuickTime keeps the cut frames in the file, and a WebM only has
+    a guess: the frames that do not exist were offered in the trim and exported as black."""
+    folder = tmp_path / "clips"
+    folder.mkdir()
+    grey = "color=gray:s=160x120:r=30:d=4"
+    if name == "trimmed.mov":
+        _ffmpeg("-f", "lavfi", "-i", grey, "-g", 30, "-c:v", "libx264", "-pix_fmt", "yuv420p", tmp_path / "a.mp4")
+        _ffmpeg("-ss", 1.5, "-i", tmp_path / "a.mp4", "-c", "copy", folder / name)
+        real, seconds = 75, 2.5
+    else:
+        _ffmpeg("-f", "lavfi", "-i", grey, "-vf", "select='not(mod(n,3))+lt(n,40)'", "-fps_mode", "vfr",
+                "-c:v", "libvpx", folder / name)
+        real, seconds = 66, 4.0
+    core = FocalPointAlignerCore({"input_folder": str(folder), "output_folder": str(tmp_path / "out"),
+                                  "target_width": 80, "target_height": 60})
+    assert core.video_meta[0]["frame_count"] == real and core.out_frames[0] == real - 1
+    core.set_focal_point(80, 60)
+    assert core.export_aligned(core.output_folder) == 1
+    frames = _frames(core.output_folder / "0000.mp4")
+    assert len(frames) == real
+    assert min(f.mean() for f in frames) > 100, "no black frames"
+    assert probe_video_meta(core.output_folder / "0000.mp4")["duration_ms"] == pytest.approx(seconds * 1000, abs=60)
+
+
+@pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not on PATH")
+@pytest.mark.parametrize("framing", ["fill", "place"])
+def test_damaged_clip_is_an_error_not_a_black_clip(tmp_path, monkeypatch, framing):
+    """Its header is whole, its pictures are not (a copy that stopped): the export was black and counted
+    as done, and Work in place moved the original to the Trash."""
+    folder = tmp_path / "clips"
+    folder.mkdir()
+    clip = folder / "a.mp4"
+    _ffmpeg("-f", "lavfi", "-i", "testsrc=s=160x120:r=30:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", clip)
+    data = clip.read_bytes()
+    start, end = data.index(b"mdat") + 4, data.index(b"moov")
+    clip.write_bytes(data[:start] + bytes(end - start - 4) + data[end - 4:])
+    trashed = []
+    config = {"input_folder": str(folder), "output_folder": str(tmp_path / "out"),
+              "target_width": 80, "target_height": 60}
+    core = FocalPointAlignerCore(config)
+    core.set_focal_point(80, 60, framing=framing)
+    errors = []
+    n = core.export_aligned(core.output_folder, progress_callback=lambda *a, error=None: errors.append(error))
+    assert n == 0 and any(errors)
+    assert [p.name for p in core.output_folder.iterdir()] == ["fpa_export.json"], "no half clip left"
+    core = FocalPointAlignerCore({**config, "export_mode": "in_place"})
+    report = core.export_in_place(trash=trashed.append)
+    assert report["exported"] == 0 and report["errors"] and trashed == []
+    assert (folder / "0000_a.mp4").is_file()
+
+
+@pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not on PATH")
+def test_10_bit_clip_is_read_by_seeking(tmp_path, monkeypatch):
+    """iPhone HDR and ProRes: every frame was decoded from the start of the clip with OpenCV."""
+    clip = tmp_path / "ten.mov"
+    _ffmpeg("-f", "lavfi", "-i", "testsrc=s=160x120:r=30:d=1", "-c:v", "prores_ks", "-pix_fmt", "yuv422p10le", clip)
+    monkeypatch.setattr(aligner_core, "iter_video_frames_opencv", lambda *a: iter(()))
+    frame = extract_video_frame(clip, 20)
+    assert frame is not None and frame.dtype == np.uint8 and frame.shape == (120, 160, 3)

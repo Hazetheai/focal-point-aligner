@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from datetime import datetime
 from typing import Optional
@@ -862,7 +863,55 @@ def probe_video_meta_ffmpeg(video_path):
     }
 
 
+_STREAM_FACTS_CACHE: dict = {}
+
+
+def _stream_facts(path) -> dict:
+    """ffprobe's facts about the video stream from the file header (duration, height, color_space…; {}
+    when it cannot say), cached per clip."""
+    key = _file_cache_key(Path(path))
+    if key is None or not shutil.which("ffprobe"):
+        return {}
+    if key not in _STREAM_FACTS_CACHE:
+        try:
+            proc = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json", "-show_entries",
+                 "stream=width,height,duration,color_space", str(path)],
+                capture_output=True, encoding="utf-8", errors="replace", check=False)
+            _STREAM_FACTS_CACHE[key] = (json.loads(proc.stdout or "{}").get("streams") or [{}])[0]
+        except (OSError, ValueError):
+            return {}
+    return _STREAM_FACTS_CACHE[key]
+
+
 def probe_video_meta(video_path):
+    """Size, frame count and average rate of a clip.
+
+    The header's frame count is wrong where frames exist that are never shown (a clip trimmed on the
+    phone, in QuickTime or by splitting without re-encoding) and a guess for WebM (length x rate). When
+    it does not fit the length, the frames are counted (``video_frame_times``)."""
+    meta = _probe_video_header(video_path)
+    if not meta or not shutil.which("ffprobe"):
+        return meta
+    try:
+        duration = float(_stream_facts(video_path).get("duration"))
+    except (TypeError, ValueError):
+        duration = 0.0
+    if duration and abs(duration * meta["fps"] - meta["frame_count"]) < 1.5:
+        return meta
+    times = video_frame_times(video_path)
+    if not times or len(times) == meta["frame_count"]:
+        return meta
+    n = len(times)
+    rate = (n - 1) / (times[-1] - times[0]) if n > 1 and times[-1] > times[0] else meta["fps"]
+    if abs(rate - meta["fps"]) > 0.02 * meta["fps"]:
+        meta["fps"] = float(rate)
+    meta["frame_count"] = n
+    meta["duration_ms"] = int(round(1000.0 * n / meta["fps"]))
+    return meta
+
+
+def _probe_video_header(video_path):
     """Probe a video with OpenCV, falling back to ffprobe for HAP / unsupported codecs."""
     path = Path(video_path)
     try:
@@ -1087,6 +1136,7 @@ def iter_video_frames_ffmpeg(path, start, end):
     cmd += [
         "-fps_mode", "passthrough",
         "-frames:v", str(count),
+        "-pix_fmt", "rgb24",   # 10-bit clips (iPhone HDR, ProRes) would come as 16-bit PPM
         "-f", "image2pipe", "-vcodec", "ppm",
         "pipe:1",
     ]
@@ -2733,6 +2783,11 @@ class FocalPointAlignerCore:
         if not self.image_files:
             return
         
+        videos = [f for f in self.image_files if is_video_path(f)]
+        if len(videos) > 1:   # one ffprobe start per clip: side by side
+            with ThreadPoolExecutor(8) as pool:
+                list(pool.map(_stream_facts, videos))
+
         invalid_indices = []
         unread = set()
         
@@ -3940,6 +3995,7 @@ class FocalPointAlignerCore:
                         staged.unlink(missing_ok=True)
                     except OSError:   # the name is too long to exist
                         pass
+                    names[i] = f"{Path(out_name).stem}{src.suffix}"   # kept as it is: not the export's ending
                     errors.append({"filename": src.name, "error": err or "Could not render"})
                     if progress_callback and err:
                         self._emit_export_progress(progress_callback, i + 1, total, src.name, error=err)
@@ -4681,6 +4737,7 @@ class FocalPointAlignerCore:
                 str(output_path),
             ]
         channels = 4 if placed else 3
+        done = False
         try:
             proc = subprocess.Popen(
                 cmd,
@@ -4694,9 +4751,11 @@ class FocalPointAlignerCore:
         try:
             # Decode in..out in order with one reader: frame k of the export is decoded
             # frame in_f + k, also on variable-frame-rate files.
+            read = 0
             for fi, (frame_idx, frame) in enumerate(iter_video_frames(img_file, in_f, out_f)):
-                if frame is None:
-                    frame = np.full((target_h, target_w, 3), 0, dtype=np.uint8)
+                if frame is None:   # the clip ended before that frame
+                    break
+                read += 1
                 h0, w0 = frame.shape[:2]
                 interp = self.interpolate_focal_at(idx, frame_idx)
                 use_focal = (interp[0], interp[1])
@@ -4734,11 +4793,14 @@ class FocalPointAlignerCore:
             proc.stdin.close()
             stderr = proc.stderr.read() if proc.stderr else b""
             rc = proc.wait(timeout=600)
+            if read < frame_total - max(2, frame_total // 20):
+                return False, f"Only {read} of {frame_total} frames of {img_file.name} could be read"
             if rc != 0:
                 err = stderr.decode("utf-8", errors="replace").strip()
                 return False, err or f"ffmpeg exited {rc}"
             if not output_path.is_file() or output_path.stat().st_size <= 0:
                 return False, "ffmpeg produced an empty file"
+            done = True
             return True, None
         except Exception as e:
             try:
@@ -4752,6 +4814,13 @@ class FocalPointAlignerCore:
                     proc.stdin.close()
             except Exception:
                 pass
+            if not done:   # half a clip must not count as this item's export
+                try:
+                    proc.kill()
+                    proc.wait()
+                    output_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
     
     def _align_single_image_threaded(self, idx, img_file, focal, output_folder, orientation, timeout=30):
         """Wrapper to run align_single_image with timeout in a background thread."""
