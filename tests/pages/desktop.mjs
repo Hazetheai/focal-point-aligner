@@ -1,71 +1,91 @@
-// The desktop page, driven in a browser: node desktop.mjs <scenario> <web url> <api url>
-// (tests/test_pages.py starts both on made-up pictures and runs one scenario at a time).
+// The desktop page, driven in a browser. run.mjs calls setup() and one scenario at a time for each engine;
+// every scenario gets a page and a working directory of its own (the sets film, one, two and zed).
 import assert from 'node:assert/strict'
-import { main, openBrowser, sleep } from './driver.mjs'
+import { cpSync } from 'node:fs'
+import { join } from 'node:path'
 
-const [, , , WEB, API] = process.argv
+let count = 0
 
-const call = async (path, body, method = body ? 'POST' : 'GET') => {
-  const res = await fetch(`${API}${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })
-  assert.ok(res.ok, `${path}: ${res.status} ${await res.clone().text()}`)
-  return res.json()
-}
-/** The saved state of a set, read through a fresh session (as after closing and coming back). */
-const saved = async (name) => {
-  const { session } = await call('/workdir/open-set', { name })
-  return session
-}
-const focals = (s) => Object.fromEntries(s.images.map((im) => [im.filename, im.focal]))
-const byName = (s, name) => s.images.find((im) => im.filename === name)
+export async function setup({ browser, config, url, engine }) {
+  const call = async (path, body, method = body ? 'POST' : 'GET') => {
+    const res = await fetch(`${engine}${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })
+    assert.ok(res.ok, `${path}: ${res.status} ${await res.clone().text()}`)
+    return res.json()
+  }
+  count += 1
+  const dir = join(config.work, `run-${count}`)
+  cpSync(join(config.media, 'sets'), dir, { recursive: true })
+  await call('/session', null, 'DELETE')
+  await call('/workdir/open', { path: dir })
 
-async function setup() {
-  const p = await openBrowser()
-  await p.go(WEB)
+  const p = await browser.page()
+  await p.go(url)
   await p.has('.set-row')
   const open = async (name) => {
     await p.click(`.set-open[title="Open ${name}"]`)
     await p.has('.tabs')
     await p.until('document.querySelector(".stage-photo img")?.complete', 'the picture')
   }
-  const title = () => p.text('.header-meta h2')
-  const at = (name) => p.until(`document.querySelector('.header-meta h2')?.textContent === ${JSON.stringify(name)}`, `${name}`)
-  const tab = async (label) => { await p.js(`[...document.querySelectorAll('.tabs button')].find((b) => b.textContent === ${JSON.stringify(label)}).click()`); await p.until(`[...document.querySelectorAll('.tabs button')].find((b) => b.textContent === ${JSON.stringify(label)}).getAttribute('aria-selected') === 'true'`, label) }
-  return { p, open, at, tab, title }
+  const at = (name) => p.until(`document.querySelector('.header-meta h2')?.textContent === ${JSON.stringify(name)}`, name)
+  const tab = async (label) => {
+    const button = `[...document.querySelectorAll('.tabs button')].find((b) => b.textContent === ${JSON.stringify(label)})`
+    await p.js(`${button}.click()`)
+    await p.until(`${button}.getAttribute('aria-selected') === 'true'`, label)
+  }
+  /** The saved state of a set, read through a fresh session (as after closing and coming back). */
+  const saved = async (name) => (await call('/workdir/open-set', { name })).session
+  /** Focal points set before the page opens the set: [index, x, y, frame of a clip]. */
+  const setFocals = async (name, list) => {
+    await call('/workdir/open-set', { name })
+    for (const [index, x, y, frame] of list) await call('/focal', { index, x, y, ...(frame != null && { keyframe_frame: frame }) })
+    await call('/navigate', { index: 0 })
+  }
+  /** Preview: pan the picture (a draft until Enter). */
+  const pan = async (to = [0.35, 0.5]) => {
+    await p.has('.preview-frame.interactive:not(.is-loading)')
+    await p.mouse('.preview-base', [0.5, 0.5], to)
+  }
+  /** Preview: choose a clip's keyframe by its number. */
+  const pick = async (n) => {
+    const chip = `[title^="Keyframe ${n} "]`
+    await p.has('.keyframes-panel .facts-toggle')
+    if (!await p.js(`!!document.querySelector('${chip}')`)) await p.click('.keyframes-panel .facts-toggle')
+    await p.has(chip)
+    await p.click(chip)
+    await p.idle()
+  }
+  /** Preview: this picture's own length, as with the slider. */
+  const setHold = async () => {
+    await p.has('.hold-control input')
+    await p.js(`(() => { const el = document.querySelector('.hold-control input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 2); el.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+  }
+  return { p, url, call, open, at, tab, saved, setFocals, pan, pick, setHold }
 }
-export const STAGE = '.stage-overlay'
 
-/** Preview: pan the picture (a draft until Enter). */
-const pan = async (p) => {
-  await p.has('.preview-frame.interactive:not(.is-loading)')
-  await sleep(200)
-  await p.mouse('.preview-base', [0.5, 0.5], [0.35, 0.5])
-}
-const setFocals = async (name, list) => {
-  await call('/workdir/open-set', { name })
-  for (const [index, x, y, frame] of list) await call('/focal', { index, x, y, ...(frame != null && { keyframe_frame: frame }) })
-  await call('/navigate', { index: 0 })
-}
+const STAGE = '.stage-overlay'
+const focals = (s) => Object.fromEntries(s.images.map((im) => [im.filename, im.focal]))
+const byName = (s, name) => s.images.find((im) => im.filename === name)
 const names = (s) => s.images.map((im) => im.filename)
 
-const scenarios = {
+export const scenarios = {
   // ---- leaving with an edit not saved yet
-  async leave_original({ p, open }) {
+  async leave_original({ p, open, saved }) {
     await open('one')
     await p.mouse(STAGE, [0.4, 0.4])
     await p.keys('Escape')
     await p.has('.set-row')
     assert.ok(byName(await saved('one'), 'a1.jpg').focal, 'the focal point placed before Esc was lost')
   },
-  async leave_preview({ p, open, tab }) {
+  async leave_preview({ p, open, tab, saved, setFocals, pan }) {
     await setFocals('one', [[0, 200, 200]])
     await open('one')
     await tab('Preview')
-    await pan(p)
+    await pan()
     await p.click('[data-tour="done"]')
     await p.has('.set-row')
     assert.notEqual(byName(await saved('one'), 'a1.jpg').focal[0], 200, 'the framing changed before Done was lost')
   },
-  async leave_save_fails({ p, open }) {
+  async leave_save_fails({ p, open, saved }) {
     await open('one')
     await p.mouse(STAGE, [0.4, 0.4])
     await p.net({ fail: '/focal' })
@@ -86,7 +106,17 @@ const scenarios = {
     await p.keys('Escape')
     await p.has('.set-row')
   },
-  async next_set({ p, open, at }) {
+  /** The engine is gone altogether: a message first, then the way out. */
+  async leave_engine_down({ p, open }) {
+    await open('one')
+    await p.mouse(STAGE, [0.4, 0.4])
+    await p.net({ fail: '/' })
+    await p.keys('Escape')
+    await p.has('.toast')
+    await p.keys('Escape')
+    await p.has('.opener-body')
+  },
+  async next_set({ p, at, saved }) {
     await p.click('[data-tour="work-through"]')
     await at('c1.mp4')
     await p.keys('Escape')
@@ -99,23 +129,48 @@ const scenarios = {
     assert.equal(byName(await saved('two'), 'b1.jpg').focal, null, "the last set's focal point was saved to this set")
     assert.ok(byName(await saved('one'), 'a1.jpg').focal)
   },
-  async next_set_twice({ p, open, at }) {
+  async next_set_twice({ p, at }) {
     await p.click('[data-tour="work-through"]')
     await at('c1.mp4')
     await p.net({ slow: 200 })
     await p.keys('Escape', 'Escape')
-    await sleep(1500)
+    await at('a1.jpg')
+    await p.idle()
     await at('a1.jpg')
   },
-  async reload_page({ p, open }) {
+  async reload_page({ p, url, open, saved }) {
     await open('one')
     await p.mouse(STAGE, [0.4, 0.4])
-    await p.go(WEB)
+    await p.go(url)
     await p.has('.set-row')
-    await sleep(300)
-    assert.ok(byName(await saved('one'), 'a1.jpg').focal, 'the focal point placed before a reload was lost')
+    await p.until(async () => byName(await saved('one'), 'a1.jpg').focal, 'the focal point placed before a reload')
   },
-  async export_pending({ p, open }) {
+  /** Only looking, on every tab and through a clip's keyframes, writes nothing. */
+  async only_looked({ p, open, at, tab, setFocals, pick }) {
+    await setFocals('film', [[0, 160, 90, 0], [0, 100, 60, 15], [0, 200, 90, 29]])
+    await open('film')
+    await p.mouse('.video-scrubber-track-wrap', [0.3, 0.5])
+    await p.idle()
+    await p.click('.video-kf-marker')
+    await p.idle()
+    await p.mouse('.video-scrubber-handle.out', [0.5, 0.5])
+    await p.idle()
+    await tab('Preview')
+    for (const n of [1, 2, 3, 2]) await pick(n)
+    await p.keys(' ')
+    await p.until('window.__net.log.length', 'play')
+    await p.after(300)
+    await p.keys(' ', 'c', 'g', 'n')
+    await p.idle()
+    await tab('Original')
+    await p.keys('ArrowRight', 'ArrowRight', 'ArrowLeft', 'p', 'c', 'p', 'a', 'a')
+    await at('c2.mp4')
+    await p.keys('Escape')
+    await p.has('.set-row')
+    const wrote = (await p.log()).filter((l) => /^(POST|DELETE) .*\/(focal|framing|confirm|keyframe)/.test(l))
+    assert.deepEqual(wrote, [])
+  },
+  async export_pending({ p, call, open }) {
     await open('one')
     await p.mouse(STAGE, [0.4, 0.4])
     await p.keys('e')
@@ -123,7 +178,7 @@ const scenarios = {
     await p.until(`/1 JPEG/.test(document.querySelector('.export-card').textContent)`, 'the picture in the export summary')
     assert.ok(byName(await call('/session'), 'a1.jpg').focal)
   },
-  async orientation_pending({ p, open }) {
+  async orientation_pending({ p, open, saved }) {
     await open('one')
     await p.mouse(STAGE, [0.4, 0.4])
     await p.keys('o')
@@ -132,7 +187,7 @@ const scenarios = {
   },
 
   // ---- keys faster than the server answers
-  async fast_enter({ p, open, at }) {
+  async fast_enter({ p, open, at, saved }) {
     await open('one')
     await p.net({ slow: 150 })
     await p.keys('Enter', 'Enter', 'Enter')
@@ -140,18 +195,18 @@ const scenarios = {
     const f = focals(await saved('one'))
     assert.deepEqual(Object.values(f).map(Boolean), [true, true, true, false, false])
   },
-  async fast_discard({ p, open, at }) {
+  async fast_discard({ p, open, saved }) {
     await open('one')
     await p.net({ slow: 150 })
     await p.keys('ArrowRight', 'x')
-    await sleep(1200)
+    await p.idle()
     assert.deepEqual(names(await saved('one')), ['a1.jpg', 'a3.jpg', 'a4.jpg', 'a5.jpg'])
   },
-  async fast_discard_twice({ p, open }) {
+  async fast_discard_twice({ p, open, saved }) {
     await open('one')
     await p.net({ slow: 150 })
     await p.keys('x', 'x')
-    await sleep(1200)
+    await p.idle()
     assert.deepEqual(names(await saved('one')), ['a3.jpg', 'a4.jpg', 'a5.jpg'])
   },
   async fast_arrows({ p, open, at }) {
@@ -160,18 +215,18 @@ const scenarios = {
     await p.keys('ArrowRight', 'ArrowRight', 'ArrowRight')
     await at('a4.jpg')
   },
-  async failed_then_key({ p, open }) {
+  async failed_then_key({ p, open, saved }) {
     await open('one')
     await p.net({ slow: 150, fail: '/navigate' })
     await p.keys('ArrowRight', 'x')
-    await sleep(1000)
+    await p.idle()
     assert.equal((await saved('one')).total, 5, 'X discarded the picture → could not leave')
   },
-  async fast_preview({ p, open, at, tab }) {
+  async fast_preview({ p, open, at, tab, saved, setFocals, pan }) {
     await setFocals('one', [[0, 200, 200], [1, 200, 200], [2, 200, 200]])
     await open('one')
     await tab('Preview')
-    await pan(p)
+    await pan()
     await p.net({ slow: 150 })
     await p.keys('Enter', 'ArrowRight', 'Enter', 'ArrowRight')
     await at('a3.jpg')
@@ -179,83 +234,80 @@ const scenarios = {
     assert.notEqual(f['a1.jpg'][0], 200)
     assert.deepEqual([f['a2.jpg'][0], f['a3.jpg'][0]], [200, 200])
   },
-  async browser_keys({ p, open }) {
+  async browser_keys({ p, call, open }) {
     await open('one')
     await p.keys(['d', 4])
-    await sleep(400)
+    await p.idle()
     assert.equal((await call('/session')).total, 5, 'Cmd+D duplicated the picture')
     await p.keys(['x', 2])
-    await sleep(400)
+    await p.idle()
     assert.equal((await call('/session')).total, 5, 'Ctrl+X discarded the picture')
   },
 
+
   // ---- the next picture takes the discarded one's place
-  async discard_in_preview({ p, open, at, tab }) {
+  async discard_in_preview({ p, open, at, tab, saved, setFocals, pan }) {
     await setFocals('one', [[0, 300, 200], [1, 300, 200], [2, 300, 200]])
     await open('one')
     await tab('Preview')
-    await pan(p)
+    await pan()
     await p.keys('x')
     await at('a2.jpg')
-    await sleep(300)
+    await p.idle()
     await p.keys('ArrowRight')
     await at('a3.jpg')
     assert.equal(byName(await saved('one'), 'a2.jpg').focal[0], 300, "the discarded picture's pan was saved to the next one")
   },
-  async hold_then_discard({ p, open, at, tab }) {
+  async hold_then_discard({ p, open, at, tab, saved, setHold }) {
     await open('one')
     await tab('Preview')
-    await p.has('.hold-control input')
-    await p.js(`(() => { const el = document.querySelector('.hold-control input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 2); el.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await setHold()
     await p.keys('x')
     await at('a2.jpg')
-    await sleep(500)
+    await p.after(250)
     assert.equal(byName(await saved('one'), 'a2.jpg').hold_frames ?? null, null, "the discarded picture's length went to the next one")
   },
-  async hold_then_leave({ p, open, tab }) {
+  async hold_then_leave({ p, open, tab, saved, setHold }) {
     await open('one')
     await tab('Preview')
-    await p.has('.hold-control input')
-    await p.js(`(() => { const el = document.querySelector('.hold-control input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 2); el.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await setHold()
     await p.keys('Escape')
     await p.has('.set-row')
     assert.ok(byName(await saved('one'), 'a1.jpg').hold_frames, 'the length set just before Esc was lost')
   },
 
-  async arrange_then_discard({ p, open, tab, at }) {
+
+  async arrange_then_discard({ p, call, open, at, tab }) {
     await open('one')
     await p.keys('ArrowRight')
     await at('a2.jpg')
     await tab('Arrange')
     await p.click('.arrange-action-cluster [title="Color"]')
-    for (let i = 0; i < 100; i += 1) {
-      if ((await call('/session')).arrangement_active !== 'original') break
-      await sleep(20)
-    }
-    await sleep(150) // the engine has the new order
+    await p.until('window.__net.told === 1', 'the new order') // the engine has it and told so
+    await p.js('new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(ok))))')
     const shown = await p.text('.header-meta h2')
     await p.keys('x')
-    await sleep(1500)
+    await p.idle()
     assert.ok(!names(await call('/session')).includes(shown), `X on ${shown} discarded another picture`)
   },
 
   // ---- clips
-  async clip_zoom_then_seek({ p, open }) {
+  async clip_zoom_then_seek({ p, open, saved, setFocals }) {
     await setFocals('film', [[0, 160, 90, 0]])
     await open('film')
     await p.wheel(STAGE, [0.5, 0.5], -240)
-    await sleep(100)
+    await p.idle()
     await p.mouse('.video-scrubber-track-wrap', [0.5, 0.5])
-    await sleep(600)
+    await p.idle()
     const k = byName(await saved('film'), 'c1.mp4').keyframes
     assert.notEqual(k[0].crop_scale, 1, 'the zoom at In was lost when the playhead moved')
     assert.equal(k[1].crop_scale, 1)
   },
-  async clip_stills_range({ p, open, at }) {
+  async clip_stills_range({ p, call, open, at }) {
     await open('film')
     await p.mouse('.video-scrubber-handle.in', [0.5, 0.5], [12, 0.5]) // In dragged along the track
     await p.until(`/^start [1-9]/.test(document.querySelector('.video-scrubber-meta').textContent.trim())`, 'the new In')
-    await sleep(300)
+    await p.idle()
     const from = async () => {
       await p.click('.stills-panel button')
       const v = await p.js(`Number(document.querySelector('.stills-section input[type=number]').value)`)
@@ -267,27 +319,33 @@ const scenarios = {
     await at('c2.mp4')
     assert.equal(await from(), 0, "the discarded clip's frames were offered for the next clip")
   },
-  async clip_keyframe_draft({ p, open, tab }) {
+  async clip_keyframe_draft({ open, tab, saved, setFocals, pan, pick }) {
     await setFocals('film', [[0, 160, 90, 0], [0, 160, 90, 15]])
     await open('film')
     await tab('Preview')
-    const pick = async (n) => {
-      await p.has('.keyframes-panel .facts-toggle')
-      if (!await p.js(`!!document.querySelector('[title^="Keyframe ${n} "]')`)) await p.click('.keyframes-panel .facts-toggle')
-      await p.has(`[title^="Keyframe ${n} "]`)
-      await p.click(`[title^="Keyframe ${n} "]`)
-      await sleep(500)
-    }
     await pick(1)
-    await pan(p)
+    await pan()
     await pick(2)
     const k = byName(await saved('film'), 'c1.mp4').keyframes
     assert.notEqual(k[0].focal_x, 160, "the first keyframe's pan was lost when the second was chosen")
     assert.equal(k[1].focal_x, 160)
   },
 
+  /** Panned, then the keyframe the playhead is on is chosen: the pan stays, on screen and saved. */
+  async clip_same_keyframe({ open, tab, saved, setFocals, pan, pick }) {
+    await setFocals('film', [[0, 160, 90, 0], [0, 160, 90, 15]])
+    await open('film')
+    await tab('Preview')
+    await pan()
+    await pick(1)
+    const once = byName(await saved('film'), 'c1.mp4').keyframes[0].focal_x
+    assert.notEqual(once, 160)
+    await tab('Original') // saves what Preview shows
+    assert.equal(byName(await saved('film'), 'c1.mp4').keyframes[0].focal_x, once, 'choosing the keyframe put its old crop back')
+  },
+
   // ---- narrow windows
-  async action_bar_width({ p, open, tab }) {
+  async action_bar_width({ p, call, open, tab, setFocals }) {
     await setFocals('film', [[0, 160, 90, 0]])
     for (let i = 0; i < 9; i += 1) { await call('/duplicate', {}, 'POST'); await call('/navigate', { index: 0 }) }
     await open('film')
@@ -296,7 +354,7 @@ const scenarios = {
       await p.cmd('Emulation.setDeviceMetricsOverride', { width, height: 860, deviceScaleFactor: 1, mobile: false })
       for (const t of ['Original', 'Preview', 'Arrange']) {
         await tab(t)
-        await sleep(300)
+        await p.idle()
         found.push(...await p.js(`(() => {
           const els = [...document.querySelectorAll('.action-bar button')].map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width)
           const out = []
@@ -314,7 +372,7 @@ const scenarios = {
   },
 
   // ---- the player and the opener
-  async player_missing_picture({ p, open, tab }) {
+  async player_missing_picture({ p, open, tab, setFocals }) {
     await setFocals('one', [[0, 300, 200], [1, 300, 200], [2, 300, 200]])
     await open('one')
     await tab('Arrange')
@@ -323,13 +381,11 @@ const scenarios = {
     await p.has('.sequence-player')
     await p.until(`document.querySelector('.sequence-stage img')?.alt === 'a3.jpg'`, 'the picture after the one that failed', 6000)
   },
-  async opener_waits({ p }) {
+  async opener_waits({ p, url }) {
     // The desktop app shows its window before the engine answers.
     const { identifier } = await p.cmd('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__net.fail = "/"; setTimeout(() => { window.__net.fail = "" }, 1500)' })
-    await p.go(WEB)
+    await p.go(url)
     await p.has('.set-row', 8000)
     await p.cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier })
   },
 }
-
-await main(scenarios, setup)

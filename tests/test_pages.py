@@ -1,6 +1,9 @@
 """The desktop and phone pages in a real browser: what is saved after fast keys, leaving in the
-middle of an edit, and failed requests. Runs on made-up media with its own server, preferences
-and working directory. Skipped without node, web/node_modules or Chrome (CHROME=<path> to say which)."""
+middle of an edit, and failed requests. Runs on made-up media with its own engines, preferences
+and working directories; ``tests/pages/run.mjs`` runs the scenarios side by side in one browser,
+once for all tests here. Skipped without node, web/node_modules or Chrome / Edge
+(CHROME=<path> to say which; SHOTS=<folder> keeps a picture of every scenario that fails; SLOW=6 runs
+the pages as on a computer six times slower)."""
 import json
 import os
 import re
@@ -17,18 +20,41 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGES = ROOT / "tests" / "pages"
-VITE = ROOT / "web" / "node_modules" / "vite" / "bin" / "vite.js"
-CHROMES = [
-    os.environ.get("CHROME", ""),
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-    *(shutil.which(n) or "" for n in ("google-chrome", "chromium", "chrome")),
-]
-CHROME = next((c for c in CHROMES if c and Path(c).exists()), None)
+WEB = ROOT / "web"
+NODE = shutil.which("node")
+LIMIT = 420  # seconds for all scenarios together, on a slow computer
+
+
+def find_browser():
+    places = [os.environ.get("CHROME", "")]
+    for app, exe in (("Google Chrome", "Google Chrome"), ("Microsoft Edge", "Microsoft Edge"), ("Chromium", "Chromium")):
+        places += [f"{home}/Applications/{app}.app/Contents/MacOS/{exe}" for home in ("", str(Path.home()))]
+    for base in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        if os.environ.get(base):
+            places += [os.path.join(os.environ[base], *parts) for parts in
+                       (("Google", "Chrome", "Application", "chrome.exe"), ("Microsoft", "Edge", "Application", "msedge.exe"))]
+    places += [shutil.which(n) or "" for n in ("google-chrome", "chromium", "chromium-browser", "chrome", "microsoft-edge")]
+    return next((p for p in places if p and Path(p).is_file()), None)
+
+
+BROWSER = find_browser()
 
 pytestmark = pytest.mark.skipif(
-    not (shutil.which("node") and VITE.exists() and CHROME),
-    reason="needs node, web/node_modules and Chrome")
+    not (NODE and (WEB / "node_modules" / "vite").exists() and BROWSER),
+    reason="needs node, web/node_modules and Chrome or Edge")
+
+
+def scenarios(kind: str) -> list[str]:
+    return re.findall(r"^  async (\w+)\(", (PAGES / f"{kind}.mjs").read_text(encoding="utf-8"), re.M)
+
+
+def needs_clip(kind: str, name: str) -> bool:
+    text = (PAGES / f"{kind}.mjs").read_text(encoding="utf-8")
+    body = re.search(rf"^  async {name}\(.*?^  }},", text, re.M | re.S).group(0)
+    return "'film'" in body or "c1.mp4" in body
+
+
+ALL = [(kind, name) for kind in ("desktop", "phone", "offline") for name in scenarios(kind)]
 
 
 def free_port() -> int:
@@ -37,133 +63,113 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def wait_for(url: str, proc: subprocess.Popen, seconds=30):
-    end = time.time() + seconds
-    while time.time() < end:
-        assert proc.poll() is None, f"{url}: the server stopped"
-        try:
-            urllib.request.urlopen(url, timeout=2).close()
-            return
-        except OSError:
-            time.sleep(0.1)
-    raise AssertionError(f"{url} did not answer")
-
-
 def picture(path: Path, size, color):
     path.parent.mkdir(parents=True, exist_ok=True)
     Image.new("RGB", size, color).save(path, quality=85)
 
 
-def clip(path: Path, frames=30, size=(320, 180)):
-    if not shutil.which("ffmpeg"):
-        return
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
-                    f"testsrc=size={size[0]}x{size[1]}:rate=30", "-frames:v", str(frames),
-                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path)], check=True)
-
-
-def start(cmd, env, log):
-    return subprocess.Popen(cmd, cwd=ROOT / "web" if "vite" in str(cmd[1]) else ROOT,
-                            env={**os.environ, **env}, stdout=log, stderr=log)
-
-
-def stop(*procs):
-    for p in procs:
-        p.terminate()
-    for p in procs:
-        try:
-            p.wait(10)
-        except subprocess.TimeoutExpired:
-            p.kill()
-
-
-@pytest.fixture(scope="module")
-def web(tmp_path_factory):
-    """The page on a free port, talking to an engine address given per test through the proxy."""
-    api, port = free_port(), free_port()
-    log = open(tmp_path_factory.mktemp("web") / "vite.log", "w")
-    proc = start(["node", str(VITE), "--host", "127.0.0.1"], {"FPA_API_PORT": str(api), "FPA_WEB_PORT": str(port)}, log)
-    try:
-        wait_for(f"http://127.0.0.1:{port}/", proc)
-        yield {"api": api, "url": f"http://127.0.0.1:{port}"}
-    finally:
-        stop(proc)
-        log.close()
-
-
-@pytest.fixture
-def desktop(web, tmp_path):
-    """A fresh engine on a fresh working directory with the sets one, two and film."""
-    for name in ("one", "two"):
-        for i, color in enumerate([(200, 60, 60), (60, 200, 60), (60, 60, 200), (200, 200, 60), (60, 200, 200)], 1):
-            picture(tmp_path / "work" / name / f"{'a' if name == 'one' else 'b'}{i}.jpg", (600, 400), color)
-    film = tmp_path / "work" / "film"
-    film.mkdir()
-    clip(film / "c1.mp4")
-    clip(film / "c2.mp4")
-    picture(film / "c3.jpg", (600, 400), (120, 120, 120))
-    prefs = tmp_path / "prefs.json"
-    prefs.write_text(json.dumps({"workdir": str(tmp_path / "work"), "recent_workdirs": [str(tmp_path / "work")],
-                                 "target_width": 1280, "target_height": 720}), encoding="utf-8")
-    env = {"FPA_PREFS": str(prefs), "FPA_API_PORT": str(web["api"]), "FPA_DOWNLOADS": str(tmp_path),
-           "FPA_MONTAGE_ROOT": "", "FPA_MONTAGE_INDEX": "", "INTEROP_DROPBOX": str(tmp_path / "none")}
-    with open(tmp_path / "api.log", "w") as log:
-        proc = start([sys.executable, "-m", "api.app"], env, log)
-        try:
-            wait_for(f"http://127.0.0.1:{web['api']}/health", proc)
-            yield {**web, "dir": tmp_path}
-        finally:
-            stop(proc)
-
-
-def drive(script: str, scenario: str, *args, timeout=90):
-    r = subprocess.run(["node", str(PAGES / script), scenario, *args], capture_output=True, encoding="utf-8",
-                       timeout=timeout, env={**os.environ, "CHROME": CHROME})
-    assert r.returncode == 0, r.stderr[-20000:] + r.stdout[-1000:]
-
-
-def scenarios(script: str) -> list[str]:
-    return re.findall(r"^  async (\w+)\(", (PAGES / script).read_text(encoding="utf-8"), re.M)
-
-
-@pytest.mark.parametrize("scenario", scenarios("desktop.mjs"))
-def test_desktop(desktop, scenario):
-    drive("desktop.mjs", scenario, desktop["url"], f"http://127.0.0.1:{desktop['api']}")
-
-
-@pytest.fixture(scope="module")
-def media(tmp_path_factory):
-    out = tmp_path_factory.mktemp("media")
-    for i, color in enumerate([(200, 60, 60), (60, 200, 60), (60, 60, 200), (200, 200, 60)], 1):
+def make_media(out: Path):
+    """The phone's files in ``out``, the desktop's sets in ``out/sets``."""
+    colors = [(200, 60, 60), (60, 200, 60), (60, 60, 200), (200, 200, 60), (60, 200, 200)]
+    for i, color in enumerate(colors, 1):
         picture(out / f"p{i}.jpg", (600, 400), color)
-    clip(out / "c1.mp4")
+        picture(out / "sets" / "one" / f"a{i}.jpg", (600, 400), color)
+        picture(out / "sets" / "two" / f"b{i}.jpg", (600, 400), color)
+    picture(out / "sets" / "film" / "c3.jpg", (600, 400), (120, 120, 120))
+    picture(out / "sets" / "zed" / "b1.jpg", (600, 400), (90, 90, 90))  # a name that "two" has as well
     (out / "broken.jpg").write_bytes(b"not a picture")
-    return out
+    if shutil.which("ffmpeg"):
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=30",
+                        "-frames:v", "30", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(out / "c1.mp4")], check=True)
+        for name in ("c1.mp4", "c2.mp4"):
+            shutil.copy(out / "c1.mp4", out / "sets" / "film" / name)
 
 
-@pytest.mark.parametrize("scenario", scenarios("phone.mjs"))
-def test_phone(web, media, scenario):
-    drive("phone.mjs", scenario, web["url"], str(media))
-
-
-def test_phone_page_offline_after_half_an_update(tmp_path):
-    """The service worker: a new version whose files did not all arrive must not replace the one that works."""
-    site = tmp_path / "site"
-    (site / "assets").mkdir(parents=True)
-    shutil.copy(ROOT / "web" / "src" / "phone" / "static" / "sw.js", site)
-
-    def version(name, script=True):
-        (site / "index.html").write_text(f'<!doctype html><body><div id="root"><i></i></div><script src="./assets/{name}.js"></script>', encoding="utf-8")
-        if script:
-            (site / "assets" / f"{name}.js").write_text(
-                f"document.body.dataset.version = '{name}'; navigator.serviceWorker.register('./sw.js')", encoding="utf-8")
-
-    version("one")
+def start_engine(folder: Path) -> dict:
+    """An engine with preferences of its own; it also ends when this process does (FPA_PARENT_PID)."""
+    folder.mkdir()
+    (folder / "prefs.json").write_text(json.dumps({"target_width": 1280, "target_height": 720}), encoding="utf-8")
     port = free_port()
-    with open(tmp_path / "site.log", "w") as log:
-        proc = start([sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1", "--directory", str(site)], {}, log)
+    env = {**os.environ, "FPA_PREFS": str(folder / "prefs.json"), "FPA_API_PORT": str(port), "FPA_DOWNLOADS": str(folder),
+           "FPA_MONTAGE_ROOT": "", "FPA_MONTAGE_INDEX": "", "INTEROP_DROPBOX": str(folder / "none"),
+           "FPA_PARENT_PID": str(os.getpid())}
+    with open(folder / "engine.log", "w", encoding="utf-8") as log:
+        proc = subprocess.Popen([sys.executable, "-m", "api.app"], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                                stdout=log, stderr=log)
+    return {"proc": proc, "port": port, "log": folder / "engine.log"}
+
+
+def wait_for_engine(engine: dict, seconds=90):
+    end = time.time() + seconds
+    while time.time() < end:
+        assert engine["proc"].poll() is None, engine["log"].read_text(encoding="utf-8", errors="replace")[-3000:]
         try:
-            wait_for(f"http://127.0.0.1:{port}/", proc)
-            drive("offline.mjs", "half_update", f"http://127.0.0.1:{port}/", str(site), str(proc.pid))
+            urllib.request.urlopen(f"http://127.0.0.1:{engine['port']}/health", timeout=2).close()
+            return
+        except OSError:
+            time.sleep(0.1)
+    raise AssertionError("the engine did not answer")
+
+
+def stop(proc: subprocess.Popen):
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(10)
+
+
+@pytest.fixture(scope="module")
+def results(request, tmp_path_factory):
+    """Every scenario asked for in this run: {(kind, name): {error, seconds}}."""
+    wanted = {"desktop": [], "phone": [], "offline": []}
+    for item in request.session.items:
+        if getattr(item, "function", None) is test_page:
+            kind, name = item.callspec.params["kind"], item.callspec.params["name"]
+            if shutil.which("ffmpeg") or not needs_clip(kind, name):
+                wanted[kind].append(name)
+    tmp = tmp_path_factory.mktemp("pages")
+    media = tmp / "media"
+    make_media(media)
+    lanes = max(1, min(4, (os.cpu_count() or 2) // 2))
+    engines = [start_engine(tmp / f"engine-{i}") for i in range(min(lanes, len(wanted["desktop"])))]
+    try:
+        for engine in engines:
+            wait_for_engine(engine)
+        config = tmp / "config.json"
+        config.write_text(json.dumps({
+            "web": str(WEB), "dist": str(tmp / "dist"), "chrome": BROWSER, "media": str(media), "work": str(tmp),
+            "engines": [e["port"] for e in engines], "phones": lanes, "scenarios": wanted, "limit": LIMIT,
+            "shots": os.environ.get("SHOTS", ""),
+        }), encoding="utf-8")
+        # Its open input tells the runner that this process is still there.
+        with open(tmp / "runner.log", "w", encoding="utf-8") as log:
+            runner = subprocess.Popen([NODE, "--experimental-websocket", str(PAGES / "run.mjs"), str(config)], cwd=ROOT,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, encoding="utf-8")
+        try:
+            out = runner.stdout.read()  # ends when the runner does: it stops itself after LIMIT seconds
+            runner.wait(30)
         finally:
-            stop(proc)
+            runner.stdin.close()
+            stop(runner)
+        found = {}
+        for line in out.splitlines():
+            if line.startswith("{"):
+                r = json.loads(line)
+                found[(r["kind"], r["name"])] = r
+        found["log"] = (tmp / "runner.log").read_text(encoding="utf-8", errors="replace")[-3000:]
+        yield found
+    finally:
+        for engine in engines:
+            stop(engine["proc"])
+
+
+@pytest.mark.parametrize("kind,name", ALL, ids=[f"{k}-{n}" for k, n in ALL])
+def test_page(results, kind, name):
+    if needs_clip(kind, name) and not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg to make a clip")
+    result = results.get((kind, name))
+    assert result, f"not run: {results['log']}"
+    assert not result["error"], result["error"]

@@ -1,9 +1,6 @@
-// The phone app, driven in a browser on a small touch screen: node phone.mjs <scenario> <web url> <media folder>
+// The phone app, driven in a browser on a small touch screen. run.mjs calls setup() and one scenario at a time.
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
-import { main, openBrowser, sleep } from './driver.mjs'
-
-const [, , , WEB, MEDIA] = process.argv
 
 // window.__full = true: every write to the app's storage fails, as on a phone with no space left.
 const STORAGE = `(() => {
@@ -18,49 +15,75 @@ const STORAGE = `(() => {
 
 const byLabel = (label) => `[aria-label^="${label}"]`
 
-async function setup() {
-  const p = await openBrowser({ width: 390, height: 844, mobile: true })
-  await p.cmd('Page.addScriptToEvaluateOnNewDocument', { source: STORAGE })
-  await p.go(`${WEB}/phone.html`)
+export async function setup({ browser, config, url }) {
+  const page = `${url}/phone.html`
+  const p = await browser.page({ width: 390, height: 844, mobile: true, scripts: [STORAGE] })
+  await p.go(page)
   await p.has('.bottombar input[type=file]')
+  const others = []
+  /** The same app in a second tab (same storage). */
+  const secondTab = async () => {
+    const q = await browser.page({ width: 390, height: 844, mobile: true, scripts: [STORAGE], context: p.context })
+    others.push(q)
+    await q.go(page)
+    return q
+  }
   /** Pick files in the page's hidden file input. */
   const choose = async (...names) => {
     const { root } = await p.cmd('DOM.getDocument', {})
     const { nodeId } = await p.cmd('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]' })
-    await p.cmd('DOM.setFileInputFiles', { nodeId, files: names.map((n) => join(MEDIA, n)) })
+    await p.cmd('DOM.setFileInputFiles', { nodeId, files: names.map((n) => join(config.media, n)) })
   }
-  const newSet = async (...names) => {
-    await choose(...names)
-    await p.has('.tabbar', 20000)
-    await p.until('!document.querySelector(".progress-scrim")', 'the import')
-    await sleep(500)
-  }
-  const tab = async (label) => { await p.clickText('.tabbar button', label); await sleep(300) }
-  /** What the app keeps in storage: { sets, items }. */
+  /** What the app keeps in storage: { sets, items, files: [key] }. */
   const stored = () => p.js(`(async () => {
-    const all = (s) => new Promise((ok, no) => { const r = window.__db.transaction(s).objectStore(s).getAll(); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) })
-    return { sets: await all('sets'), items: await all('items') }
+    const all = (s, how) => new Promise((ok, no) => { const r = window.__db.transaction(s).objectStore(s)[how](); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error) })
+    return { sets: await all('sets', 'getAll'), items: await all('items', 'getAll'), files: await all('files', 'getAllKeys') }
   })()`)
+  const item = async (name) => (await stored()).items.find((it) => it.name === name)
   const order = async () => {
     const { sets, items } = await stored()
     return sets[0].order.map((id) => items.find((it) => it.id === id)?.name)
   }
-  const reload = async () => { await p.go(`${WEB}/phone.html`); await p.has('.tabbar, .set-list'); await sleep(500) }
-  const undo = async () => { await p.has('.toast-action'); await p.click('.toast-action'); await sleep(600) }
-  return { p, choose, newSet, tab, stored, order, reload, undo }
+  /** Until the order in storage passes a test: changes are written a moment after they are made. */
+  const orderIs = async (test, what) => {
+    let last
+    await p.until(async () => { last = await order(); return test(last) }, what).catch((e) => { throw new Error(`${e.message}; stored: ${last}`) })
+  }
+  const newSet = async (...names) => {
+    await p.timers({ 6000: 60000, 8000: 60000 }) // Undo stays long enough for a slow computer
+    await choose(...names)
+    await p.has('.tabbar')
+    await p.gone('.progress-scrim')
+    await orderIs((o) => o.length === names.length, 'the new set in storage')
+    await p.still('.stage')
+  }
+  const tab = async (label) => {
+    await p.clickText('.tabbar button', label)
+    await p.until(`document.querySelector('.tabbar button.on')?.textContent.includes(${JSON.stringify(label)})`, label)
+    await p.still('.content')
+  }
+  const reload = async () => { await p.go(page); await p.has('.tabbar, .set-list') }
+  /** Do something that changes the set, and wait until the change is in storage (written a moment later). */
+  const written = async (change) => {
+    const t = Date.now()
+    await change()
+    await p.until(async () => (await stored()).sets.some((s) => s.updated >= t), 'the change to be written')
+  }
+  const undo = () => written(async () => { await p.has('.toast-action'); await p.click('.toast-action') })
+  const done = async () => { for (const q of others) await q.close() }
+  return { p, page, secondTab, choose, newSet, tab, stored, item, order, orderIs, reload, undo, written, done }
 }
 
-const scenarios = {
+export const scenarios = {
   // ---- storage full
-  async full_edit({ p, newSet, stored }) {
+  async full_edit({ p, newSet, item }) {
     await newSet('p1.jpg', 'p2.jpg')
     await p.js('window.__full = true')
     await p.mouse('.stage', [0.4, 0.45])
     await p.until(`/not saved|no space|storage/i.test(document.querySelector('.toast')?.textContent || '')`, 'a message that the change is not saved', 4000)
     await p.js('window.__full = false')
     await p.click(byLabel('Next photo'))
-    await sleep(800)
-    assert.ok((await stored()).items.find((it) => it.name === 'p1.jpg').focal_x, 'the focal point was never saved, also once there was space again')
+    await p.until(async () => (await item('p1.jpg')).focal_x, 'the focal point to be saved once there was space again')
   },
   async full_new_set({ p, choose }) {
     await p.js('window.__full = true')
@@ -76,7 +99,7 @@ const scenarios = {
   async new_set_only_bad_files({ p, choose, stored }) {
     await choose('broken.jpg')
     await p.until(`/could not be added/.test(document.querySelector('.toast')?.textContent || '')`, 'a message about the picture left out', 5000)
-    await sleep(500)
+    await p.idle()
     assert.equal((await stored()).sets.length, 0, 'an empty set was left behind')
   },
   async full_leave({ p, newSet }) {
@@ -108,102 +131,155 @@ const scenarios = {
     await p.click(byLabel('Archive: move it'))
     await p.has('.toast', 5000)
   },
+  /** Undo while there is no space: said, and written with the next change once there is. */
+  async full_undo({ p, newSet, stored, item, orderIs, written }) {
+    await newSet('p1.jpg', 'p2.jpg', 'p3.jpg')
+    await written(() => p.click(byLabel('Remove this photo')))
+    await p.js('window.__full = true')
+    await p.click('.toast-action')
+    await p.until(`/not saved/i.test(document.querySelector('.toast')?.textContent || '')`, 'a message that Undo is not saved')
+    await p.js('window.__full = false')
+    await p.click(byLabel('Next photo'))
+    await orderIs((o) => o.length === 3 && o[0] === 'p1.jpg', 'the photo to come back in storage')
+    assert.ok((await stored()).files.includes((await item('p1.jpg')).id))
+  },
   /** iOS can drop the storage connection while the app is in the background. */
-  async storage_dropped({ p, newSet, stored }) {
+  async storage_dropped({ p, newSet, item }) {
     await newSet('p1.jpg', 'p2.jpg')
     await p.js('window.__db.close()')
     await p.mouse('.stage', [0.4, 0.45])
-    await sleep(800)
-    assert.ok((await stored()).items.find((it) => it.name === 'p1.jpg').focal_x, 'nothing was saved after the connection dropped')
+    await p.until(async () => (await item('p1.jpg'))?.focal_x, 'the focal point to be saved after the connection dropped', 5000)
   },
 
   // ---- closed in the middle, Undo
-  async close_after_edit({ p, newSet, stored, reload }) {
+  async close_after_edit({ p, newSet, item, reload }) {
     await newSet('p1.jpg', 'p2.jpg')
     await p.mouse('.stage', [0.4, 0.45])
     await reload()
-    assert.ok((await stored()).items.find((it) => it.name === 'p1.jpg').focal_x)
+    await p.until(async () => (await item('p1.jpg')).focal_x, 'the focal point placed just before a reload', 5000)
   },
-  async edit_remove_undo({ p, newSet, stored, undo }) {
+  async edit_remove_undo({ p, newSet, item, undo, written }) {
     await newSet('p1.jpg', 'p2.jpg')
     await p.mouse('.stage', [0.4, 0.45])
-    await p.click(byLabel('Remove this photo'))
-    await sleep(700)
+    await written(() => p.click(byLabel('Remove this photo')))
     await undo()
-    assert.ok((await stored()).items.find((it) => it.name === 'p1.jpg').focal_x, 'the focal point set just before removing the photo was lost')
+    await p.until(async () => (await item('p1.jpg'))?.focal_x, 'the focal point set just before removing the photo', 5000)
   },
-  async remove_add_undo({ p, newSet, choose, tab, order, undo }) {
+  async remove_add_undo({ p, choose, newSet, orderIs }) {
     await newSet('p1.jpg', 'p2.jpg')
     await p.click(byLabel('Remove this photo'))
     await choose('p3.jpg')
-    // The import's own message replaces Undo, so change the order instead when it does.
-    await sleep(100)
-    if (await p.js('!!document.querySelector(".toast-action")')) await undo()
-    await sleep(1500)
-    assert.ok((await order()).includes('p3.jpg'))
+    // The import's own message replaces Undo when it comes first.
+    const undone = await p.js(`(() => { const b = document.querySelector('.toast-action'); b?.click(); return !!b })()`)
+    await orderIs((o) => o.includes('p3.jpg') && o.includes('p1.jpg') === undone, 'the added photo in the order')
   },
-  async remove_sort_undo({ p, newSet, tab, order, undo, stored }) {
+  async remove_sort_undo({ p, newSet, tab, order, undo }) {
     await newSet('p1.jpg', 'p2.jpg', 'p3.jpg', 'p4.jpg')
     await p.click(byLabel('Remove this photo'))
     await tab('Arrange')
     await p.click(byLabel('Reverse the order'))
-    await sleep(200)
     await undo()
+    assert.ok((await order()).includes('p1.jpg'), 'the removed photo did not come back')
     assert.deepEqual((await order()).filter((n) => n !== 'p1.jpg'), ['p4.jpg', 'p3.jpg', 'p2.jpg'], 'Undo also undid the new order')
-    assert.ok((await order()).includes('p1.jpg'))
   },
-  async remove_close({ p, newSet, reload, order }) {
+  async remove_close({ p, newSet, reload, written }) {
     await newSet('p1.jpg', 'p2.jpg', 'p3.jpg')
-    await p.click(byLabel('Remove this photo'))
-    await sleep(700)
+    await written(() => p.click(byLabel('Remove this photo')))
     await reload()
     await p.has('.tabbar')
-    await sleep(600)
+    await p.has('.film')
+    await p.idle()
     assert.equal(await p.js('document.querySelectorAll(".film").length'), 2, 'the removed photo came back')
   },
 
+  /** A photo removed long ago (the app was closed before its file was deleted): opening the set clears it away. */
+  async removed_cleared_later({ p, newSet, stored, item, reload, written }) {
+    await newSet('p1.jpg', 'p2.jpg', 'p3.jpg')
+    const id = (await item('p1.jpg')).id
+    await written(() => p.click(byLabel('Remove this photo')))
+    await p.js('sessionStorage.clear()')
+    await p.cmd('Page.addScriptToEvaluateOnNewDocument', { source: 'const now = Date.now; Date.now = () => now() + 3600e3' })
+    await reload()
+    await p.has('.set-open')
+    await p.click('.set-open')
+    await p.has('.film')
+    await p.until(async () => { const s = await stored(); return !s.files.includes(id) && s.items.length === 2 }, 'the file to be deleted', 5000)
+  },
+  /** Undo for one photo while another removed before it is gone for good. */
+  async remove_two_undo_one({ p, newSet, stored, item, order, undo, written }) {
+    await newSet('p1.jpg', 'p2.jpg', 'p3.jpg')
+    const [one, two] = [(await item('p1.jpg')).id, (await item('p2.jpg')).id]
+    await written(() => p.click(byLabel('Remove this photo')))
+    await written(() => p.click(byLabel('Remove this photo')))
+    await undo()
+    assert.deepEqual(await order(), ['p2.jpg', 'p3.jpg'])
+    await p.until(async () => !(await stored()).files.includes(one), "the first photo's file to go")
+    assert.ok((await stored()).files.includes(two))
+  },
+  /** A copy shares the files: removing a photo from the set leaves it in the copy, and the other way round. */
+  async copy_then_remove({ p, newSet, stored, item }) {
+    await newSet('p1.jpg', 'p2.jpg')
+    const id = (await item('p1.jpg')).id
+    await p.click(byLabel('Remove this photo'))
+    await p.click(byLabel('All sets')) // Undo is over: the file goes
+    await p.has('.set-card')
+    await p.until(async () => !(await stored()).files.includes(id), 'the removed photo to be deleted')
+    await p.click('.set-card > .btn')
+    await p.click(byLabel('Copy the set'))
+    await p.until('document.querySelectorAll(".set-card").length === 2', 'the copy')
+    assert.equal((await stored()).items.length, 2)
+    await p.has('.set-open')
+    await p.click('.set-open')
+    await p.has('.film')
+    await p.click(byLabel('Remove this photo'))
+    await p.click(byLabel('All sets'))
+    await p.until(async () => (await stored()).items.length === 1, 'the photo to leave one of the two sets')
+    assert.equal((await stored()).files.length, 1, "the copy's file is gone")
+  },
+
   /** Closed while importing: the pictures are stored, the set does not list them yet. */
-  async import_interrupted({ p, newSet, reload, tab, order }) {
+  async import_interrupted({ p, newSet, order, orderIs, reload }) {
     await newSet('p1.jpg', 'p2.jpg', 'p3.jpg', 'p4.jpg')
     await p.js(`new Promise((ok) => { const s = window.__db.transaction('sets', 'readwrite').objectStore('sets'); s.getAll().onsuccess = (e) => { const x = e.target.result[0]; s.put({ ...x, order: [], arrangements: { original: [] }, current_id: null }).onsuccess = () => ok(1) } })`)
     await reload()
     await p.click(byLabel('Next photo'))
-    await sleep(700)
+    await orderIs((o) => o.length === 4, 'the order to be written')
     assert.deepEqual(await order(), ['p1.jpg', 'p2.jpg', 'p3.jpg', 'p4.jpg'])
   },
-  async stills_undo({ p, newSet, tab, order, undo, stored }) {
+  async stills_undo({ p, newSet, tab, stored, order, orderIs, undo }) {
     await newSet('p1.jpg', 'c1.mp4', 'p2.jpg')
     await p.click(byLabel('Next photo'))
     await p.has(byLabel('More for this clip'))
     const make = async () => {
       await p.click(byLabel('More for this clip'))
       await p.clickText('button', 'Replace with stills')
-      await p.has('.toast-action', 15000)
-      await sleep(600)
-      assert.ok(!(await order()).includes('c1.mp4'))
+      await p.has('.toast-action')
+      await orderIs((o) => !o.includes('c1.mp4'), 'the clip to leave')
     }
     await make()
     await undo()
+    await orderIs((o) => o.includes('c1.mp4'), 'the clip to come back')
     assert.deepEqual(await order(), ['p1.jpg', 'c1.mp4', 'p2.jpg'])
-    assert.equal((await stored()).items.length, 3)
+    await p.until(async () => (await stored()).items.length === 3, 'the stills to go')
     await p.has(byLabel('More for this clip'))
     await make()
     await tab('Arrange')
     await p.click(byLabel('Reverse the order'))
     await undo()
+    await orderIs((o) => o.includes('c1.mp4'), 'the clip to come back')
     assert.deepEqual((await order()).filter((n) => n !== 'c1.mp4'), ['p2.jpg', 'p1.jpg'], 'Undo also undid the new order')
     assert.equal((await order()).length, 3)
   },
 
   /** A set kept by the first version: fewer fields than now. */
-  async old_set({ p, newSet, reload, tab, stored }) {
+  async old_set({ p, newSet, tab, stored, order, reload }) {
     await newSet('p1.jpg', 'p2.jpg')
     await p.js(`new Promise((ok) => { const s = window.__db.transaction('sets', 'readwrite').objectStore('sets'); s.getAll().onsuccess = (e) => { const { id, name, order } = e.target.result[0]; s.put({ id, name, order, target_width: 1920, target_height: 1080, arrangements: { original: order }, arrangement_active: 'original' }).onsuccess = () => ok(1) } })`)
     await reload()
     for (const t of ['Preview', 'Arrange']) await tab(t)
     await p.click(byLabel('Reverse the order'))
     await p.click(byLabel('Sort by colour'))
-    await sleep(1200)
+    await p.until(async () => (await stored()).sets[0].arrangements['2'], 'the order by colour')
     await p.click(byLabel('Save, collage'))
     await p.has('.sheet')
     assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
@@ -211,23 +287,24 @@ const scenarios = {
   },
 
   // ---- Weave, Save
-  async weave_made({ p, newSet, tab, reload, stored }) {
+  async weave_made({ p, page, newSet, tab, stored, reload }) {
     await newSet('c1.mp4', 'p1.jpg')
     await p.cmd('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: true })
     await tab('Arrange')
     await p.click(byLabel('Weave'))
     for (let i = 0; i < 2; i += 1) {
-      await p.has(byLabel('Take the frame'), 8000)
-      await sleep(500)
+      await p.still(byLabel('Take the frame'))
       await p.click(byLabel('Take the frame'))
+      await p.until(`document.querySelectorAll('.wv-rtile').length === ${i + 1}`, 'the pick in the row')
+      await p.idle()
     }
-    await sleep(600)
-    await p.go(`${WEB}/phone.html`)
-    await p.until('document.querySelectorAll(".wv-rtile").length === 2', 'the picks after a reload', 8000)
-    await sleep(500)
+    await p.until(async () => (await stored()).sets.find((s) => s.weave)?.weave.picks?.length === 2, 'the picks in storage')
+    await p.go(page)
+    await p.until('document.querySelectorAll(".wv-rtile").length === 2', 'the picks after a reload')
+    await p.still(byLabel('Done'))
     await p.click(byLabel('Done'))
-    await p.has('.tabbar', 15000)
-    await sleep(600)
+    await p.has('.tabbar')
+    await p.until(async () => (await stored()).sets.find((s) => s.weave)?.order.length === 2, 'the weave in storage')
     await reload()
     const { sets, items } = await stored()
     const weave = sets.find((s) => s.weave)
@@ -240,12 +317,15 @@ const scenarios = {
     await p.js('navigator.canShare = () => true; window.__shared = []; navigator.share = async ({ files }) => { for (const f of files) window.__shared.push([f.name.split(".").pop(), f.size > 1000]) }; 0')
     await p.click(byLabel('Save, collage'))
     await p.has('.sheet')
+    let shared = 0
     for (const [make, share] of [['Make 3 pictures', 'Share 1'], ['Make the video', 'Share the video'], ['Make the collage', 'Share the collage'], ['Pack the set', 'Send ']]) {
       const button = `[...document.querySelectorAll('.sheet button')].find((b) => b.textContent.trim().startsWith('${share}'))`
       await p.clickText('.sheet button', make)
-      await p.until(`!!${button}`, share, 20000)
+      await p.until(`!!${button}`, share)
       await p.js(`${button}.click()`)
-      await sleep(500)
+      await p.until(`window.__shared.length > ${shared} && !document.querySelector('.sheet button[disabled].primary')`, `${share} to be shared`)
+      await p.idle()
+      shared = await p.js('window.__shared.length')
     }
     assert.deepEqual(await p.js('window.__shared'), [['jpg', true], ['mp4', true], ['jpg', true], ['mp4', true], ['jpg', true], ['zip', true]])
   },
@@ -256,20 +336,17 @@ const scenarios = {
     await p.cmd('Page.addScriptToEvaluateOnNewDocument', { source: 'const cib = createImageBitmap; let bad = 2; window.createImageBitmap = (...a) => (bad-- > 0 ? Promise.reject(new Error("no memory")) : cib(...a))' })
     await reload()
     await p.click(byLabel('Next photo'))
-    await sleep(400)
+    await p.idle()
     await p.click(byLabel('Previous photo'))
-    await sleep(800)
-    const drawn = await p.js(`(() => { const c = document.querySelector('.stage canvas'); const d = c.getContext('2d').getImageData(c.width / 2, c.height / 2, 1, 1).data; return d[3] })()`)
-    assert.equal(drawn, 255, 'the photo stays blank after one failed read')
+    await p.until(`(() => { const c = document.querySelector('.stage canvas'); const d = c.getContext('2d').getImageData(c.width / 2, c.height / 2, 1, 1).data; return d[3] === 255 })()`, 'the photo, blank after one failed read', 8000)
   },
   async sort_fails({ p, newSet, tab }) {
     await newSet('p1.jpg', 'c1.mp4')
     await tab('Arrange')
     await p.js('window.createImageBitmap = () => Promise.reject(new Error("cannot decode")); 0')
     await p.click(byLabel('Sort by colour'))
-    await sleep(1500)
+    await p.has('.toast')
     assert.ok(!await p.js('!!document.querySelector(".progress-scrim")'), 'the app stays behind the progress box')
   },
 }
 
-await main(scenarios, setup)
