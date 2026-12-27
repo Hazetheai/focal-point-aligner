@@ -271,6 +271,13 @@ const scenarios = {
     await p.has('.sequence-player')
     await p.until(`document.querySelector('.sequence-stage img')?.alt === 'a3.jpg'`, 'the picture after the one that failed', 6000)
   },
+  async opener_waits({ p }) {
+    // The desktop app shows its window before the engine answers.
+    const { identifier } = await p.cmd('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__net.fail = "/"; setTimeout(() => { window.__net.fail = "" }, 1500)' })
+    await p.go(WEB)
+    await p.has('.set-row', 8000)
+    await p.cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+  },
 }
 
 await main(scenarios, setup)

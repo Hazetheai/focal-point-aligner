@@ -189,6 +189,11 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
     let cancelled = false
     ;(async () => {
       try {
+        // The app's window can open before its engine answers: wait for it instead of showing
+        // the empty start screen.
+        for (let i = 0; i < 60 && !cancelled; i += 1) {
+          try { await api.health(); break } catch { await new Promise((r) => setTimeout(r, 500)) }
+        }
         const prefs = await api.prefs()
         if (cancelled) return
         setRecent(prefs.recent_workdirs || [])
