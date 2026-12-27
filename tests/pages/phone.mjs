@@ -195,6 +195,61 @@ const scenarios = {
     assert.equal((await order()).length, 3)
   },
 
+  /** A set kept by the first version: fewer fields than now. */
+  async old_set({ p, newSet, reload, tab, stored }) {
+    await newSet('p1.jpg', 'p2.jpg')
+    await p.js(`new Promise((ok) => { const s = window.__db.transaction('sets', 'readwrite').objectStore('sets'); s.getAll().onsuccess = (e) => { const { id, name, order } = e.target.result[0]; s.put({ id, name, order, target_width: 1920, target_height: 1080, arrangements: { original: order }, arrangement_active: 'original' }).onsuccess = () => ok(1) } })`)
+    await reload()
+    for (const t of ['Preview', 'Arrange']) await tab(t)
+    await p.click(byLabel('Reverse the order'))
+    await p.click(byLabel('Sort by colour'))
+    await sleep(1200)
+    await p.click(byLabel('Save, collage'))
+    await p.has('.sheet')
+    assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
+    assert.deepEqual(Object.keys((await stored()).sets[0].arrangements).sort(), ['1', '2', 'original'])
+  },
+
+  // ---- Weave, Save
+  async weave_made({ p, newSet, tab, reload, stored }) {
+    await newSet('c1.mp4', 'p1.jpg')
+    await p.cmd('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: true })
+    await tab('Arrange')
+    await p.click(byLabel('Weave'))
+    for (let i = 0; i < 2; i += 1) {
+      await p.has(byLabel('Take the frame'), 8000)
+      await sleep(500)
+      await p.click(byLabel('Take the frame'))
+    }
+    await sleep(600)
+    await p.go(`${WEB}/phone.html`)
+    await p.until('document.querySelectorAll(".wv-rtile").length === 2', 'the picks after a reload', 8000)
+    await sleep(500)
+    await p.click(byLabel('Done'))
+    await p.has('.tabbar', 15000)
+    await sleep(600)
+    await reload()
+    const { sets, items } = await stored()
+    const weave = sets.find((s) => s.weave)
+    assert.equal(weave.order.length, 2)
+    assert.ok(weave.order.every((id) => items.some((it) => it.id === id)))
+    assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
+  },
+  async save_and_send({ p, newSet }) {
+    await newSet('p1.jpg', 'c1.mp4', 'p2.jpg')
+    await p.js('navigator.canShare = () => true; window.__shared = []; navigator.share = async ({ files }) => { for (const f of files) window.__shared.push([f.name.split(".").pop(), f.size > 1000]) }; 0')
+    await p.click(byLabel('Save, collage'))
+    await p.has('.sheet')
+    for (const [make, share] of [['Make 3 pictures', 'Share 1'], ['Make the video', 'Share the video'], ['Make the collage', 'Share the collage'], ['Pack the set', 'Send ']]) {
+      const button = `[...document.querySelectorAll('.sheet button')].find((b) => b.textContent.trim().startsWith('${share}'))`
+      await p.clickText('.sheet button', make)
+      await p.until(`!!${button}`, share, 20000)
+      await p.js(`${button}.click()`)
+      await sleep(500)
+    }
+    assert.deepEqual(await p.js('window.__shared'), [['jpg', true], ['mp4', true], ['jpg', true], ['mp4', true], ['jpg', true], ['zip', true]])
+  },
+
   // ---- a picture that cannot be read once
   async photo_fails_once({ p, newSet, reload }) {
     await newSet('p1.jpg', 'p2.jpg')
