@@ -192,6 +192,23 @@ export const scenarios = {
     assert.equal(await p.js('document.querySelectorAll(".film").length'), 2, 'the removed photo came back')
   },
 
+  /** A second tab opens the set while Undo is still offered here: it must not clear the photo away. */
+  async remove_second_tab_undo({ p, secondTab, newSet, tab, stored, item, reload, undo, written }) {
+    await newSet('p1.jpg', 'p2.jpg', 'p3.jpg')
+    const id = (await item('p1.jpg')).id
+    await written(() => p.click(byLabel('Remove this photo')))
+    const q = await secondTab()
+    await q.has('.set-open')
+    await q.click('.set-open')
+    await q.until('document.querySelectorAll(".film").length === 2', 'the set in the second tab, without the photo')
+    await undo()
+    assert.ok((await stored()).files.includes(id), 'the file of the photo brought back with Undo is gone')
+    await written(() => q.click(byLabel('Next photo'))) // the second tab writes the set as it knows it
+    await reload()
+    await p.until('document.querySelectorAll(".film").length === 3', 'the photo brought back with Undo', 5000)
+    assert.ok((await stored()).files.includes(id))
+    assert.ok((await item('p1.jpg')))
+  },
   /** A photo removed long ago (the app was closed before its file was deleted): opening the set clears it away. */
   async removed_cleared_later({ p, newSet, stored, item, reload, written }) {
     await newSet('p1.jpg', 'p2.jpg', 'p3.jpg')

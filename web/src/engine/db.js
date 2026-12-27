@@ -60,7 +60,9 @@ export const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.no
 export const listSets = () => tx('sets', 'readonly', (s) => req(s.getAll()))
 export const getSet = (id) => tx('sets', 'readonly', (s) => req(s.get(id)))
 export const putSet = (set) => tx('sets', 'readwrite', (s) => req(s.put(set)))
-export const listItems = (setId) => tx('items', 'readonly', (s) => req(s.index('set_id').getAll(setId)))
+/** Every item of a set, also the ones taken out of it whose file is still to be deleted (`gone`: when). */
+export const listAllItems = (setId) => tx('items', 'readonly', (s) => req(s.index('set_id').getAll(setId)))
+export const listItems = async (setId) => (await listAllItems(setId)).filter((it) => !it.gone)
 /** A set (or null) and changed items, in one transaction: when the app is closed, both are kept or neither. */
 export const putChanges = (set, items) => tx(['sets', 'items'], 'readwrite', (s, i) => {
   const all = [set ? req(s.put(set)) : null, ...items.map((it) => req(i.put(it)))]
@@ -100,7 +102,7 @@ export const deleteItems = (ids) => tx(['items', 'files', 'thumbs'], 'readwrite'
 })
 
 export async function deleteSet(id) {
-  const items = await listItems(id)
+  const items = await listAllItems(id)
   await deleteItems(items.map((it) => it.id))
   await tx('sets', 'readwrite', (s) => req(s.delete(id)))
 }

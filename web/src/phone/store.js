@@ -102,7 +102,6 @@ export async function copySet(id, name) {
   copy.arrangements = Object.fromEntries(Object.entries(set.arrangements || {}).map(([k, v]) => [k, mapList(v)]))
   copy.order = mapList(set.order)
   copy.current_id = newId(set.current_id)
-  copy.removed = mapList(set.removed)
   if (set.weave) {
     const pick = (p) => (p.kind === 'pattern' ? { ...p, id: patId(p.id) } : { ...p, id: newId(p.id) })
     copy.weave = {
@@ -135,8 +134,7 @@ export function withRemoved(set, ids) {
     const i = set.order.indexOf(current)
     current = order[Math.min(i, order.length - 1)] ?? null
   }
-  // Their files go after the Undo time; when the app is closed before that, at the next start.
-  return { ...set, arrangements, order, current_id: current, removed: [...(set.removed || []), ...ids] }
+  return { ...set, arrangements, order, current_id: current }
 }
 
 function freeSlot(set) {
@@ -208,11 +206,10 @@ export function withStills(set, clipId, stillIds, groups, keepClip) {
  * stay; when the order changed too, what returns goes behind the picture it used to follow.
  */
 export function undone(cur, before, after, back, out = []) {
-  const removed = (cur.removed || []).filter((id) => !back.includes(id))
   const shape = (s) => JSON.stringify([s.arrangement_active, s.arrangements])
   if (shape(cur) === shape(after)) {
     const { arrangements, arrangement_active, arrangement_methods, arrangement_modified, arrangement_reversed, order, current_id } = before
-    return { ...cur, removed, arrangements, arrangement_active, arrangement_methods, arrangement_modified, arrangement_reversed, order, current_id }
+    return { ...cur, arrangements, arrangement_active, arrangement_methods, arrangement_modified, arrangement_reversed, order, current_id }
   }
   const arrangements = Object.fromEntries(Object.entries(cur.arrangements).map(([k, v]) => {
     const list = v.filter((id) => !out.includes(id))
@@ -224,7 +221,7 @@ export function undone(cur, before, after, back, out = []) {
     return [k, list]
   }))
   const order = arrangements[cur.arrangement_active]
-  return { ...cur, removed, arrangements, order, current_id: back[0] ?? (order.includes(cur.current_id) ? cur.current_id : order[0] ?? null) }
+  return { ...cur, arrangements, order, current_id: back[0] ?? (order.includes(cur.current_id) ? cur.current_id : order[0] ?? null) }
 }
 
 export function withRecalled(set, slot) {
@@ -234,24 +231,30 @@ export function withRecalled(set, slot) {
 
 // ------------------------------------------------------------------ live set state
 
+const UNDO_MS = 60000 // longer than Undo is ever offered
+
 /**
  * Load one set with its items; edits apply at once and are written to storage 400 ms
  * later (and when the app goes to the background). A change that could not be written stays
  * in memory, `onSaveError(error)` tells, and the next change or flush tries again.
+ * An item taken out is written with the time it went (`gone`) until its file is deleted, after
+ * the Undo time; when the app is closed before that, at a later start. The mark is on the item,
+ * not on the set: Undo in one tab holds, whatever another tab writes for the set.
  */
 export function useSet(id, onSaveError) {
   const [state, setState] = useState(null)
   const dirty = useRef({ set: false, items: new Set() })
+  const gone = useRef(new Map()) // id -> the item taken out, with its mark
   const latest = useRef(null)
   useLayoutEffect(() => { latest.current = state })
 
   useEffect(() => {
     let alive = true
-    Promise.all([db.getSet(id), db.listItems(id)]).then(([{ removed, ...set } = {}, all]) => {
-      if (!alive || !set.id) return
-      const left = all.filter((it) => removed?.includes(it.id)).map((it) => it.id)
+    Promise.all([db.getSet(id), db.listAllItems(id)]).then(([set, all]) => {
+      if (!alive || !set) return
+      const left = all.filter((it) => it.gone && Date.now() - it.gone > UNDO_MS).map((it) => it.id)
       if (left.length) db.deleteItems(left).catch(() => {})
-      const items = all.filter((it) => !left.includes(it.id)).sort((a, b) => (a.added || 0) - (b.added || 0))
+      const items = all.filter((it) => !it.gone).sort((a, b) => (a.added || 0) - (b.added || 0))
       const map = new Map(items.map((it) => [it.id, it]))
       // Repair: every arrangement lists exactly the set's items (a weave's master clips stay out).
       const known = new Set(items.filter((it) => !it.weave_master).map((it) => it.id))
@@ -276,7 +279,7 @@ export function useSet(id, onSaveError) {
     if (!s || (!d.set && !d.items.size)) return true
     dirty.current = { set: false, items: new Set() }
     try {
-      await db.putChanges(d.set ? { ...s.set, updated: Date.now() } : null, [...d.items].map((i) => s.items.get(i)).filter(Boolean))
+      await db.putChanges(d.set ? { ...s.set, updated: Date.now() } : null, [...d.items].map((i) => s.items.get(i) || gone.current.get(i)).filter(Boolean))
       return true
     } catch (e) {
       dirty.current = { set: d.set || dirty.current.set, items: new Set([...d.items, ...dirty.current.items]) }
@@ -330,6 +333,17 @@ export function useSet(id, onSaveError) {
     })
   }, [])
 
+  const takeOut = (list) => {
+    for (const it of list) { gone.current.set(it.id, { ...it, gone: Date.now() }); dirty.current.items.add(it.id) }
+  }
+  const putBack = (list) => {
+    for (const it of list) { gone.current.delete(it.id); dirty.current.items.add(it.id) }
+  }
+  const deleteFiles = (ids) => {
+    for (const id of ids) gone.current.delete(id)
+    return db.deleteItems(ids)
+  }
+
   /** Remove from the set now; the files are deleted when `commit` runs (after Undo time). */
   const removeItems = useCallback((ids) => {
     const s = latest.current
@@ -338,6 +352,7 @@ export function useSet(id, onSaveError) {
     const before = s.set
     const after = withRemoved(before, ids)
     dirty.current.set = true
+    takeOut(removed)
     setState((cur) => {
       const items = new Map(cur.items)
       for (const i of ids) items.delete(i)
@@ -346,14 +361,14 @@ export function useSet(id, onSaveError) {
     return {
       undo: () => {
         dirty.current.set = true
-        for (const it of removed) dirty.current.items.add(it.id) // may have been changed just before
+        putBack(removed)
         setState((cur) => {
           const items = new Map(cur.items)
           for (const it of removed) items.set(it.id, it)
           return { set: undone(cur.set, before, after, removed.map((it) => it.id)), items }
         })
       },
-      commit: () => db.deleteItems(ids),
+      commit: () => deleteFiles(ids),
     }
   }, [])
 
@@ -364,12 +379,11 @@ export function useSet(id, onSaveError) {
     const before = s.set
     const clip = s.items.get(clipId)
     const ids = stills.map((it) => it.id)
-    const stilled = (st) => {
-      const next = withStills(st, clipId, ids, groups, keepClip)
-      return keepClip ? next : { ...next, removed: [...(next.removed || []), clipId] }
-    }
+    const out = clip && !keepClip ? [clip] : []
+    const stilled = (st) => withStills(st, clipId, ids, groups, keepClip)
     const after = stilled(before)
     dirty.current.set = true
+    takeOut(out)
     setState((cur) => {
       const items = new Map(cur.items)
       for (const it of stills) items.set(it.id, it)
@@ -379,16 +393,16 @@ export function useSet(id, onSaveError) {
     return {
       undo: () => {
         dirty.current.set = true
-        if (clip && !keepClip) dirty.current.items.add(clipId)
+        putBack(out)
         setState((cur) => {
           const items = new Map(cur.items)
           for (const id of ids) items.delete(id)
-          if (clip && !keepClip) items.set(clipId, clip)
-          return { set: undone(cur.set, before, after, keepClip ? [] : [clipId], ids), items }
+          for (const it of out) items.set(it.id, it)
+          return { set: undone(cur.set, before, after, out.map((it) => it.id), ids), items }
         })
         db.deleteItems(ids)
       },
-      commit: () => (keepClip ? null : db.deleteItems([clipId])),
+      commit: () => (keepClip ? null : deleteFiles([clipId])),
     }
   }, [])
 
