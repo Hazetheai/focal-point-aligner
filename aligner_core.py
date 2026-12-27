@@ -18,7 +18,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional
 
 import cv2
@@ -33,6 +33,7 @@ except ImportError:
 import numpy as np
 
 import file_versions
+import in_place
 import provenance
 import tags as montage_tags
 from data_files import data_file_filter
@@ -62,10 +63,9 @@ DEFAULT_MAX_ZOOM = 3.0  # session/config compatibility; framing uses crop_scale
 UPSCALE_CAP = 2.0       # unused legacy; kept for importers
 THUMB_MAX = 512
 CACHE_DIR_NAME = ".fpa_cache"
-# In-place export renders into this folder inside the media folder before anything is replaced.
-IN_PLACE_STAGING = ".fpa_in_place"
-# In that folder while it holds only renders (nothing replaced yet): the process writing them.
-IN_PLACE_RENDERING = ".rendering"
+# In-place export renders into this folder inside the media folder before anything is replaced (in_place.py).
+IN_PLACE_STAGING = in_place.STAGING
+IN_PLACE_RENDERING = in_place.MARKER
 # Written beside the exports: which original each numbered file came from (Montage reads it).
 EXPORT_RECORD = "fpa_export.json"
 EXPORT_FORMAT = "fpa.export"
@@ -1576,6 +1576,7 @@ class FocalPointAlignerCore:
         # Montage tags (montage.json) live with the media, where Montage reads and writes them,
         # also in a working directory: it is the one file the Aligner writes beside the originals.
         self.sidecar_folder = self.input_folder
+        settled = self._settle_in_place()   # a Work in place run that was stopped
         if self.virtual_media:
             try:  # tags kept in the state folder by v0.5-v0.6 move to the media folder once
                 moved = montage_tags.move_sidecar(self.state_folder, self.input_folder)
@@ -1660,6 +1661,9 @@ class FocalPointAlignerCore:
         self._validate_and_discard_images()
         
         if not self.image_files:
+            staging = self.input_folder / IN_PLACE_STAGING
+            if staging.is_dir() and any(f.suffix.lower() in MEDIA_EXTENSIONS for f in staging.iterdir()):
+                raise in_place.InPlaceStopped(in_place.by_hand(staging))
             raise ValueError(f"No media files found in {self.input_folder}")
         
         self.current_idx = 0
@@ -1704,6 +1708,8 @@ class FocalPointAlignerCore:
             self.ref_w, self.ref_h = w, h
         else:
             self.ref_h, self.ref_w = 1440, 2560
+        if settled:
+            self._note_external_merge(settled["note"], {})
     
     def is_video(self, idx) -> bool:
         if not (0 <= idx < len(self.image_files)):
@@ -4018,29 +4024,89 @@ class FocalPointAlignerCore:
         trash = trash or move_to_trash
         if self.write_refused:   # renaming the files needs a focal_points.json this app may write
             raise RuntimeError(f"Work in place is not possible here: {self.write_refused}.")
+        settled = self._settle_in_place(trash)
+        if settled and settled["report"]:   # that was this export, stopped earlier: not a second one on top
+            self.__init__(self._config)
+            self._note_external_merge(settled["note"], {})
+            return settled["report"]
+        try:
+            montage_tags.check_sidecar(self.sidecar_folder)
+        except montage_tags.SidecarError as e:
+            raise RuntimeError(f"{e}. Nothing was changed: the tags could not follow the new names.") from e
         self.set_alignment_mode(orientation)
         folder = self.input_folder
         staging = folder / IN_PLACE_STAGING
-        rendering = staging / IN_PLACE_RENDERING
-        if rendering.is_file():
-            if rendering.read_text(encoding="utf-8") == str(os.getpid()):
-                raise RuntimeError("An in-place export of this folder is still running.")
-            shutil.rmtree(staging)   # stopped while rendering: the originals were not touched
-        if staging.exists() and any(staging.iterdir()):
-            raise RuntimeError(
-                f"An earlier in-place export did not finish. Its files are in {staging}: "
-                "move them back into the folder, then delete that folder."
-            )
-        staging.mkdir(parents=True, exist_ok=True)
-        rendering.write_text(str(os.getpid()), encoding="utf-8")
-        try:
-            return self._export_in_place_staged(staging, rendering, orientation, progress_callback, trash)
-        except BaseException:
-            if rendering.is_file():
-                shutil.rmtree(staging, ignore_errors=True)
-            raise
+        with in_place.folder_lock(folder) as free:
+            if not free:
+                raise in_place.InPlaceStopped("An in-place export of this folder is still running.")
+            marker = in_place.read_marker(staging)
+            other = in_place.other_computer(marker)
+            if marker is not None and not other:
+                raise in_place.InPlaceStopped(
+                    f"The renders of a stopped export could not be deleted. Delete {staging} and export again: "
+                    "no original was changed.")
+            if other:
+                raise in_place.InPlaceStopped(
+                    f"Work in place was started in this folder on {other}. Nothing was changed. When it is not "
+                    f"running there any more, open the set there once, or delete {staging}.")
+            if staging.exists() and any(staging.iterdir()):
+                raise in_place.InPlaceStopped(in_place.by_hand(staging))
+            staging.mkdir(parents=True, exist_ok=True)
+            (staging / IN_PLACE_RENDERING).write_text(json.dumps(in_place.computer()), encoding="utf-8")
+            try:
+                record = self._render_in_place(staging, orientation, progress_callback)
+                in_place.write_record(staging, record)
+            except BaseException:
+                try:
+                    in_place.throw_away(staging)
+                except OSError as e:
+                    logger.warning(f"Renders left in {staging}: {e}")
+                raise
+            report = self._finish_in_place(staging, record, trash)
+            # Reload: files, dimensions and every index dict come from the new state.
+            self.__init__(self._config)
+        return report
 
-    def _export_in_place_staged(self, staging, rendering, orientation, progress_callback, trash) -> dict:
+    def _settle_in_place(self, trash=None):
+        """Bring a folder whose Work in place run was stopped to a clean state: as before when nothing had
+        been replaced yet, finished otherwise. Returns None when there was nothing to do, else ``{note,
+        report}`` (report None: as before). Raises InPlaceStopped, with nothing changed, when it is another
+        computer's, still running, or not clear; a run of 0.8.1 or older (no record) is left alone."""
+        folder = self.input_folder
+        staging = folder / IN_PLACE_STAGING
+        if not staging.is_dir():
+            return None
+        with in_place.folder_lock(folder) as free:
+            record = in_place.read_record(staging)
+            if record is None:
+                marker = in_place.read_marker(staging)
+                if not free or in_place.other_computer(marker):
+                    return None
+                try:
+                    if marker is None:
+                        staging.rmdir()   # only when empty
+                        return None
+                    in_place.throw_away(staging)
+                except OSError:
+                    return None
+                return {"note": "Work in place was stopped before it changed anything: the set is as it was.",
+                        "report": None}
+            if not free:
+                raise in_place.InPlaceStopped(
+                    "Work in place is still running on this folder in another window. Open the set when it is done.")
+            other = in_place.other_computer(record.get("computer"))
+            if other:
+                raise in_place.InPlaceStopped(
+                    f"Work in place was started in this folder on {other} and is not done, or Dropbox has not "
+                    f"caught up yet. Nothing was changed here. Open the set on {other}: it is finished there.")
+            report = self._finish_in_place(staging, record, trash or move_to_trash)
+        done = f"{report['exported']} replaced, {report['kept']} renamed"
+        failed = f" {len(report['errors'])} could not be replaced and stayed." if report["errors"] else ""
+        return {"note": f"Work in place had been stopped before it was done. It is finished now: {done}.{failed}",
+                "report": report}
+
+    def _render_in_place(self, staging, orientation, progress_callback) -> dict:
+        """Render every item with a focal into ``staging``. Returns the record ``_finish_in_place`` works from."""
         folder = self.input_folder
         total = len(self.image_files)
         names = self.in_place_names(orientation)
@@ -4080,160 +4146,212 @@ class FocalPointAlignerCore:
         # while the original is still there.
         copied = set()
         try:
-            for i, src in enumerate(old_files):
-                if i not in rendered and src.is_symlink():
+            for i, src in enumerate(old_files):   # (or it is on another drive, where moving is not one step)
+                if i not in rendered and (src.is_symlink() or src.stat().st_dev != staging.stat().st_dev):
                     shutil.copy2(src, staging / names[i])
                     copied.add(i)
         except OSError as e:
             raise RuntimeError(f"{old_files[i].name} could not be copied ({e}); nothing was changed.") from e
 
-        # Nothing outside the staging folder has changed yet. Now replace.
-        rendering.unlink()
-        trashed = []
-
-        def discard_file(path: Path) -> bool:
-            if path.is_symlink() or self._is_own_media(path):
-                path.unlink(missing_ok=True)
-                return True
-            try:
-                trash(path)
-                return True
-            except OSError as e:
-                errors.append({"filename": path.name, "error": str(e)})
-                return False
-
-        for i, staged in list(rendered.items()):
-            if staged.is_file() and discard_file(old_files[i]):
-                trashed.append(old_files[i].name)
-            else:  # original stays: drop its render, keep the file (renamed)
-                staged.unlink(missing_ok=True)
-                del rendered[i]
-                stem = Path(names[i]).stem
-                names[i] = f"{stem}{old_files[i].suffix}"
-
-        still_discarded = set()
-        for name in sorted(self.discarded):
-            path = self._discarded_file(name)
-            if path is None:
-                continue
-            if discard_file(path):
-                trashed.append(name)
-            else:
-                still_discarded.add(name)
-
-        # Items kept as they are: move into staging under their new name. One that cannot be moved
-        # (open in another program, gone, name too long) stays where it is; the rest goes on.
-        unmoved = set()
-        for i, src in enumerate(old_files):
-            if i in rendered:
-                continue
-            dest = staging / names[i]
-            try:
-                if i in copied:
-                    src.unlink()
-                elif src.parent == folder:
-                    replace_when_free(src, dest)
-                else:
-                    shutil.move(str(src), str(dest))
-            except OSError as e:
-                errors.append({"filename": src.name, "error": f"Kept under its old name: {e}"})
-                if i not in copied:
-                    unmoved.add(i)
-
-        # Staged files into the folder.
-        final_names = []
-        for i in range(total):
-            if i in unmoved:
-                final_names.append(old_files[i].name)
-                continue
-            staged = staging / names[i]
-            dest = folder / names[i]
-            n = 2
-            while dest.exists() or dest.is_symlink():
-                dest = folder / f"{Path(names[i]).stem}_{n}{Path(names[i]).suffix}"
-                n += 1
-            try:
-                replace_when_free(staged, dest)
-            except OSError as e:
-                errors.append({"filename": names[i], "error": f"Still in {staging}, move it into the folder: {e}"})
-            final_names.append(dest.name)
-        try:
-            staging.rmdir()
-        except OSError:
-            pass
-        for sub in (folder / "discarded" / "invalid", folder / "discarded"):
-            try:
-                sub.rmdir()  # only when empty
-            except OSError:
-                pass
-
-        self._rewrite_state_after_in_place(old_files, final_names, set(rendered), still_discarded)
-        report = {
-            "exported": len(rendered),
-            "kept": total - len(rendered),
-            "trashed": len(trashed),
-            "errors": errors,
-            "folder": str(folder.resolve()),
-            "total": total,
-        }
-        # Reload: files, dimensions and every index dict come from the new state.
-        self.__init__(self._config)
-        return report
-
-    def _rewrite_state_after_in_place(self, old_files, final_names, rendered, still_discarded):
-        """Write focal_points.json for the renamed folder and move tags to the new names."""
+        # Written last by the session: what the finished folder's focal_points.json is made from.
         self.save_focal_points()
         try:
             data = json.loads(read_when_free(self.json_path).decode("utf-8"))
-        except (OSError, ValueError):
+        except ValueError:
             data = {}
-        meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else {}
-        meta["in_place_exported"] = datetime.now().isoformat(timespec="seconds")
-        meta.update(provenance.written_meta())
-        provenance.drop_portable(meta, "source_folder")
-        out = {"_meta": meta}
-        if self.virtual_media:
-            provenance.add_portable(meta, "source_folder", self.input_folder.resolve(), self.state_folder.resolve())
-        for key, value in data.items():  # other tools' top-level keys (DepthSeg's _depthseg_focus)
-            if key.startswith("_") and key not in OWN_TOP_KEYS:
-                out[key] = value
-        for key in ("alignment_mode", "current_idx"):
-            if key in data:
-                out[key] = data[key]
-        originals = {}
-        renames = {}
-        for i, old in enumerate(old_files):
-            new = final_names[i]
-            originals[new] = self.original_name(i)
-            renames[old.name] = new
-            if i not in rendered and isinstance(data.get(old.name), dict):
-                out[new] = data[old.name]  # same pixels: focal data still fits
-        for name in [*still_discarded, *self.foreign_orphans]:
-            if isinstance(data.get(name), dict) and name not in final_names:   # (else another picture's name now)
-                out[name] = data[name]
-        out["order"] = list(final_names)
-        out["original_names"] = originals
-        if still_discarded:
-            out["discarded"] = sorted(still_discarded)
-        out["arrangements"] = {"original": list(final_names)}
-        out["arrangement_active"] = "original"
-        tmp = self.json_path.with_name(f".{self.json_path.name}.tmp{os.getpid()}-inplace")
-        tmp.write_text(json.dumps(out, indent=2), encoding="utf-8")
-        with WRITE_LOCK:
-            replace_when_free(tmp, self.json_path)
-        try:  # duplicates kept from the state folder now live in the media folder
-            own = [old.name for old in old_files if self._is_own_media(old)]
-            montage_tags.move_keys(self.extra_media_folder, self.sidecar_folder, own)
-        except (montage_tags.SidecarError, OSError) as e:
-            logger.warning(f"Duplicate tags not moved into the folder: {e}")
+        at = datetime.now()
+        before = data.get("_meta", {}).get("in_place_exported")
+        if at.isoformat(timespec="seconds") == before:   # (tells the new file from the old one)
+            at += timedelta(seconds=1)
+        items = [{"old": src.name, "own": self._is_own_media(src), "new": names[i], "title": self.original_name(i),
+                  "was": in_place.stamp(src), "focal": i in rendered,
+                  "ready": in_place.stamp(staging / names[i]) if i in rendered or i in copied else None}
+                 for i, src in enumerate(old_files)]
+        gone = [item["old"] for item in items if not item["was"]]
+        if gone:
+            raise RuntimeError(f"{gone[0]} is not in the folder any more. Nothing was changed: open the set again.")
+        discarded = [(name, self._discarded_file(name)) for name in sorted(self.discarded)]
+        return {
+            "version": in_place.VERSION, "computer": in_place.computer(), "at": at.isoformat(timespec="seconds"),
+            "state": str(self.state_folder.resolve()) if self.virtual_media else None,
+            "items": items, "errors": errors, "data": data, "orphans": list(self.foreign_orphans),
+            "discarded": [{"name": name, "own": self._is_own_media(path),
+                           "path": str(path.relative_to(self.extra_media_folder if self._is_own_media(path) else folder)),
+                           "was": in_place.stamp(path)} for name, path in discarded if path],
+        }
+
+    def _finish_in_place(self, staging, record, trash) -> dict:
+        """The second half of ``export_in_place``, from its record alone: also run when a stopped export is
+        opened again, whatever part of it was done. The record goes last."""
+        folder = self.input_folder
+        state = Path(record["state"]) if record["state"] else folder
+        if not state.is_dir():
+            state = self.state_folder
         try:
-            montage_tags.rename_keys(self.sidecar_folder, renames)
-        except montage_tags.SidecarError as e:
-            logger.warning(f"Tags not moved to the new names: {e}")
+            if "final" not in record:
+                self._place_in_place(staging, state / "media" if record["state"] else folder, record, trash)
+                in_place.write_record(staging, record)
+            self._rewrite_state_after_in_place(state, record)
+            shutil.rmtree(state / CACHE_DIR_NAME, ignore_errors=True)
+            for sub in (folder / "discarded" / "invalid", folder / "discarded"):
+                try:
+                    sub.rmdir()  # only when empty
+                except OSError:
+                    pass
+            in_place.close(staging)
+        except (OSError, montage_tags.SidecarError) as e:
+            raise in_place.InPlaceStopped(
+                f"Work in place could not be finished: {e}. No picture is lost. Open the set again to finish it.") from e
+        return {
+            "exported": len(record["rendered"]),
+            "kept": len(record["items"]) - len(record["rendered"]),
+            "trashed": len(record["rendered"]) + len(record["discarded"]) - len(record["still_discarded"]),
+            "errors": record["errors"],
+            "folder": str(folder.resolve()),
+            "total": len(record["items"]),
+        }
+
+    def _place_in_place(self, staging, media, record, trash):
+        """Originals out, renders in. Looks for every file first: with one missing or changed since, nothing is
+        touched. Adds ``final`` (the names in the folder), ``rendered`` and ``still_discarded`` to the record."""
+        folder = self.input_folder
+        items = record["items"]
+        known = [stamp for item in items for stamp in (item["was"], item["ready"]) if stamp]
+        known += [d["was"] for d in record["discarded"]]
+        odd = []
+
+        def kept_name(item):
+            return f"{Path(item['new']).stem}{Path(item['old']).suffix}"
+
+        def source(item):
+            """Where the file was before the run, None when it is not there. (Another item's can be, by now.)"""
+            path = (media if item["own"] else folder) / item.get("path", item["old"])
+            there = in_place.stamp(path)
+            if there and there not in known:
+                odd.append(f"{path.name} has changed")
+            return path if there == item["was"] else None
+
+        ready, kept = {}, {}   # index -> where the new file is / where the file that keeps its pixels is
+        for i, item in enumerate(items):
+            old = source(item)
+            if item["ready"]:
+                new = in_place.find(staging, item["new"], item["ready"]) \
+                    or in_place.find(folder, item["new"], item["ready"])
+                if new:
+                    ready[i] = (new, old)
+                    continue
+            name = kept_name(item)
+            old = old or in_place.find(staging, name, item["was"]) or in_place.find(folder, name, item["was"])
+            if old and (item["focal"] or not item["ready"]):   # (its render went when the Trash refused it)
+                kept[i] = old
+            else:
+                odd.append(f"{item['old']} is missing")
+        out = [(d["name"], source({**d, "old": d["name"]}), d["own"]) for d in record["discarded"]]
+        if odd:
+            more = f" and {len(odd) - 3} more" if len(odd) > 3 else ""
+            raise in_place.InPlaceStopped(
+                f"Work in place was stopped in this folder and the files are not as it left them: "
+                f"{', '.join(odd[:3])}{more}. Nothing was changed now. Put them back (from the Trash) and open the "
+                f"set again. Or move the files in {staging} into the folder and delete that folder.")
+
+        def discard_file(path: Path, own) -> bool:
+            try:
+                if own or path.is_symlink():
+                    path.unlink(missing_ok=True)
+                else:
+                    trash(path)
+                return True
+            except OSError as e:
+                record["errors"].append({"filename": path.name, "error": str(e)})
+                return False
+
+        for i, (new, old) in list(ready.items()):
+            if old and not discard_file(old, items[i]["own"]) and items[i]["focal"]:
+                # The original stays: drop its render, keep the file (renamed).
+                new.unlink(missing_ok=True)
+                del ready[i]
+                kept[i] = old
+        record["still_discarded"] = [name for name, path, own in out if path and not discard_file(path, own)]
+
+        # Items kept as they are: move into staging under their new name. One that cannot be moved
+        # (open in another program, gone, name too long) stays where it is; the rest goes on.
+        for i, old in kept.items():
+            name = kept_name(items[i])
+            if old.parent == staging or old == folder / name:
+                continue
+            try:
+                replace_when_free(old, staging / name)
+                kept[i] = staging / name
+            except OSError as e:
+                record["errors"].append({"filename": old.name, "error": f"Kept under its old name: {e}"})
+
+        # Staged files into the folder.
+        final = []
+        for i in range(len(items)):
+            path = kept[i] if i in kept else ready[i][0]
+            if path.parent == staging:
+                dest, n = folder / path.name, 2
+                while dest.exists() or dest.is_symlink():
+                    dest = folder / f"{path.stem}_{n}{path.suffix}"
+                    n += 1
+                replace_when_free(path, dest)
+                path = dest
+            final.append(path.name)
+        record["final"] = final
+        record["rendered"] = [i for i in ready if items[i]["focal"]]
+
+    def _rewrite_state_after_in_place(self, state, record):
+        """Write focal_points.json for the renamed folder and move tags to the new names. Both can be stopped
+        and run again: the file says which run wrote it (``in_place_exported``), and the tags wait under
+        names of their own until it is written."""
+        json_path = state / "focal_points.json"
+        items, final_names = record["items"], record["final"]
         try:
-            self.cleanup_preview_folders()
-        except OSError:
-            pass
+            now = json.loads(read_when_free(json_path).decode("utf-8"))
+            now = match_names(now, [item["old"] for item in items]) if isinstance(now, dict) else {}
+        except (FileNotFoundError, ValueError):
+            now = {}
+        if file_versions.check("fpa.focal", now)[0] == file_versions.UNKNOWN:
+            raise OSError(f"{json_path} was written by a newer version")
+        meta = now.get("_meta") if isinstance(now.get("_meta"), dict) else {}
+        if meta.get("in_place_exported") != record["at"]:
+            own = [item["old"] for item in items if item["own"]]   # these now live in the media folder
+            montage_tags.park_keys(self.sidecar_folder, state / "media", own,
+                                   {item["old"]: new for item, new in zip(items, final_names)})
+            data = {**record["data"], **now}   # another program may have written since; nothing gets lost
+            meta = {**(record["data"].get("_meta") or {}), **meta}
+            meta["in_place_exported"] = record["at"]
+            meta.update(provenance.written_meta())
+            provenance.drop_portable(meta, "source_folder")
+            out = {"_meta": meta}
+            if record["state"]:
+                provenance.add_portable(meta, "source_folder", self.input_folder.resolve(), state.resolve())
+            for key, value in data.items():  # other tools' top-level keys (DepthSeg's _depthseg_focus)
+                if key.startswith("_") and key not in OWN_TOP_KEYS:
+                    out[key] = value
+            for key in ("alignment_mode", "current_idx"):
+                if key in data:
+                    out[key] = data[key]
+            for i, item in enumerate(items):
+                if i not in record["rendered"] and isinstance(data.get(item["old"]), dict):
+                    out[final_names[i]] = data[item["old"]]  # same pixels: focal data still fits
+            for name in [*record["still_discarded"], *record["orphans"]]:
+                if isinstance(data.get(name), dict) and name not in final_names:   # (else another picture's now)
+                    out[name] = data[name]
+            out["order"] = list(final_names)
+            out["original_names"] = {new: item["title"] for item, new in zip(items, final_names)}
+            if record["still_discarded"]:
+                out["discarded"] = sorted(record["still_discarded"])
+            out["arrangements"] = {"original": list(final_names)}
+            out["arrangement_active"] = "original"
+            tmp = json_path.with_name(f".{json_path.name}.in_place")
+            try:
+                tmp.write_text(json.dumps(out, indent=2), encoding="utf-8")
+                with WRITE_LOCK:
+                    replace_when_free(tmp, json_path)
+            finally:
+                tmp.unlink(missing_ok=True)
+        montage_tags.unpark_keys(self.sidecar_folder)
 
     @staticmethod
     def _emit_export_progress(callback, done, total, name, error=None):

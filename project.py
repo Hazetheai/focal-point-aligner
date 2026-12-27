@@ -33,6 +33,7 @@ from datetime import datetime
 from pathlib import Path
 
 import file_versions
+import in_place
 import provenance
 import tags as montage_tags
 from aligner_core import JSON_VERSION
@@ -657,6 +658,8 @@ class Project:
         data = _read_json(state / "focal_points.json")
         media = {f.name for f in _media_files(source)}
         media |= {f.name for f in _media_files(state / "media")}
+        if not media:   # a stopped Work in place run still has them: the set can be opened, which ends it
+            media = {f.name for f in _media_files(source / in_place.STAGING)}
         data = match_names(data, media)
         discarded = set(data.get("discarded") or [])
         media -= discarded

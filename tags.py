@@ -148,7 +148,7 @@ def _tags_as_lists(data: dict) -> dict:
     return out
 
 
-def write_sidecar(folder, data: dict) -> None:
+def write_sidecar(folder, data: dict, tmp_name: Optional[str] = None) -> None:
     """Write the whole sidecar or nothing (temp file beside it, then a rename), like
     ``library.write_json_atomic(path, data, sort_keys=True)``. ``_meta`` gets ``written_by`` /
     ``written_at`` (this app and now); every other key, also another tool's ``_written_by``, stays."""
@@ -161,7 +161,7 @@ def write_sidecar(folder, data: dict) -> None:
         logger.warning("%s: %s", path, text)
     meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else dict(SIDECAR_META)
     data = {**_tags_as_lists(data), "_meta": {**meta, **provenance.written_meta()}}
-    tmp = path.parent / f".{SIDECAR}.tmp{os.getpid()}"
+    tmp = path.parent / (tmp_name or f".{SIDECAR}.tmp{os.getpid()}")
     try:
         with open(tmp, "w", encoding="utf-8", newline="") as f:
             f.write(json.dumps(data, indent=1, sort_keys=True))
@@ -314,7 +314,7 @@ def check_sidecar(folder) -> None:
         raise SidecarError(f"{sidecar_path(folder)}: {refusal}")
 
 
-def rename_keys(folder, renames: dict) -> bool:
+def rename_keys(folder, renames: dict, tmp_name: Optional[str] = None) -> bool:
     """Move sidecar entries with renamed files (``{old: new}``). When the new name already
     has an entry the two merge (tags united). Returns True when the file changed."""
     if not renames or not sidecar_path(folder).exists():
@@ -330,8 +330,29 @@ def rename_keys(folder, renames: dict) -> bool:
         for old, entry in moved.items():
             assets[renames[old]] = _merge_entry(assets.get(renames[old]), entry)
         if changed:
-            write_sidecar(folder, sc)
+            write_sidecar(folder, sc, tmp_name)
         return changed
+
+
+# Entries of files Work in place is renaming, until focal_points.json has the new names: a run stopped in
+# between can tell a name of before from one of after (0001_a.jpg can be both).
+PARKED = ".fpa_in_place/"
+_PARK_TMP = f".{SIDECAR}.in_place"   # one name: what a stopped run left half written is written again
+
+
+def park_keys(folder, own_folder, own: Iterable[str], renames: dict) -> None:
+    """First half of a rename that can be stopped and run again: ``own`` entries come over from
+    ``own_folder``, then all of ``renames`` wait under ``PARKED`` + their new name. Nothing when they do."""
+    if any(k.startswith(PARKED) for k in read_sidecar(folder).get("assets") or {}):
+        return
+    move_keys(own_folder, folder, own, _PARK_TMP)
+    rename_keys(folder, {old: PARKED + new for old, new in renames.items() if old != new}, _PARK_TMP)
+
+
+def unpark_keys(folder) -> None:
+    """Second half: the waiting entries get their new names (merged with one that is there)."""
+    rename_keys(folder, {k: k[len(PARKED):] for k in read_sidecar(folder).get("assets") or {}
+                         if k.startswith(PARKED)}, _PARK_TMP)
 
 
 def copy_key(folder, src: str, dst: str, dst_folder=None) -> bool:
@@ -422,7 +443,7 @@ def _merge_entry(existing, moved):
     return moved
 
 
-def move_keys(src_folder, dst_folder, names: Iterable[str]) -> list:
+def move_keys(src_folder, dst_folder, names: Iterable[str], tmp_name: Optional[str] = None) -> list:
     """Move the entries of ``names`` from ``src_folder``'s sidecar into ``dst_folder``'s (the
     files moved, or their entries were written to the wrong folder). An entry already in the
     destination merges (tags united). The source file is removed when nothing is left in it.
@@ -445,13 +466,13 @@ def move_keys(src_folder, dst_folder, names: Iterable[str]) -> list:
         for n in moving:
             dst_assets[n] = _merge_entry(dst_assets.get(n), src_assets.pop(n))
         dst["assets"] = dst_assets
-        write_sidecar(dst_folder, dst)
+        write_sidecar(dst_folder, dst, tmp_name)
         src["assets"] = src_assets
         rest = {k: v for k, v in src.items() if k not in ("_meta", "assets")}
         if not src_assets and not rest:
             sidecar_path(src_folder).unlink()
         else:
-            write_sidecar(src_folder, src)
+            write_sidecar(src_folder, src, tmp_name)
         return moving
 
 

@@ -71,7 +71,7 @@ WAITS = (0.02, 0.05, 0.1, 0.2, 0.4)
 WRITE_LOCK = threading.RLock()
 
 
-def _when_free(action):
+def when_free(action):
     for wait in WAITS:
         try:
             return action()
@@ -85,12 +85,12 @@ def read_when_free(path) -> bytes:
     def read():
         with open(path, "rb") as f:
             return f.read()
-    return _when_free(read)
+    return when_free(read)
 
 
 def replace_when_free(src, dest) -> None:
     """``os.replace``, trying again for a moment while ``dest`` is open elsewhere; then the OSError."""
-    _when_free(lambda: os.replace(src, dest))
+    when_free(lambda: os.replace(src, dest))
 
 
 def same_name(name) -> str:

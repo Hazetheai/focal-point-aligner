@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 import file_versions
+import in_place
 import tags as montage_tags
 from focal_merge import read_when_free, replace_when_free, WRITE_LOCK
 from import_download import FORMAT_EXTENSIONS, extension_matches, sniff_image_format
@@ -24,14 +25,15 @@ MEDIA_EXTENSIONS = IMAGE_EXTENSIONS | VIDEO_EXTENSIONS
 logger = logging.getLogger(__name__)
 
 def _contains_media(path: Path) -> bool:
-    """True when the folder holds at least one image or video file."""
+    """True when the folder holds at least one image or video file (also when a stopped Work in place
+    run still has them all in its own folder: opening the set brings them back)."""
     if not path.is_dir():
         return False
     try:
         return any(
             f.is_file() and f.suffix.lower() in MEDIA_EXTENSIONS
             for f in path.iterdir()
-        )
+        ) or (path.name != in_place.STAGING and _contains_media(path / in_place.STAGING))
     except OSError:
         return False
 
@@ -362,6 +364,9 @@ def fix_media_extensions(folder, dry_run=False) -> dict:
               "sidecar_updated": False, "dry_run": bool(dry_run)}
     if not folder.is_dir():
         report["error"] = f"Not a directory: {folder}"
+        return report
+    if (folder / in_place.STAGING / in_place.RECORD).exists():
+        report["error"] = "Work in place is not finished in this folder; nothing renamed (open the set first)"
         return report
     try:
         montage_tags.check_sidecar(folder)

@@ -75,6 +75,7 @@ $PyFiles = @(
   "montage_link.py",
   "provenance.py",
   "focal_merge.py",
+  "in_place.py",
   "file_versions.py",
   "interop_registry.py",
   "import_download.py",

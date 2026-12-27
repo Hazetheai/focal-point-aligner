@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -294,3 +297,292 @@ def test_a_missing_files_focal_point_does_not_land_on_a_new_picture(tmp_path, fa
     core.export_in_place()
     assert [f.name for f in core.image_files] == ["0000_a.jpg"] and core.focal_points == {}
     assert json.loads((folder / "focal_points.json").read_text())["gone.jpg"]["focal_x"] == 3
+
+
+# ---------------------------------------------------------------- stopped halfway
+
+_RUN = """
+import os, sys, pathlib
+sys.path.insert(0, sys.argv[1])
+import aligner_core
+base, stop, n = pathlib.Path(sys.argv[2]), int(sys.argv[3]), 0
+aligner_core.move_to_trash = lambda p: os.rename(p, base / "Trash" / pathlib.Path(p).name)
+from project import Project
+core = aligner_core.FocalPointAlignerCore(Project(base / "work").core_config("archive", 40, 30))
+def count(event, args):
+    global n
+    if event in ("os.rename", "os.remove", "os.rmdir", "os.mkdir", "shutil.copyfile") or (
+            event == "open" and args[1] and set(str(args[1])) & set("wax+")):
+        n += 1
+        if n == stop:
+            os._exit(9)     # nothing is tidied up, as with kill -9
+sys.addaudithook(count)
+core.export_in_place()
+print(n)
+"""
+
+
+def _run(base, stop):
+    return subprocess.run([sys.executable, "-B", "-c", _RUN, str(Path(aligner_core.__file__).parent), str(base), str(stop)],
+                          capture_output=True, text=True)
+
+
+def _tree(base):
+    """Every file under ``base`` with its content; JSON without times. Not the cache, nor a save's temp file."""
+    def clean(x):
+        if isinstance(x, dict):
+            return {k: clean(v) for k, v in x.items() if k not in ("written_at", "in_place_exported", "timestamp", "added", "path")
+                    and not k.startswith("source_folder")}
+        return [clean(v) for v in x] if isinstance(x, list) else x
+    out = {}
+    for f in base.rglob("*"):
+        if ".fpa_cache" in f.parts or f.name.startswith(".focal_points.json.tmp") or f.is_dir() and not f.is_symlink():
+            continue
+        out[f.relative_to(base).as_posix()] = "link" if f.is_symlink() else \
+            json.dumps(clean(json.loads(f.read_text(encoding="utf-8")))) if f.suffix == ".json" else f.read_bytes()
+    return out
+
+
+def _stopped_set(base, second):
+    """a.jpg and a.png (both become ``…_a``), a duplicate, a discarded one, tags, a hold, DepthSeg's keys."""
+    folder = base / "archive"
+    for i, name in enumerate(("a.jpg", "a.png", "b.jpg", "c.jpg", "d.jpg")):
+        folder.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (80, 60 + i), (40 * i, 80, 120)).save(folder / name)
+    (base / "Trash").mkdir()
+    proj = Project(base / "work")
+    proj.add_sources([folder])
+    proj.set_mode("in_place")
+
+    def open_set():
+        return FocalPointAlignerCore(proj.core_config("archive", 40, 30))
+
+    core = open_set()
+    core.navigate_to(1)
+    assert core.duplicate_current()[0]
+    index = {f.name: i for i, f in enumerate(core.image_files)}
+    core.focal_points = {index["a.jpg"]: (20, 20), index["b.jpg"]: (50, 30)}
+    core.set_hold(index["c.jpg"], 30)
+    core.navigate_to(index["d.jpg"])
+    core.discard_current()
+    core.save_focal_points()
+    data = json.loads(core.json_path.read_text())
+    core.json_path.write_text(json.dumps({**data, "_depthseg_focus": {"x": 1}}))
+    core = open_set()
+    for f in core.image_files:
+        montage_tags.edit_tags(core.tag_folder(f), [f.name], add=["was_" + f.name.replace(".", "_")])
+    core.set_alignment_mode("landscape")
+    core.save_focal_points()
+    if second:      # 0000_a.jpg and 0001_a.png become 0001_a.jpg and 0000_a.jpg
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(aligner_core, "move_to_trash", lambda p: Path(p).unlink())
+            core.export_in_place()
+        assert core.apply_arrange_order([1, 0, 2, 3, 4])
+        core.focal_points = {0: (12, 11), 3: (20, 15)}
+        core.save_focal_points()
+    return folder, open_set
+
+
+@pytest.mark.parametrize("second", [False, True])
+def test_a_stopped_run_is_finished_or_undone_when_the_set_is_opened(tmp_path, second):
+    """Killed before one of its file operations: opened again, the set is byte for byte what it was, or what it
+    is after a run that was not stopped."""
+    def fresh(n):
+        base = tmp_path / str(n)
+        _, open_set = _stopped_set(base, second)
+        return base, open_set
+
+    base, open_set = fresh(0)
+    before = _tree(base)
+    done = _run(base, 0)
+    assert done.returncode == 0, done.stderr
+    total, after = int(done.stdout), _tree(base)
+    originals = {v for k, v in before.items() if k.startswith("archive/") and not k.endswith(".json")}
+
+    def check(made):
+        stop, (base, open_set) = made
+        assert _run(base, stop).returncode == 9
+        assert originals <= set(_tree(base).values()), stop
+        return stop, base, open_set
+
+    sets = [(stop, fresh(stop)) for stop in range(1 + second, total + 1, 3)]
+    with ThreadPoolExecutor(8) as pool:
+        stopped = list(pool.map(check, sets))
+    ends = []
+    with pytest.MonkeyPatch.context() as m:
+        for stop, base, open_set in stopped:
+            m.setattr(aligner_core, "move_to_trash", lambda p: Path(p).rename(base / "Trash" / Path(p).name))
+            core = open_set()
+            tree = _tree(base)
+            assert tree in (before, after), stop
+            ends.append(tree == after)
+            assert not (base / "archive" / IN_PLACE_STAGING).exists()
+            assert [f.name for f in core.image_files] == json.loads(core.json_path.read_text())["order"] or tree == before
+    assert ends == sorted(ends) and not ends[0] and ends[-1]    # undone up to a point, finished from there
+
+
+@pytest.fixture
+def halfway(tmp_path, fake_trash, monkeypatch):
+    """``stop(n)``: a set of four (focal points on img0 and img1) stopped at the nth original going to the Trash."""
+    folder = tmp_path / "set"
+    for i in range(4):
+        _img(folder / f"img{i}.jpg", color=(40 * i, 80, 120))
+    config = {"input_folder": str(folder), "target_width": 40, "target_height": 30, "export_mode": "in_place"}
+    core = FocalPointAlignerCore(config)
+    core.focal_points = {0: (20, 20), 1: (50, 30)}
+    core.save_focal_points()
+    trash = aligner_core.move_to_trash
+
+    def stop(n):
+        left = [n]
+
+        def stopping(path):
+            left[0] -= 1
+            if left[0] == 0:
+                raise KeyboardInterrupt
+            trash(path)
+        with pytest.raises(KeyboardInterrupt):
+            core.export_in_place(trash=stopping)
+        return folder, config, core
+    return stop
+
+
+DONE = ["0000_img0.jpg", "0001_img1.jpg", "0002_img2.jpg", "0003_img3.jpg"]
+
+
+def _all_files(folder):
+    return {str(f.relative_to(folder)): (f.read_bytes(), f.stat().st_mtime_ns) for f in folder.rglob("*") if f.is_file()}
+
+
+def test_work_in_place_again_finishes_the_stopped_run_once(halfway, fake_trash):
+    folder, config, core = halfway(2)
+    report = core.export_in_place()
+    assert (report["exported"], report["kept"], report["trashed"]) == (2, 2, 2)
+    assert _media(folder) == DONE and core.focal_points == {}
+    assert sorted(f.name for f in fake_trash.iterdir()) == ["img0.jpg", "img1.jpg"]
+    assert "finished now" in core.session_snapshot()["external_merge"]["text"]
+
+
+def test_files_moved_back_by_hand_and_new_ones_are_fine(halfway, fake_trash):
+    """What the old message asked for (the folder itself was left), and a picture that Dropbox brought."""
+    folder, config, _ = halfway(2)
+    for f in (folder / IN_PLACE_STAGING).glob("*.jpg"):
+        f.rename(folder / f.name)
+    _img(folder / "new.jpg")
+    core = FocalPointAlignerCore(config)
+    assert [f.name for f in core.image_files] == [*DONE, "new.jpg"] and core.focal_points == {}
+    assert sorted(f.name for f in fake_trash.iterdir()) == ["img0.jpg", "img1.jpg"]
+
+
+@pytest.mark.parametrize("what", ["changed", "missing", "record"])
+def test_nothing_is_touched_when_the_state_is_not_clear(halfway, what):
+    folder, config, core = halfway(2)
+    if what == "changed":
+        _img(folder / "img1.jpg", color=(1, 2, 3))
+    elif what == "missing":
+        (folder / "img3.jpg").unlink()
+    else:
+        (folder / IN_PLACE_STAGING / ".run.json").write_text("{", encoding="utf-8")
+    before = _all_files(folder)
+    for again in (lambda: FocalPointAlignerCore(config), core.export_in_place):
+        with pytest.raises(ValueError, match={"changed": "img1.jpg has changed", "missing": "img3.jpg is missing",
+                                              "record": "did not finish"}[what]):
+            again()
+    assert _all_files(folder) == before
+
+
+def test_a_run_of_another_window_or_computer_is_left_alone(halfway, monkeypatch):
+    import in_place
+    folder, config, core = halfway(1)
+    before = _all_files(folder)
+    with in_place.folder_lock(folder) as free:     # the process number says nothing: only a living run holds this
+        assert free
+        with pytest.raises(ValueError, match="still running"):
+            FocalPointAlignerCore(config)
+    with monkeypatch.context() as m:
+        m.setattr(in_place, "computer", lambda: {"name": "PC", "id": "1"})
+        for again in (lambda: FocalPointAlignerCore(config), core.export_in_place):
+            with pytest.raises(ValueError, match="Open the set on"):
+                again()
+    assert _all_files(folder) == before
+    assert [f.name for f in FocalPointAlignerCore(config).image_files] == DONE
+
+
+def test_renders_of_another_computer_are_left_alone(archive, fake_trash):
+    proj, folder = archive
+    staging = folder / IN_PLACE_STAGING
+    _img(staging / "0000_img0.jpg")
+    (staging / aligner_core.IN_PLACE_RENDERING).write_text('{"name": "elsewhere", "id": "1"}', encoding="utf-8")
+    core = FocalPointAlignerCore(proj.core_config("archive", 40, 30))      # nothing has changed: it can be opened
+    with pytest.raises(RuntimeError, match="on elsewhere"):
+        core.export_in_place()
+    assert _media(staging) == ["0000_img0.jpg"] and len(_media(folder)) == 4
+
+
+def test_a_full_disk_leaves_the_run_to_be_finished_later(halfway, monkeypatch):
+    folder, config, core = halfway(1)
+    real = Path.write_text
+
+    def full(self, *a, **k):
+        if "focal_points" in self.name:
+            raise OSError(28, "No space left on device")
+        return real(self, *a, **k)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "write_text", full)
+        with pytest.raises(ValueError, match="No space left"):
+            FocalPointAlignerCore(config)
+    core = FocalPointAlignerCore(config)
+    assert [f.name for f in core.image_files] == DONE and core.focal_points == {}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="folders have no read-only mode there")
+def test_a_read_only_folder_stays_as_it_is(halfway):
+    folder, config, _ = halfway(2)
+    before = _all_files(folder)
+    for d in (folder, folder / IN_PLACE_STAGING):
+        d.chmod(0o555)
+    try:
+        with pytest.raises(ValueError, match="could not be finished"):
+            FocalPointAlignerCore(config)
+    finally:
+        for d in (folder, folder / IN_PLACE_STAGING):
+            d.chmod(0o755)
+    assert _all_files(folder) == before
+
+
+def test_a_set_stopped_by_an_older_version_says_what_to_do(tmp_path):
+    """0.8.1 left no record. With every file in its folder the set could not be opened: "No media files found"."""
+    folder = tmp_path / "work" / "set"
+    _img(folder / IN_PLACE_STAGING / "0000_a.jpg")
+    proj = Project(tmp_path / "work")
+    assert [(s["name"], s["media_count"]) for s in proj.list_sets()] == [("set", 1)]
+    with pytest.raises(ValueError, match="move them back into the folder"):
+        FocalPointAlignerCore(proj.core_config("set", 40, 30))
+    assert _media(folder / IN_PLACE_STAGING) == ["0000_a.jpg"]
+
+
+def test_tags_that_cannot_be_read_stop_the_run_before_it_starts(archive, fake_trash):
+    proj, folder = archive
+    (folder / "montage.json").write_text("{", encoding="utf-8")
+    core = FocalPointAlignerCore(proj.core_config("archive", 40, 30))
+    with pytest.raises(RuntimeError, match="Nothing was changed"):
+        core.export_in_place()
+    assert _media(folder) == ["img0.jpg", "img1.jpg", "img2.jpg", "img3.jpg"]
+
+
+def test_renders_that_cannot_be_deleted_are_not_called_pictures(archive, fake_trash, monkeypatch):
+    """Open in another program (Windows): the old message would have had them moved into the folder."""
+    import in_place
+    proj, folder = archive
+    staging = folder / IN_PLACE_STAGING
+    _img(staging / "0000_img0.jpg")
+    (staging / aligner_core.IN_PLACE_RENDERING).write_text("{}", encoding="utf-8")
+
+    def locked(_):
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(in_place, "throw_away", locked)
+    core = FocalPointAlignerCore(proj.core_config("archive", 40, 30))
+    with pytest.raises(RuntimeError, match="no original was changed"):
+        core.export_in_place()
