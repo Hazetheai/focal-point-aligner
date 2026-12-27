@@ -122,6 +122,34 @@ const scenarios = {
     await p.until(`/portrait/.test(document.querySelector('.header-meta .status').textContent)`, 'portrait')
     assert.ok(byName(await saved('one'), 'a1.jpg').focal)
   },
+
+  // ---- keys faster than the server answers
+  async fast_preview({ p, open, at, tab }) {
+    await setFocals('one', [[0, 200, 200], [1, 200, 200], [2, 200, 200]])
+    await open('one')
+    await tab('Preview')
+    await pan(p)
+    await p.net({ slow: 150 })
+    await p.keys('Enter', 'ArrowRight', 'Enter', 'ArrowRight')
+    await at('a3.jpg')
+    const f = focals(await saved('one'))
+    assert.notEqual(f['a1.jpg'][0], 200)
+    assert.deepEqual([f['a2.jpg'][0], f['a3.jpg'][0]], [200, 200])
+  },
+
+  // ---- the next picture takes the discarded one's place
+  async discard_in_preview({ p, open, at, tab }) {
+    await setFocals('one', [[0, 300, 200], [1, 300, 200], [2, 300, 200]])
+    await open('one')
+    await tab('Preview')
+    await pan(p)
+    await p.keys('x')
+    await at('a2.jpg')
+    await sleep(300)
+    await p.keys('ArrowRight')
+    await at('a3.jpg')
+    assert.equal(byName(await saved('one'), 'a2.jpg').focal[0], 300, "the discarded picture's pan was saved to the next one")
+  },
 }
 
 await main(scenarios, setup)

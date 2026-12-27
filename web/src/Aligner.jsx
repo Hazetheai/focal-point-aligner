@@ -4642,6 +4642,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
 
       {tab === 'preview' && img && (
         <PreviewStage
+          key={`${session.input_folder}/${img.filename}`} // a draft belongs to one picture, not to a position
           session={session}
           onCommit={commitPreview}
           onSession={(next) => setSession(next)}
