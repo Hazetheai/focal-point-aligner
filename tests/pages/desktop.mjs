@@ -159,6 +159,50 @@ export const scenarios = {
       assert.deepEqual(focals(await call('/session')), Object.fromEntries((await call('/session')).images.map((im) => [im.filename, null])), `closing saved the edit to ${what}`)
     }
   },
+  /** The desktop app asks for this before it stops the engine: once it is answered, everything is saved. */
+  async close_app({ p, call, open, tab, setFocals, pan, setHold }) {
+    await setFocals('one', [[0, 200, 200]])
+    await open('one')
+    await tab('Preview')
+    await pan() // a draft until Enter
+    await setHold() // saved a quarter of a second later by itself
+    await p.net({ slow: 200 })
+    await p.js('window.fpaBeforeClosing()')
+    const first = byName(await call('/session'), 'a1.jpg')
+    assert.notEqual(first.focal[0], 200, 'the framing changed before closing was lost')
+    assert.ok(first.hold_frames, 'the length set before closing was lost')
+  },
+  /** Enter just before closing: both of its steps are done, saving and going to the next picture. */
+  async close_app_after_enter({ p, call, open }) {
+    await open('one')
+    await p.mouse(STAGE, [0.4, 0.4])
+    await p.net({ slow: 200 })
+    await p.keys('Enter')
+    await p.js('window.fpaBeforeClosing()')
+    const now = await call('/session')
+    assert.ok(byName(now, 'a1.jpg').focal)
+    assert.equal(now.images[now.current_idx].filename, 'a2.jpg', 'Enter had only half happened')
+  },
+  /** Closing while X is on its way: the edit it drops is not saved. */
+  async close_app_while_dropping({ p, call, open }) {
+    await open('one')
+    await p.mouse(STAGE, [0.4, 0.4])
+    await p.net({ late: 600 }) // done in the engine, the answer still to come
+    await p.keys('x')
+    await p.until('window.__net.answered', 'the engine to do it')
+    await p.js('window.fpaBeforeClosing()')
+    const now = await call('/session')
+    assert.ok(!byName(now, 'a1.jpg'))
+    assert.deepEqual(Object.values(focals(now)), [null, null, null, null], 'the edit was saved to the next picture')
+  },
+  /** An engine that is gone, or nothing to save: the answer comes at once. */
+  async close_app_nothing_to_wait_for({ p, open }) {
+    await p.js('window.fpaBeforeClosing()')
+    await open('one')
+    await p.mouse(STAGE, [0.4, 0.4])
+    await p.net({ fail: '/' })
+    await p.js('window.fpaBeforeClosing()')
+  },
   /** Only looking, on every tab and through a clip's keyframes, writes nothing. */
   async only_looked({ p, open, at, tab, setFocals, pick }) {
     await setFocals('film', [[0, 160, 90, 0], [0, 100, 60, 15], [0, 200, 90, 29]])

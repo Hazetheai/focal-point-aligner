@@ -173,3 +173,9 @@ def test_page(results, kind, name):
     result = results.get((kind, name))
     assert result, f"not run: {results['log']}"
     assert not result["error"], result["error"]
+
+
+def test_the_desktop_app_calls_the_page_by_its_name():
+    """The app's window (src-tauri/src/lib.rs) asks the page to save before it closes; a name that does not match would only lose the save."""
+    asked = re.search(r"window\.(\w+)\?\.\(\)", (ROOT / "src-tauri/src/lib.rs").read_text(encoding="utf-8")).group(1)
+    assert f"window.{asked} = " in (WEB / "src/api.js").read_text(encoding="utf-8")

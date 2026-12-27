@@ -1,8 +1,9 @@
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,15 @@ use tauri::{Emitter, Manager};
 
 const API_PORT: u16 = 8765;
 
+/// How long the page gets to save its last change; the app closes then, saved or not.
+const LAST_SAVE_WAIT: Duration = Duration::from_millis(1500);
+
+/// The page has been asked for its last change: once per run.
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+/// Where the page says that it is saved (None: nothing to wait for).
+static DOOR: Mutex<Option<TcpListener>> = Mutex::new(None);
+
 struct ApiChild(Mutex<Option<Child>>);
 
 impl ApiChild {
@@ -18,7 +28,11 @@ impl ApiChild {
         if let Ok(mut guard) = self.0.lock() {
             if let Some(mut child) = guard.take() {
                 let _ = child.kill();
-                let _ = child.wait();
+                // Gone at once, unless it is stuck on a drive that does not answer: don't wait for that.
+                let deadline = Instant::now() + Duration::from_secs(1);
+                while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
             }
         }
     }
@@ -27,6 +41,53 @@ impl ApiChild {
 impl Drop for ApiChild {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+/// Ask the page to save its last change (`fpaBeforeClosing`, web/src/api.js). When the engine has
+/// it, the page knocks on a port opened here. A port and not a Tauri event: on macOS the main
+/// thread, which events need, stands still while the app quits. False when it was asked before.
+fn ask_page_to_save(app: &tauri::AppHandle) -> bool {
+    if ASKED.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    let ask = || {
+        let door = TcpListener::bind(("127.0.0.1", 0)).ok()?;
+        door.set_nonblocking(true).ok()?;
+        let port = door.local_addr().ok()?.port();
+        app.get_webview_window("main")?
+            .eval(format!(
+                "Promise.resolve(window.fpaBeforeClosing?.()).catch(() => {{}})\
+                 .then(() => fetch('http://127.0.0.1:{port}/', {{ mode: 'no-cors' }})).catch(() => {{}})"
+            ))
+            .ok()?;
+        Some(door)
+    };
+    if let Ok(mut door) = DOOR.lock() {
+        *door = ask();
+    }
+    true
+}
+
+/// Returns when the page has saved, or after LAST_SAVE_WAIT. Quitting again meanwhile (the close
+/// button, then Cmd+Q) waits here as well, for the rest of that time.
+fn wait_for_page() {
+    let Ok(mut door) = DOOR.lock() else { return };
+    let Some(door) = door.take() else { return };
+    let deadline = Instant::now() + LAST_SAVE_WAIT;
+    while door.accept().is_err() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Close the app once the page has saved. The window stays until then: the page lives in it.
+fn save_and_exit(app: &tauri::AppHandle) {
+    if ask_page_to_save(app) {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            wait_for_page();
+            app.exit(0);
+        });
     }
 }
 
@@ -322,6 +383,15 @@ fn install_help_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
         menu.append(&help)?;
     }
 
+    // File > Exit on Windows ends the app on the spot; this one closes it as the window's button does.
+    #[cfg(not(target_os = "macos"))]
+    if let Some(MenuItemKind::Submenu(file)) = menu.items()?.first() {
+        if let Some(exit) = file.items()?.last() {
+            file.remove(exit)?;
+        }
+        file.append(&MenuItem::with_id(app, "exit", "&Exit", true, None::<&str>)?)?;
+    }
+
     app.set_menu(menu)?;
     Ok(())
 }
@@ -348,8 +418,17 @@ pub fn run() {
             }
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                save_and_exit(window.app_handle());
+            }
+        })
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
+            if id == "exit" {
+                save_and_exit(app);
+            }
             let page = match id {
                 "help-guide" => Some("README.md"),
                 "help-keyboard" => Some("keyboard.md"),
@@ -364,11 +443,48 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            // Managed state is not dropped when the app quits, so stop the engine here.
+            // Managed state is not dropped when the app quits, so stop the engine here. Cmd+Q, the
+            // Dock's Quit and logging out come straight here, with the window still there.
             if let tauri::RunEvent::Exit = event {
+                ask_page_to_save(app);
+                wait_for_page();
                 if let Some(api) = app.try_state::<ApiChild>() {
                     api.stop();
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_waits_for_the_page_but_not_for_long() {
+        let open_door = || {
+            let door = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            door.set_nonblocking(true).unwrap();
+            let addr = door.local_addr().unwrap();
+            *DOOR.lock().unwrap() = Some(door);
+            addr
+        };
+        let timed = || {
+            let start = Instant::now();
+            wait_for_page();
+            start.elapsed()
+        };
+        assert!(timed() < Duration::from_millis(500)); // nobody was asked
+
+        let addr = open_door();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            TcpStream::connect(addr).unwrap();
+        });
+        let took = timed();
+        assert!(took >= Duration::from_millis(250) && took < LAST_SAVE_WAIT);
+
+        open_door(); // a page or an engine that hangs
+        let took = timed();
+        assert!(took >= LAST_SAVE_WAIT && took < LAST_SAVE_WAIT + Duration::from_secs(1));
+    }
 }
