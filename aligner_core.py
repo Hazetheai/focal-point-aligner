@@ -3863,7 +3863,7 @@ class FocalPointAlignerCore:
         path = Path(output_folder) / EXPORT_RECORD
         tmp = path.with_name(f".{EXPORT_RECORD}.tmp{os.getpid()}")
         tmp.write_text(json.dumps(record, indent=1), encoding="utf-8")
-        tmp.replace(path)
+        replace_when_free(tmp, path)
         return path
 
     def has_export(self) -> bool:

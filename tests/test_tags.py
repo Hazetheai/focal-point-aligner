@@ -311,3 +311,24 @@ def test_rename_onto_each_others_names_keeps_tags_apart(tmp_path):
     assert montage_tags.rename_keys(folder, {"0000_a.jpg": "0001_a.jpg", "0001_a.jpg": "0000_a.jpg"})
     assert montage_tags.folder_tags(folder, ["0000_a.jpg", "0001_a.jpg"])["files"] == {
         "0000_a.jpg": ["two"], "0001_a.jpg": ["one"]}
+
+
+def test_a_file_another_program_is_reading_is_written_a_moment_later(tmp_path, monkeypatch):
+    """Windows refuses to replace a file while Montage reads it: the tag was not saved, and an
+    export was reported as failed after all its files had been written."""
+    _imgs(tmp_path / "set", 1)
+    core = FocalPointAlignerCore({"input_folder": str(tmp_path / "set"), "output_folder": str(tmp_path / "out"),
+                                  "target_width": 8, "target_height": 8})
+    core.focal_points[0] = (2, 2)
+    real, refused = os.replace, set()
+
+    def busy(src, dst):
+        if Path(dst).name in ("montage.json", "fpa_export.json") and str(dst) not in refused:
+            refused.add(str(dst))
+            raise PermissionError(13, "Access is denied")
+        return real(src, dst)
+
+    monkeypatch.setattr(os, "replace", busy)      # Path.replace uses it too
+    montage_tags.write_sidecar(tmp_path / "set", {"assets": {"a.jpg": {"tags": ["x"]}}})
+    assert core.export_aligned(core.output_folder) == 1
+    assert len(refused) == 2 and (tmp_path / "out" / "fpa_export.json").is_file()

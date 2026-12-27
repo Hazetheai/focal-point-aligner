@@ -43,6 +43,7 @@ from typing import Iterable, Optional
 import file_versions
 import montage_home
 import provenance
+from focal_merge import replace_when_free
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +165,7 @@ def write_sidecar(folder, data: dict) -> None:
     try:
         with open(tmp, "w", encoding="utf-8", newline="") as f:
             f.write(json.dumps(data, indent=1, sort_keys=True))
-        os.replace(tmp, path)
+        replace_when_free(tmp, path)
     finally:
         if tmp.exists():
             tmp.unlink()
