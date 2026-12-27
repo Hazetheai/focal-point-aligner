@@ -1,0 +1,127 @@
+// The desktop page, driven in a browser: node desktop.mjs <scenario> <web url> <api url>
+// (tests/test_pages.py starts both on made-up pictures and runs one scenario at a time).
+import assert from 'node:assert/strict'
+import { main, openBrowser, sleep } from './driver.mjs'
+
+const [, , , WEB, API] = process.argv
+
+const call = async (path, body, method = body ? 'POST' : 'GET') => {
+  const res = await fetch(`${API}${path}`, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })
+  assert.ok(res.ok, `${path}: ${res.status} ${await res.clone().text()}`)
+  return res.json()
+}
+/** The saved state of a set, read through a fresh session (as after closing and coming back). */
+const saved = async (name) => {
+  const { session } = await call('/workdir/open-set', { name })
+  return session
+}
+const focals = (s) => Object.fromEntries(s.images.map((im) => [im.filename, im.focal]))
+const byName = (s, name) => s.images.find((im) => im.filename === name)
+
+async function setup() {
+  const p = await openBrowser()
+  await p.go(WEB)
+  await p.has('.set-row')
+  const open = async (name) => {
+    await p.click(`.set-open[title="Open ${name}"]`)
+    await p.has('.tabs')
+    await p.until('document.querySelector(".stage-photo img")?.complete', 'the picture')
+  }
+  const title = () => p.text('.header-meta h2')
+  const at = (name) => p.until(`document.querySelector('.header-meta h2')?.textContent === ${JSON.stringify(name)}`, `${name}`)
+  const tab = async (label) => { await p.js(`[...document.querySelectorAll('.tabs button')].find((b) => b.textContent === ${JSON.stringify(label)}).click()`); await p.until(`[...document.querySelectorAll('.tabs button')].find((b) => b.textContent === ${JSON.stringify(label)}).getAttribute('aria-selected') === 'true'`, label) }
+  return { p, open, at, tab, title }
+}
+export const STAGE = '.stage-overlay'
+
+/** Preview: pan the picture (a draft until Enter). */
+const pan = async (p) => {
+  await p.has('.preview-frame.interactive:not(.is-loading)')
+  await sleep(200)
+  await p.mouse('.preview-base', [0.5, 0.5], [0.35, 0.5])
+}
+const setFocals = async (name, list) => {
+  await call('/workdir/open-set', { name })
+  for (const [index, x, y, frame] of list) await call('/focal', { index, x, y, ...(frame != null && { keyframe_frame: frame }) })
+  await call('/navigate', { index: 0 })
+}
+const names = (s) => s.images.map((im) => im.filename)
+
+const scenarios = {
+  // ---- leaving with an edit not saved yet
+  async leave_original({ p, open }) {
+    await open('one')
+    await p.mouse(STAGE, [0.4, 0.4])
+    await p.keys('Escape')
+    await p.has('.set-row')
+    assert.ok(byName(await saved('one'), 'a1.jpg').focal, 'the focal point placed before Esc was lost')
+  },
+  async leave_preview({ p, open, tab }) {
+    await setFocals('one', [[0, 200, 200]])
+    await open('one')
+    await tab('Preview')
+    await pan(p)
+    await p.click('[data-tour="done"]')
+    await p.has('.set-row')
+    assert.notEqual(byName(await saved('one'), 'a1.jpg').focal[0], 200, 'the framing changed before Done was lost')
+  },
+  async leave_save_fails({ p, open }) {
+    await open('one')
+    await p.mouse(STAGE, [0.4, 0.4])
+    await p.net({ fail: '/focal' })
+    await p.keys('Escape')
+    await p.has('.toast')
+    assert.ok(await p.js('!!document.querySelector(".tabs")'), 'left the set although the focal point could not be saved')
+    await p.net({ fail: '' })
+    await p.keys('Escape')
+    await p.has('.set-row')
+    assert.ok(byName(await saved('one'), 'a1.jpg').focal)
+  },
+  async leave_save_keeps_failing({ p, open }) {
+    await open('one')
+    await p.mouse(STAGE, [0.4, 0.4])
+    await p.net({ fail: '/focal' })
+    await p.keys('Escape')
+    await p.has('.toast')
+    await p.keys('Escape')
+    await p.has('.set-row')
+  },
+  async next_set({ p, open, at }) {
+    await p.click('[data-tour="work-through"]')
+    await at('c1.mp4')
+    await p.keys('Escape')
+    await at('a1.jpg')
+    await p.mouse(STAGE, [0.4, 0.4])
+    await p.keys('Escape')
+    await at('b1.jpg')
+    await p.keys('ArrowRight')
+    await at('b2.jpg')
+    assert.equal(byName(await saved('two'), 'b1.jpg').focal, null, "the last set's focal point was saved to this set")
+    assert.ok(byName(await saved('one'), 'a1.jpg').focal)
+  },
+  async next_set_twice({ p, open, at }) {
+    await p.click('[data-tour="work-through"]')
+    await at('c1.mp4')
+    await p.net({ slow: 200 })
+    await p.keys('Escape', 'Escape')
+    await sleep(1500)
+    await at('a1.jpg')
+  },
+  async export_pending({ p, open }) {
+    await open('one')
+    await p.mouse(STAGE, [0.4, 0.4])
+    await p.keys('e')
+    await p.has('.export-card')
+    await p.until(`/1 JPEG/.test(document.querySelector('.export-card').textContent)`, 'the picture in the export summary')
+    assert.ok(byName(await call('/session'), 'a1.jpg').focal)
+  },
+  async orientation_pending({ p, open }) {
+    await open('one')
+    await p.mouse(STAGE, [0.4, 0.4])
+    await p.keys('o')
+    await p.until(`/portrait/.test(document.querySelector('.header-meta .status').textContent)`, 'portrait')
+    assert.ok(byName(await saved('one'), 'a1.jpg').focal)
+  },
+}
+
+await main(scenarios, setup)

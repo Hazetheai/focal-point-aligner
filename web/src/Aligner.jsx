@@ -3404,7 +3404,13 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   const [exportError, setExportError] = useState('')
   // Where this export goes; starts at the working directory's mode each time the dialog opens.
   const [exportMode, setExportMode] = useState(session.export_mode || 'copy')
-  function openExport() {
+  async function openExport() {
+    try {
+      await flushPending() // the picture being worked on exports as it looks now
+    } catch (err) {
+      setError(err.message)
+      return
+    }
     setExportMode(session.export_mode || 'copy')
     setExportOpen(true)
   }
@@ -3459,6 +3465,8 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   const discarding = useRef(false)
   const pendingRef = useRef(null)
   const previewDraftRef = useRef(null)
+  const leaving = useRef(false)
+  const notSaved = useRef(null) // the edit that could not be saved when leaving
   colsRef.current = cols
   pendingRef.current = pending
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }))
@@ -3606,7 +3614,32 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     return next
   }
 
-  const savePending = async () => flushPending()
+  /** Done, Esc: save the edit in progress, then leave. If that fails, stay; a second time leaves without it. */
+  const leave = async ({ save = true } = {}) => {
+    if (leaving.current) return
+    leaving.current = true
+    try {
+      if (save) {
+        const edit = pendingRef.current || previewDraftRef.current
+        try {
+          await flushPending()
+        } catch (err) {
+          if (notSaved.current !== edit) {
+            notSaved.current = edit
+            setError(`Your last change could not be saved (${err.message}). Leave again to go without it.`)
+            return
+          }
+        }
+      }
+      notSaved.current = null
+      setPending(null)
+      pendingRef.current = null
+      previewDraftRef.current = null
+      await onFinished()
+    } finally {
+      leaving.current = false
+    }
+  }
 
   const switchTab = async (nextTab) => {
     if (nextTab === tab) return
@@ -3877,7 +3910,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     discarding.current = true
     try {
       const next = await api.discard(session.current_idx)
-      if (next.empty) onFinished()
+      if (next.empty) await leave({ save: false })
       else apply(next)
     } finally {
       discarding.current = false
@@ -3918,6 +3951,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     setStillsUndo(null)
     if (!u) return
     try {
+      await flushPending()
       apply(await api.videoStillsUndo(u.token))
     } catch (err) {
       setError(err.message)
@@ -3995,6 +4029,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       } else if (k === 'p' || k === 'P') await switchTab(tab === 'preview' ? 'original' : 'preview')
       else if (k === 'o' || k === 'O') {
         const mode = session.alignment_mode === 'portrait' ? 'landscape' : 'portrait'
+        await flushPending()
         apply(await api.setMode(mode))
       } else if (k === 'a' || k === 'A') await switchTab(tab === 'arrange' ? 'original' : 'arrange')
       else if (k === 'h' || k === 'H') {
@@ -4031,7 +4066,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       } else if (/^[0-6]$/.test(k)) {
         e.preventDefault()
         await recallSlot(k === '0' ? 'original' : k)
-      } else if (k === 'Escape') onFinished()
+      } else if (k === 'Escape') await leave()
     } catch (err) {
       setError(err.message)
     }
@@ -4213,7 +4248,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     setExportDone(false)
     setProgress(null)
     setExportError('')
-    onFinished()
+    leave()
   }
 
   return (
@@ -4278,7 +4313,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             title={batchMode ? 'Done — next folder (Esc)' : 'Done — back to opener (Esc)'}
             label="Done"
             data-tour="done"
-            onClick={onFinished}
+            onClick={() => leave()}
           />
         </div>
       </header>
@@ -4761,7 +4796,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
                       try {
                         await flushPending()
                         const next = await api.discard(id)
-                        if (next.empty) onFinished()
+                        if (next.empty) await leave({ save: false })
                         else apply(next)
                       } catch (err) {
                         setError(err.message)
@@ -4810,7 +4845,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           />
         )}
         <Hotkey kbd="P" label="Preview" onClick={() => switchTab(tab === 'preview' ? 'original' : 'preview')} />
-        <Hotkey kbd="O" label="Orient" onClick={async () => { try { apply(await api.setMode(session.alignment_mode === 'portrait' ? 'landscape' : 'portrait')) } catch (err) { setError(err.message) } }} />
+        <Hotkey kbd="O" label="Orient" onClick={async () => { try { await flushPending(); apply(await api.setMode(session.alignment_mode === 'portrait' ? 'landscape' : 'portrait')) } catch (err) { setError(err.message) } }} />
         <Hotkey kbd="A" label="Arrange" onClick={() => switchTab(tab === 'arrange' ? 'original' : 'arrange')} />
         {tab === 'original' && (
           <>
@@ -4878,7 +4913,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
         )}
         <Hotkey kbd="R" label="Reset" danger onClick={() => setResetOpen(true)} />
         <Hotkey kbd="E" label="Export" onClick={openExport} />
-        <Hotkey kbd="Esc" label={batchMode ? 'Next folder' : 'Opener'} onClick={onFinished} />
+        <Hotkey kbd="Esc" label={batchMode ? 'Next folder' : 'Opener'} onClick={() => leave()} />
       </div>
       </footer>
 
