@@ -3601,7 +3601,15 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     return cur ? [cur] : []
   }, [session, arrangeSelected])
 
+  // The set on screen; null once this page is left. A sort or stills can answer after that.
+  const setHere = useRef(null)
+  useEffect(() => {
+    setHere.current = session.input_folder
+    return () => { setHere.current = null }
+  }, [session.input_folder])
+
   const apply = (next) => {
+    if (next.input_folder !== setHere.current) return // the answer for a set left meanwhile
     setSession(next)
     setPending(null)
     pendingRef.current = null

@@ -244,6 +244,23 @@ export const scenarios = {
     assert.ok(byName(await saved('one'), 'a1.jpg').focal)
   },
 
+  /** A sort still running when its set is left: its answer must not put that set back on the screen. */
+  async leave_while_sorting({ p, open, at, tab }) {
+    await open('one')
+    await tab('Arrange')
+    await p.net({ late: 1500 })
+    await p.click('.arrange-action-cluster [title="Color"]')
+    await p.until('window.__net.answered', 'the sort')
+    await p.net({ late: 0 })
+    await p.keys('Escape')
+    await p.has('.set-row')
+    await open('two')
+    await at('b1.jpg')
+    await p.until('window.__net.told > 0', "the sort's answer")
+    await p.after(200)
+    assert.equal(await p.text('.header-meta h2'), 'b1.jpg', 'the set left came back on the screen')
+  },
+
   // ---- keys faster than the server answers
   /** Keys typed after Esc were meant for the set being left. */
   async keys_after_leaving({ p, call, at }) {
