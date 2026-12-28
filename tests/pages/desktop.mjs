@@ -696,8 +696,9 @@ export const scenarios = {
     await call('/workdir/open', { path: `${workdir}-other` })
     renameSync(workdir, `${workdir}-moved`)
     await p.go(url)
-    await p.has('.opener-body')
+    await p.has('[title="Recent working directories"]:not([disabled])')
     await p.click('[title="Recent working directories"]')
+    await p.has(`[role=menuitem][title="${workdir}"]`)
     await p.click(`[role=menuitem][title="${workdir}"]`)
     await p.until(`/is not there/.test(document.querySelector('.statusbar').textContent)`, 'what happened to the folder')
     // The next start: the engine has none open yet, and the page asks for the one used last.
@@ -719,6 +720,7 @@ export const scenarios = {
     await p.go(url)
     await p.has('.set-row')
     const tool = async (label) => {
+      await p.idle()
       await p.click('[title="Folder tools"]')
       await p.until(`[...document.querySelectorAll('[role=menuitem]')].some((e) => e.textContent.includes('${label}'))`, label)
       await p.clickText('[role=menuitem]', label)
