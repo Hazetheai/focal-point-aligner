@@ -4331,6 +4331,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     setExportError('')
     setError('')
     setProgress({ done: 0, total: session.total, phase: 'start' })
+    const failed = [] // items that could not be written: which ones, and why
     try {
       const res = await api.export({
         output_folder: session.output_folder,
@@ -4340,7 +4341,10 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
       })
       const last = await readSse(res, (ev) => {
         setProgress(ev)
-        if (ev.phase === 'error' || ev.error) {
+        if (ev.phase === 'item_error') {
+          failed.push(ev.error.includes(ev.filename) ? ev.error : `${ev.filename}: ${ev.error}`)
+          setExportError(`${failed.length} not exported. ${failed.slice(0, 5).join(' · ')}${failed.length > 5 ? ' · …' : ''}`)
+        } else if (ev.phase === 'error' || ev.error) {
           setExportError(ev.error || 'Export failed')
         }
       })

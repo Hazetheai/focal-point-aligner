@@ -1,7 +1,7 @@
 // The desktop page, driven in a browser. run.mjs calls setup() and one scenario at a time for each engine;
 // every scenario gets a page and a working directory of its own (the sets film, one, two and zed).
 import assert from 'node:assert/strict'
-import { cpSync, readFileSync } from 'node:fs'
+import { cpSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 let count = 0
@@ -17,6 +17,7 @@ export async function setup({ browser, config, url, engine }) {
   cpSync(join(config.media, 'sets'), dir, { recursive: true })
   await call('/session', null, 'DELETE')
   await call('/workdir/open', { path: dir })
+  await call('/prefs', { target_width: 1280, target_height: 720 }) // new sets take the size used last
 
   const p = await browser.page()
   await p.go(url)
@@ -298,6 +299,18 @@ export const scenarios = {
     const { width, height } = await call('/session').then(async (s) => JSON.parse(readFileSync(join(s.output_folder, 'fpa_export.json'), 'utf8')))
       .then((r) => ({ width: r.target_width, height: r.target_height }))
     assert.deepEqual([width, height], [1080, 1350])
+  },
+  /** Two pictures that cannot be read: the message says which. */
+  async export_missing_pictures({ p, call, open, setFocals }) {
+    await setFocals('one', [[0, 200, 200], [1, 200, 200], [2, 200, 200]])
+    await open('one')
+    const { input_folder: folder } = await call('/session')
+    for (const name of ['a2.jpg', 'a3.jpg']) rmSync(join(folder, name))
+    await p.keys('e')
+    await p.has('.export-card')
+    await p.clickText('.export-card button', 'Landscape')
+    await p.until(`/Export complete/.test(document.querySelector('.export-card').textContent)`, 'the export')
+    assert.match(await p.text('.export-card .error'), /2 not exported.*a2\.jpg: .*a3\.jpg: /)
   },
   /** Exported upright, then Stay: the page shows the set as the engine has it, upright. */
   async export_turned_then_stay({ p, call, open, setFocals }) {
