@@ -4348,7 +4348,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
         throw new Error(last?.error || exportError || 'Export failed')
       }
       setProgress(last)
-      if (last.session) apply(last.session) // in place: the files were renamed
+      if (last.session) apply(last.session) // turned for this export; in place: the files were renamed
       setExportDone(true)
     } catch (e) {
       setExportError(e.message)

@@ -1194,7 +1194,7 @@ def export_images(body: ExportBody):
                     # Clear preview cache only — keep focal_points.json for reopen/edit.
                     core.cleanup_preview_folders()
                 q.put(("done", {"exported": exported, "output_folder": str(dest), "total": total,
-                                "mode": "copy"}))
+                                "mode": "copy", "session": core.session_snapshot()}))   # turned, if asked for
             except Exception as e:
                 q.put(("error", str(e)))
 

@@ -299,6 +299,19 @@ export const scenarios = {
       .then((r) => ({ width: r.target_width, height: r.target_height }))
     assert.deepEqual([width, height], [1080, 1350])
   },
+  /** Exported upright, then Stay: the page shows the set as the engine has it, upright. */
+  async export_turned_then_stay({ p, call, open, setFocals }) {
+    await setFocals('one', [[0, 200, 200]])
+    await open('one')
+    await p.keys('e')
+    await p.has('.export-card')
+    await p.clickText('.export-card button', 'Portrait')
+    await p.until(`/Export complete/.test(document.querySelector('.export-card').textContent)`, 'the export')
+    await p.clickText('.export-card button', 'Stay')
+    await p.gone('.export-card')
+    assert.equal((await call('/session')).alignment_mode, 'portrait')
+    assert.match(await p.text('.header-meta .status'), /portrait/, 'the page still shows the old shape')
+  },
 
   // ---- keys faster than the server answers
   /** Keys typed after Esc were meant for the set being left. */
