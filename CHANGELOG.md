@@ -19,6 +19,9 @@ focal points of files that have not arrived through Dropbox yet.
   its engine hangs.
 - Focal points are no longer lost when a set is opened before Dropbox has fetched all its pictures, when one value in the
   file is damaged, for names with umlauts used on a Mac and a PC, or when two windows change the working directory.
+- **A Mac and a PC on one Dropbox folder:** pictures, clips and folders with an umlaut or accent in their name ("Küche")
+  now keep everything set on the other computer: tags, the "exported" mark and the set itself were not found there, and
+  a stopped **Work in place** could not be finished. A picture that got tags on both computers has them all again.
 - Merging folders of the same name no longer replaces files of the same name.
 - Changes made just before leaving a set, exporting, turning the frame or reloading are saved. Fast **Enter**, **X** and **D**
   act on the picture you see.
