@@ -26,6 +26,7 @@ import os
 import threading
 import time
 import unicodedata
+from pathlib import Path
 
 # What this app writes into focal_points.json; anything else came from another tool and is kept on save.
 OWN_META_KEYS = {
@@ -98,27 +99,110 @@ def same_name(name) -> str:
     return unicodedata.normalize("NFC", name)
 
 
-def match_names(data: dict, files) -> dict:
-    """focal_points.json's content with its file names spelled as in ``files`` (the names on this disk),
-    so what another computer wrote for "Grüße.jpg" is found here too."""
+def spelled_as(files):
+    """A function: a name from elsewhere -> the one of ``files`` (names on this disk) it stands for, the name
+    itself when there is none. The exact spelling goes first: a folder on Windows can hold both."""
     files = set(files)
     here = {same_name(n): n for n in files}
+    return lambda name: name if not isinstance(name, str) or name in files else here.get(same_name(name), name)
 
-    def fix(name):
-        return name if name in files or not isinstance(name, str) else here.get(same_name(name), name)
+
+def disk_paths():
+    """A function: a path -> the same path with its last name spelled as in its folder. A folder is listed once."""
+    listed: dict = {}
+
+    def on_disk(path) -> Path:
+        path = Path(path)
+        if path.name.isascii():
+            return path
+        if path.parent not in listed:
+            try:
+                listed[path.parent] = spelled_as(os.listdir(path.parent))
+            except OSError:
+                listed[path.parent] = spelled_as(())
+        return path.with_name(listed[path.parent](path.name))
+    return on_disk
+
+
+def find_path(path) -> Path:
+    """``path``, or where it is when this disk has names in it spelled the other way."""
+    path = Path(path)
+    if str(path).isascii() or path == path.parent or path.exists():
+        return path
+    return disk_paths()(find_path(path.parent) / path.name)
+
+
+def same_path(a, b) -> bool:
+    """Whether two paths are one place, whichever way their names are spelled."""
+    a, b = Path(a), Path(b)
+    if a == b:
+        return True
+    if Path(same_name(str(a))) != Path(same_name(str(b))):
+        return False
+    try:
+        return os.path.samefile(a, b)
+    except OSError:     # one is not there: no two folders of that name
+        return True
+
+
+def respell(folder, like) -> Path:
+    """``folder`` with the folders it shares with ``like`` spelled as there, so that the two can be compared."""
+    a, b = Path(folder).parts, Path(like).parts
+    for n in range(min(len(a), len(b)), 0, -1):
+        if a[:n] == b[:n]:
+            break
+        if same_path(Path(*a[:n]), Path(*b[:n])):
+            return Path(*b[:n], *a[n:])
+    return Path(folder)
+
+
+def folded(name) -> str:
+    """A name for asking whether it is taken: on a Mac or Windows disk "Küche" and "küche" are one."""
+    return same_name(name).lower()
+
+
+def _join_entries(mine, other):
+    """One file's two entries, written on two computers, as one: the focal point (with all that belongs to it)
+    of the later one, and the keys other tools wrote in either."""
+    if not isinstance(mine, dict) or not isinstance(other, dict):
+        return mine if isinstance(mine, dict) or not isinstance(other, dict) else other
+    old, new = sorted((other, mine), key=lambda e: ("focal_x" in e, str(e.get("timestamp") or "")))
+    return {**{k: v for k, v in old.items() if k not in OWN_ENTRY_KEYS}, **new}
+
+
+def match_names(data: dict, files) -> dict:
+    """focal_points.json's content with its file names spelled as in ``files`` (the names on this disk),
+    so what another computer wrote for "Grüße.jpg" is found here too. A file written down in both spellings
+    comes out once."""
+    files = set(files)
+    fix = spelled_as(files)
+
+    def fix_list(names):
+        have, out = {n for n in names if isinstance(n, str)}, []
+        for n in names:
+            name = fix(n)
+            if name != n:
+                if name in have:
+                    continue
+                have.add(name)
+            out.append(name)
+        return out
 
     def fix_keys(d):
         return {k if fix(k) in d else fix(k): v for k, v in d.items()}
 
     if not isinstance(data, dict) or not any(not k.isascii() for k in (*files, *data)):
         return data
-    own = {k: v for k, v in data.items() if not is_entry_key(k)}
-    out = {**own, **fix_keys({k: v for k, v in data.items() if k not in own})}
+    out = {k: v for k, v in data.items() if not is_entry_key(k)}
+    entries = [(k, v) for k, v in data.items() if k not in out]
+    for k, v in sorted(entries, key=lambda e: fix(e[0]) != e[0]):   # spelled as here first
+        name = fix(k)
+        out[name] = _join_entries(out[name], v) if name in out else v
     for key in ("order", "discarded"):
         if isinstance(out.get(key), list):
-            out[key] = [fix(n) for n in out[key]]
+            out[key] = fix_list(out[key])
     if isinstance(out.get("arrangements"), dict):
-        out["arrangements"] = {slot: [fix(n) for n in names] if isinstance(names, list) else names
+        out["arrangements"] = {slot: fix_list(names) if isinstance(names, list) else names
                                for slot, names in out["arrangements"].items()}
     if isinstance(out.get("original_names"), dict):
         out["original_names"] = fix_keys(out["original_names"])

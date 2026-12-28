@@ -45,13 +45,15 @@ from focal_merge import (  # noqa: F401 - OWN_* are part of this module's interf
     OWN_META_KEYS,
     OWN_TOP_KEYS,
     describe as describe_merge,
+    disk_paths,
     file_stamp,
     is_entry_key,
     match_names,
     merge_focal_data,
     read_when_free,
     replace_when_free,
-    same_name,
+    same_path,
+    spelled_as,
     weave_absent,
     when_free,
     WAITS,
@@ -2140,17 +2142,18 @@ class FocalPointAlignerCore:
             folders.append(self.extra_media_folder)
         seen = set()
         files = []
-        discarded = {same_name(n) for n in self.discarded}
-        for folder in folders:
+        found = [(folder, list(folder.iterdir())) for folder in folders]
+        discarded = set(map(spelled_as(f.name for _, inside in found for f in inside), self.discarded))
+        for folder, inside in found:
             is_data = data_file_filter(folder)
-            for f in folder.iterdir():
+            for f in inside:
                 if not (f.is_file() and f.suffix.lower() in MEDIA_EXTENSIONS):
                     continue
                 if is_data(f.name):
                     continue
                 if f.name in seen:
                     continue
-                if self.virtual_media and same_name(f.name) in discarded:
+                if self.virtual_media and f.name in discarded:
                     continue
                 seen.add(f.name)
                 files.append(f)
@@ -2159,7 +2162,8 @@ class FocalPointAlignerCore:
     def _names_here(self) -> set:
         """Every media name on this disk for this set, discarded ones too."""
         names = {f.name for f in self.image_files}
-        for folder in (self.input_folder, self.extra_media_folder, self.input_folder / "discarded"):
+        for folder in (self.input_folder, self.extra_media_folder, self.input_folder / "discarded",
+                       self.input_folder / "discarded" / "invalid"):
             try:
                 names.update(n for n in os.listdir(folder) if Path(n).suffix.lower() in MEDIA_EXTENSIONS)
             except OSError:
@@ -3284,7 +3288,8 @@ class FocalPointAlignerCore:
         valid_numeric = set(self._numeric_arrangement_slots())
         if slot != "original" and slot not in valid_numeric:
             return False
-        self.arrangements[slot] = list(names if names is not None else self.current_order_names())
+        here = self.current_order_names()
+        self.arrangements[slot] = list(map(spelled_as(here), here if names is None else names))
         self.arrangement_active = slot
         self.arrangement_reversed[slot] = False
         if method:
@@ -3751,7 +3756,7 @@ class FocalPointAlignerCore:
         """Write aligned media to output_folder: images as {idx:04d}.jpg (.png when placed),
         videos as .mp4 (HAP Alpha .mov when placed)."""
         output_folder = Path(output_folder)
-        if output_folder.resolve() == self.input_folder.resolve():
+        if same_path(output_folder.resolve(), self.input_folder.resolve()):
             raise ValueError("The export folder is the folder of the originals: choose another one")
         output_folder.mkdir(parents=True, exist_ok=True)
         staging = output_folder / in_place.EXPORT_STAGING
@@ -3924,17 +3929,18 @@ class FocalPointAlignerCore:
             return self.target_height, self.target_width
         return self.target_width, self.target_height
 
-    def export_content_hash(self, orientation="landscape") -> str:
+    def export_content_hash(self, orientation="landscape", names=None) -> str:
         """sha256 over what an export is made from: the target size (as exported) and, for every
         item with a focal (the ones exported), its position, name and saved entry without the
-        fields that do not change the pixels (timestamp, picture size, auto_center, work_frame)."""
+        fields that do not change the pixels (timestamp, picture size, auto_center, work_frame).
+        ``names``: the items' names as the record to compare with spells them."""
         tw, th = self._export_target(orientation)
         items = []
         for i, f in enumerate(self.image_files):
             if self.focal_points.get(i) is None:
                 continue
             entry = {k: v for k, v in (self._entry_for(i) or {}).items() if k not in _EXPORT_HASH_SKIP}
-            items.append([i, f.name, entry])
+            items.append([i, names[i] if names else f.name, entry])
         blob = json.dumps(
             {"target": [int(tw), int(th)], "default_framing": self.default_framing, "items": items},
             sort_keys=True, separators=(",", ":"), default=str,
@@ -3951,10 +3957,11 @@ class FocalPointAlignerCore:
                 raise ValueError("not a JSON object, or files are missing")
         except (OSError, ValueError):
             return {"current": False, "reason": "missing"}
-        if rec.get("order") != [f.name for f in self.image_files]:
+        order, here = rec.get("order"), [f.name for f in self.image_files]
+        if not isinstance(order, list) or list(map(spelled_as(here), order)) != here:
             return {"current": False, "reason": "order"}
         saved = rec.get("content_hash")
-        if saved and saved != self.export_content_hash(rec.get("orientation") or "landscape"):
+        if saved and saved != self.export_content_hash(rec.get("orientation") or "landscape", order):
             return {"current": False, "reason": "content"}
         return {"current": True, "reason": None}
 
@@ -5376,6 +5383,7 @@ class FocalPointAlignerCore:
 
     def restore_discarded(self, name: str):
         """Bring a discarded file back at the end of the list. Returns (ok, error|None)."""
+        name = spelled_as(self.discarded)(name)
         if name not in self.discarded:
             return False, f"Not discarded: {name}"
         src = self._discarded_file(name)

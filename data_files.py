@@ -11,9 +11,12 @@ Two places say which ones they are:
 from __future__ import annotations
 
 import json
+import os
 import re
 from fnmatch import fnmatch
 from pathlib import Path
+
+from focal_merge import same_name
 
 MANIFEST_NAME = "depthseg_manifest.json"
 MANIFEST_FORMAT = "depthseg.manifest"
@@ -54,10 +57,12 @@ def _manifest_globs(folder: Path) -> list[str]:
             for asset in data.get("assets") or []:
                 if not isinstance(asset, dict) or asset.get("role") in MEDIA_ROLES:
                     continue
-                path = str(asset.get("path") or "")
-                if not path.startswith(prefix):
+                path, inside = str(asset.get("path") or ""), prefix
+                if not path.startswith(inside):   # "ü" can be spelled the other computer's way
+                    path, inside = same_name(path), same_name(prefix)
+                if not path.startswith(inside):
                     continue
-                rest = path[len(prefix):]
+                rest = path[len(inside):]
                 if rest and "/" not in rest:
                     globs.append(re.sub(r"#+", "*", rest))
             return globs
@@ -73,4 +78,14 @@ def data_file_filter(folder):
     globs = _sidecar_globs(folder) + _manifest_globs(folder)
     if not globs:
         return lambda name: False
-    return lambda name: any(fnmatch(name, g) for g in globs)
+
+    def is_data(name):
+        if any(fnmatch(name, g) for g in globs):
+            return True
+        plain = same_name(name)     # the glob may come from the other computer (``same_name``)
+        if name.isascii() or not any(fnmatch(plain, same_name(g)) for g in globs):
+            return False
+        # Unless it means another file here, whose name differs in nothing else.
+        return not any(n != name and same_name(n) == plain and any(fnmatch(n, g) for g in globs)
+                       for n in os.listdir(folder))
+    return is_data
