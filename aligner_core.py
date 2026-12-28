@@ -52,7 +52,6 @@ from focal_merge import (  # noqa: F401 - OWN_* are part of this module's interf
     merge_focal_data,
     read_when_free,
     replace_when_free,
-    same_path,
     spelled_as,
     weave_absent,
     when_free,
@@ -3756,7 +3755,7 @@ class FocalPointAlignerCore:
         """Write aligned media to output_folder: images as {idx:04d}.jpg (.png when placed),
         videos as .mp4 (HAP Alpha .mov when placed)."""
         output_folder = Path(output_folder)
-        if same_path(output_folder.resolve(), self.input_folder.resolve()):
+        if output_folder.exists() and output_folder.samefile(self.input_folder):   # however the path is written
             raise ValueError("The export folder is the folder of the originals: choose another one")
         output_folder.mkdir(parents=True, exist_ok=True)
         staging = output_folder / in_place.EXPORT_STAGING

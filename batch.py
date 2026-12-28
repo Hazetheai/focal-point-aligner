@@ -15,7 +15,7 @@ from typing import Optional
 import file_versions
 import in_place
 import tags as montage_tags
-from focal_merge import folded, match_names, read_when_free, replace_when_free, respell, same_name, WRITE_LOCK
+from focal_merge import folded, match_names, read_when_free, replace_when_free, same_name, WRITE_LOCK
 from import_download import FORMAT_EXTENSIONS, extension_matches, sniff_image_format
 
 IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.bmp', '.webp', '.tiff'}
@@ -237,7 +237,8 @@ def merge_folders(sources, dest, use_aligned=True, delete_sources=False, prefixe
                 continue
             if not src.exists():
                 continue
-            if Path(dest) == src or Path(dest).is_relative_to(respell(src, dest)):
+            merged = Path(dest).resolve()
+            if any(p.exists() and p.samefile(src) for p in (merged, *merged.parents)):   # however the paths are written
                 warnings.append(f"Not deleting {src}: merged output lies inside it")
                 continue
             try:

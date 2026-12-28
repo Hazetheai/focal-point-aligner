@@ -596,3 +596,23 @@ def test_tags_follow_a_file_whose_old_name_is_anothers_new_one(tmp_path):
     montage_tags.park_keys(folder, tmp_path / "none", [], {NFC("0000_ü.jpg"): names[1], NFC("ü.jpg"): names[0]})
     montage_tags.unpark_keys(folder)
     assert montage_tags.folder_tags(folder, names)["files"] == {names[0]: ["second"], names[1]: ["first"]}
+
+
+@pytest.mark.parametrize("other", ["kitchen", "link"])
+def test_originals_are_safe_when_their_folder_is_written_another_way(tmp_path, other):
+    """In other capitals (one folder on a Mac or Windows disk) or through a link."""
+    folder = _folder(tmp_path / "Kitchen", ["0000.jpg", "0001.jpg"])
+    if other == "link":
+        try:
+            (tmp_path / other).symlink_to(folder, target_is_directory=True)
+        except OSError:
+            pytest.skip("no links here")
+    if not (tmp_path / other).exists():
+        pytest.skip("this disk tells the two folders apart")
+    before = (folder / "0000.jpg").read_bytes()
+    core = _core(folder, tmp_path / "out")
+    core.focal_points = {0: (20, 20)}
+    with pytest.raises(ValueError, match="folder of the originals"):
+        core.export_aligned(str(tmp_path / other))
+    report = batch.merge_folders([folder], tmp_path / other / "all", use_aligned=False, delete_sources=True)
+    assert not report["deleted"] and (folder / "0000.jpg").read_bytes() == before
