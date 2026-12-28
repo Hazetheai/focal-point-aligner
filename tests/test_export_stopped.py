@@ -172,6 +172,23 @@ def test_an_old_file_that_cannot_be_removed_is_reported(made, monkeypatch):
     assert "0001.jpg" not in _files(made) and _status(made) == "exported"
 
 
+def test_a_whole_export_does_not_fail_while_dropbox_looks_into_its_folder(made, monkeypatch):
+    """Windows: the empty ``.fpa_export`` could not be removed at once, and the finished export ended in an error."""
+    core = _open(made)
+    staging = core.output_folder / in_place.EXPORT_STAGING
+    real, refused = Path.rmdir, []
+
+    def rmdir(self):
+        if self == staging and len(refused) < 2:
+            refused.append(1)
+            raise PermissionError(13, "in use")
+        real(self)
+
+    monkeypatch.setattr(Path, "rmdir", rmdir)
+    assert core.export_aligned(core.output_folder) == 3
+    assert len(refused) == 2 and not staging.exists() and _status(made) == "exported"
+
+
 def test_an_export_that_makes_nothing_keeps_the_one_before(made, monkeypatch):
     assert _export(made).returncode == 0
     old = _files(made)

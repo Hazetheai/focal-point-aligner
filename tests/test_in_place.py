@@ -574,6 +574,33 @@ def test_tags_that_cannot_be_read_stop_the_run_before_it_starts(archive, fake_tr
     assert _media(folder) == ["img0.jpg", "img1.jpg", "img2.jpg", "img3.jpg"]
 
 
+@pytest.mark.parametrize("finished", [True, False])
+def test_a_folder_dropbox_looks_into_is_removed_a_moment_later(archive, halfway, monkeypatch, finished):
+    """Windows, in Dropbox: the run was finished, but its empty hidden folder stayed in the set."""
+    import in_place
+    if finished:
+        folder, config, _ = halfway(2)
+        staging = folder / IN_PLACE_STAGING
+    else:
+        proj, folder = archive
+        config = proj.core_config("archive", 40, 30)
+        staging = folder / IN_PLACE_STAGING
+        _img(staging / "0000_img0.jpg")
+        in_place.write_marker(staging)
+    real, refused = type(folder).rmdir, []
+
+    def rmdir(self):
+        if self == staging and len(refused) < 2:
+            refused.append(1)
+            raise PermissionError(13, "in use")
+        real(self)
+
+    monkeypatch.setattr(type(folder), "rmdir", rmdir)
+    note = FocalPointAlignerCore(config).external_merge["text"]
+    assert len(refused) == 2 and not staging.exists()
+    assert ("finished now" if finished else "as it was") in note
+
+
 def test_renders_that_cannot_be_deleted_are_not_called_pictures(archive, fake_trash, monkeypatch):
     """Open in another program (Windows): the old message would have had them moved into the folder."""
     import in_place

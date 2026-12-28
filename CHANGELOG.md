@@ -15,6 +15,8 @@ focal points of files that have not arrived through Dropbox yet.
 - **Export** no longer leaves half a clip behind when the app quits, crashes or the disk fills up. The files of an earlier
   export stay as they were until all new ones are ready, and a set counts as exported only when every file is there.
   An old file that cannot be replaced or removed because another program has it open is named.
+  On Windows, a finished export into Dropbox no longer ends in an error because Dropbox was looking into its hidden
+  folder, and **Work in place** no longer leaves an empty one behind.
 - **Closing the app** saves the focal point or length you changed just before. It closes within a few seconds even when
   its engine hangs.
 - Focal points are no longer lost when a set is opened before Dropbox has fetched all its pictures, when one value in the

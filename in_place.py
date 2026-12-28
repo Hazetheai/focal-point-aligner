@@ -226,7 +226,7 @@ def throw_away(staging) -> None:
         if path.name != MARKER:
             shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
     (staging / MARKER).unlink(missing_ok=True)
-    staging.rmdir()
+    when_free(staging.rmdir)
 
 
 def close(staging) -> None:
@@ -238,7 +238,7 @@ def close(staging) -> None:
     try:
         for name in (f"{RECORD}.tmp", *_SYSTEM_FILES):
             (staging / name).unlink(missing_ok=True)
-        staging.rmdir()
+        when_free(staging.rmdir)
     except OSError:
         pass
 
@@ -260,4 +260,4 @@ def clear_export(folder, whole=False) -> None:
     if whole:
         when_free(lambda: (staging / PLACING).unlink(missing_ok=True))
     if not export_unfinished(folder):
-        staging.rmdir()
+        when_free(staging.rmdir)
