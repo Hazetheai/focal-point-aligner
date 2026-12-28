@@ -4656,7 +4656,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
                     <p><strong>Depth</strong> — Depth-Anything near→far; use Reverse for far→near.</p>
                     <p><strong>Lead</strong> — ORB feature match against the selected thumbnail.</p>
                     <p><strong>Faces</strong> — left→right by detected face centers (YuNet).</p>
-                    <p><strong>Slots 0–6</strong> — store and recall arrangements; leaving Arrange commits a manual draft.</p>
+                    <p><strong>Slots 0–6</strong> — store and recall arrangements; an order made by hand is stored at once.</p>
                   </div>
                 </div>
               )}

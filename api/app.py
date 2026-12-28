@@ -1079,6 +1079,7 @@ def apply_order(body: OrderBody):
     core = _core()
     if not core.apply_arrange_order(body.order):
         raise HTTPException(400, "Order length mismatch")
+    core.commit_arrange_draft_to_next_slot()   # now: another slot, a sort or Reverse would replace it
     core.save_focal_points()
     return core.session_snapshot()
 
@@ -1087,6 +1088,7 @@ def apply_order(body: OrderBody):
 def shift(direction: int = Query(..., ge=-1, le=1)):
     core = _core()
     core.shift_current(direction)
+    core.commit_arrange_draft_to_next_slot()
     core.save_focal_points()
     return core.session_snapshot()
 

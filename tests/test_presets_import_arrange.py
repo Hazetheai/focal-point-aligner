@@ -163,6 +163,23 @@ def test_arrange_slot_recall(client, tmp_path):
     assert r1.json()["arrangement_active"] == "1"
 
 
+def test_an_order_made_by_hand_stays(client, tmp_path):
+    """Whatever comes next in Arrange: another slot, Reverse, leaving the set."""
+    client.post("/session", json={"input_folder": str(_imgs(tmp_path, 3)), "output_folder": str(tmp_path / "out")})
+    names = lambda r: [im["filename"] for im in r.json()["images"]]
+    first = names(client.get("/session"))
+    r = client.post("/order", json={"order": [1, 2, 0]})
+    by_hand = names(r)
+    assert r.json()["arrangement_active"] == "1"
+    assert names(client.post("/arrange/recall", json={"slot": "original"})) == first
+    assert names(client.post("/arrange/recall", json={"slot": "1"})) == by_hand
+    client.post("/order", json={"order": [2, 1, 0]})   # changed again: the same slot
+    client.post("/arrange/reverse")
+    assert names(client.post("/arrange/recall", json={"slot": "original"})) == first
+    assert names(client.post("/arrange/recall", json={"slot": "1"})) == by_hand
+    assert "2" not in client.get("/session").json()["arrangements"]
+
+
 def _sse_events(response):
     """Parse SSE data payloads from a TestClient StreamingResponse."""
     assert response.status_code == 200
