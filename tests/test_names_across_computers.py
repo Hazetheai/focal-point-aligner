@@ -586,3 +586,13 @@ def test_two_sets_that_differ_only_in_the_spelling_have_their_own_exports(tmp_pa
     proj = Project(work)
     assert {s["name"]: s["status"] for s in proj.list_sets()} == {NFC(SET): "in_progress", NFD(SET): "exported"}
     assert proj.output_dir(NFC(SET)).name == f"{NFC(SET)}_aligned"
+
+
+def test_tags_follow_a_file_whose_old_name_is_anothers_new_one(tmp_path):
+    """Work in place, finished on the other computer: the new 0000_ is there when the old one's entry moves."""
+    names = [NFD("0000_ü.jpg"), NFD("0001_ü.jpg")]
+    folder = _folder(tmp_path, names)
+    _sidecar(folder, {NFD("0000_ü.jpg"): {"tags": ["first"]}, NFD("ü.jpg"): {"tags": ["second"]}})
+    montage_tags.park_keys(folder, tmp_path / "none", [], {NFC("0000_ü.jpg"): names[1], NFC("ü.jpg"): names[0]})
+    montage_tags.unpark_keys(folder)
+    assert montage_tags.folder_tags(folder, names)["files"] == {names[0]: ["second"], names[1]: ["first"]}

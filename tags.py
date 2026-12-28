@@ -197,10 +197,11 @@ def parse_tags(values: Iterable) -> set:
 class _Entries:
     """A sidecar's ``assets`` by the names of files on this disk. The other computer may have written "Küche.jpg"
     with the other spelling of "ü" (``same_name``): that entry is the file's too, unless the folder has a file of
-    that very name or it is one of ``names`` (files that were just renamed or removed)."""
+    that very name or it is one of ``names`` (files that were just renamed or removed). ``new``: names the folder
+    has only since then; an entry under one of them is still the renamed file's."""
 
-    def __init__(self, assets: dict, folder, names: Iterable[str] = ()):
-        self.assets, self.folder, self.others = assets, folder, set(names)
+    def __init__(self, assets: dict, folder, names: Iterable[str] = (), new: Iterable[str] = ()):
+        self.assets, self.folder, self.others, self.new = assets, folder, set(names), set(new)
         self._listed = False
         self._keys: dict = {}
         for k in assets:
@@ -210,7 +211,7 @@ class _Entries:
         if not self._listed:
             self._listed = True
             try:
-                self.others.update(os.listdir(self.folder))
+                self.others.update(set(os.listdir(self.folder)) - self.new)
             except OSError:
                 pass
         return key in self.others
@@ -376,7 +377,7 @@ def rename_keys(folder, renames: dict, tmp_name: Optional[str] = None) -> bool:
         if not assets:
             return False
         # All out first: a new name can be another file's old one (0000_a.jpg <-> 0001_a.jpg).
-        entries = _Entries(assets, folder, renames)
+        entries = _Entries(assets, folder, renames, (n.removeprefix(PARKED) for n in renames.values()))
         moved = {old: entries.pop(old) for old, new in renames.items() if old != new and entries.keys(old)}
         changed = bool(moved)
         entries = _Entries(assets, folder)
