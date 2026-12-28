@@ -15,7 +15,7 @@ from typing import Optional
 import file_versions
 import in_place
 import tags as montage_tags
-from focal_merge import read_when_free, replace_when_free, WRITE_LOCK
+from focal_merge import folded, match_names, read_when_free, replace_when_free, respell, same_name, WRITE_LOCK
 from import_download import FORMAT_EXTENSIONS, extension_matches, sniff_image_format
 
 IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.bmp', '.webp', '.tiff'}
@@ -181,7 +181,7 @@ def merge_folders(sources, dest, use_aligned=True, delete_sources=False, prefixe
     def taken(name, img):
         """Used in this merge, or another picture's in the folder already (the same one: a merge run again)."""
         there = dest / name
-        return name.lower() in used_names or (there.exists() and not filecmp.cmp(img, there, shallow=False))
+        return folded(name) in used_names or (there.exists() and not filecmp.cmp(img, there, shallow=False))
 
     for i, src in enumerate(sources):
         src = Path(src)
@@ -215,7 +215,7 @@ def merge_folders(sources, dest, use_aligned=True, delete_sources=False, prefixe
                 while taken(new_name, img):
                     new_name = f"{src_name}_{img.stem}_{k}{img.suffix}"
                     k += 1
-                used_names.add(new_name.lower())
+                used_names.add(folded(new_name))
                 if merged_count == 0:
                     dest.mkdir(parents=True, exist_ok=True)
                 part = dest / f".{new_name}.part"   # a merge that is stopped leaves no half picture
@@ -237,7 +237,7 @@ def merge_folders(sources, dest, use_aligned=True, delete_sources=False, prefixe
                 continue
             if not src.exists():
                 continue
-            if Path(dest) == src or Path(dest).is_relative_to(src):
+            if Path(dest) == src or Path(dest).is_relative_to(respell(src, dest)):
                 warnings.append(f"Not deleting {src}: merged output lies inside it")
                 continue
             try:
@@ -285,7 +285,7 @@ def move_aligned_outputs(root: Path) -> dict:
 def _unique_rename_target(folder: Path, stem: str, ext: str, taken: set) -> Path:
     candidate = folder / f"{stem}{ext}"
     n = 2
-    while candidate.exists() or candidate.name in taken:
+    while candidate.exists() or same_name(candidate.name) in taken:
         candidate = folder / f"{stem}_{n}{ext}"
         n += 1
     return candidate
@@ -304,8 +304,8 @@ def focal_json_refusal(json_path: Path) -> Optional[str]:
     return text if status == file_versions.UNKNOWN else None
 
 
-def _rename_in_focal_json(json_path: Path, renames: dict) -> bool:
-    """Rename filename keys in focal_points.json so focal points follow the files.
+def _rename_in_focal_json(json_path: Path, renames: dict, folder: Path) -> bool:
+    """Rename filename keys in focal_points.json so focal points follow the files (in ``folder``, renamed already).
 
     Updates the per-file entries, ``order``, ``discarded`` and every list in
     ``arrangements``. Returns True when the file changed.
@@ -313,10 +313,10 @@ def _rename_in_focal_json(json_path: Path, renames: dict) -> bool:
     if not renames or not json_path.is_file():
         return False
     with WRITE_LOCK:
-        return _rename_keys_in(json_path, renames)
+        return _rename_keys_in(json_path, renames, folder)
 
 
-def _rename_keys_in(json_path: Path, renames: dict) -> bool:
+def _rename_keys_in(json_path: Path, renames: dict, folder: Path) -> bool:
     try:
         data = json.loads(read_when_free(json_path).decode("utf-8"))
     except (OSError, ValueError):
@@ -328,6 +328,7 @@ def _rename_keys_in(json_path: Path, renames: dict) -> bool:
     if status == file_versions.UNKNOWN:
         logger.warning("%s: %s; focal points not renamed", json_path, text)
         return False
+    data = match_names(data, [*renames, *(f.name for f in Path(folder).iterdir())])
     changed = False
     out = {}
     for key, val in data.items():
@@ -402,7 +403,7 @@ def fix_media_extensions(folder, dry_run=False) -> dict:
         if not wanted or extension_matches(f.suffix, wanted):
             continue
         target = _unique_rename_target(folder, f.stem, wanted, taken)
-        taken.add(target.name)
+        taken.add(same_name(target.name))
         plan.append((f, target, fmt))
     renames = {}
     for src, dst, fmt in plan:
@@ -415,7 +416,7 @@ def fix_media_extensions(folder, dry_run=False) -> dict:
             renames[src.name] = dst.name
         report["renamed"].append({"from": src.name, "to": dst.name, "format": fmt})
     if renames:
-        report["json_updated"] = _rename_in_focal_json(folder / "focal_points.json", renames)
+        report["json_updated"] = _rename_in_focal_json(folder / "focal_points.json", renames, folder)
         try:
             report["sidecar_updated"] = montage_tags.rename_keys(folder, renames)
         except montage_tags.SidecarError as e:

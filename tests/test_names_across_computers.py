@@ -261,6 +261,46 @@ def test_a_skipped_file_does_not_take_the_other_spelling_along(tmp_path, pc_disk
     assert [f.name for f in _core(folder, tmp_path / "out").image_files] == [MAC[1]]
 
 
+# ---------------------------------------------------------------- folder tools, zips
+
+
+def test_fixed_extensions_take_the_pcs_data_along(tmp_path):
+    work, png = tmp_path / "work", [NFC(n).replace(".jpg", ".png") for n in K]
+    folder = work / NFD(SET)
+    _folder(folder, [NFD(png[1])])          # a JPEG called .png
+    _sidecar(folder, {png[1]: {"tags": ["x"]}})
+    _write(work / ".fpa" / "sets" / NFD(SET) / "focal_points.json", {
+        "_meta": {"version": "2.0"}, "order": [png[1]], "arrangements": {"original": [png[1]]}, png[1]: _focal(4)})
+    proj = Project(work)
+    assert proj.fix_extensions()["renamed"] == 1
+    core = FocalPointAlignerCore(proj.core_config(NFD(SET), 40, 30))
+    assert [f.name for f in core.image_files] == [MAC[1]] and core.focal_points == {0: (4, 5)}
+    assert montage_tags.folder_tags(folder, [MAC[1]])["files"] == {MAC[1]: ["x"]}
+
+
+def test_fixed_extensions_do_not_write_one_picture_over_another(tmp_path):
+    a = _img(tmp_path / NFC("é.png"), (1, 2, 3))
+    b = _img(tmp_path / NFD("é.webp"), (200, 2, 3))
+    batch.fix_media_extensions(tmp_path)
+    assert {f.read_bytes() for f in tmp_path.iterdir() if f.suffix == ".jpg"} == {a, b}
+
+
+def test_merging_folders_spelled_differently_keeps_every_picture(tmp_path):
+    a, b = tmp_path / "1" / NFC(SET), tmp_path / "2" / NFD(SET)
+    for folder in (a, b):
+        _img(folder / "x.jpg")
+    report = batch.merge_folders([a, b], tmp_path / "all", use_aligned=False)
+    assert report["merged_count"] == 2 and len(list((tmp_path / "all").iterdir())) == 2
+
+
+def test_a_merge_into_its_own_source_is_not_deleted_with_it(tmp_path):
+    src = _folder(tmp_path / NFD(SET), ["a.jpg"])
+    if not (tmp_path / NFC(SET)).exists():
+        pytest.skip("this disk tells the two folders apart")
+    report = batch.merge_folders([src], tmp_path / NFC(SET) / "all", use_aligned=False, delete_sources=True)
+    assert not report["deleted"] and (src / "a.jpg").exists()
+
+
 # ---------------------------------------------------------------- Work in place, stopped on the other computer
 
 

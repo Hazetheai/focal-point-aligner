@@ -769,7 +769,7 @@ class Project:
             report["set"] = s["name"]
             renames = {r["from"]: r["to"] for r in report.get("renamed") or []}
             if renames and not dry_run:
-                _rename_in_focal_json(state / "focal_points.json", renames)
+                _rename_in_focal_json(state / "focal_points.json", renames, s["source"])
             if report.get("renamed") or report.get("error"):
                 folders.append(report)
         return {
