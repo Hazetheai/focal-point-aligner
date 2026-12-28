@@ -3358,6 +3358,13 @@ class FocalPointAlignerCore:
         self.save_arrangement_slot(slot, names, method="manual", modified=False)
         return slot
 
+    def keep_arrange_draft(self):
+        """Put an order made by hand into its slot at once: another slot, a sort or Reverse would replace it.
+        Not on Original with every slot full: that takes slot 1's order, so it waits for leaving Arrange."""
+        slots = self._numeric_arrangement_slots()
+        if self.arrangement_active in slots or any(s not in self.arrangements for s in slots):
+            self.commit_arrange_draft_to_next_slot()
+
     def clear_arrangement_slot(self, slot: Optional[str] = None):
         """Remove a numeric slot and recall Original. Original cannot be cleared."""
         slot = str(slot or self.arrangement_active or "original")

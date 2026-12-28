@@ -180,6 +180,19 @@ def test_an_order_made_by_hand_stays(client, tmp_path):
     assert "2" not in client.get("/session").json()["arrangements"]
 
 
+def test_a_drag_on_original_with_every_slot_full_takes_none_until_leaving(client, tmp_path):
+    client.post("/session", json={"input_folder": str(_imgs(tmp_path, 3)), "output_folder": str(tmp_path / "out")})
+    first = [im["filename"] for im in client.get("/session").json()["images"]]
+    for slot in "123456":
+        client.post("/arrange/slot", json={"slot": slot})
+    client.post("/arrange/recall", json={"slot": "original"})
+    assert client.post("/order", json={"order": [2, 1, 0]}).json()["arrangements"]["1"] == first
+    client.post("/arrange/recall", json={"slot": "original"})   # taken back
+    assert client.post("/arrange/leave", json={}).json()["arrangements"]["1"] == first
+    client.post("/order", json={"order": [2, 1, 0]})
+    assert client.post("/arrange/leave", json={}).json()["arrangements"]["1"] == first[::-1]
+
+
 def _sse_events(response):
     """Parse SSE data payloads from a TestClient StreamingResponse."""
     assert response.status_code == 200
