@@ -1,7 +1,7 @@
 // The desktop page, driven in a browser. run.mjs calls setup() and one scenario at a time for each engine;
 // every scenario gets a page and a working directory of its own (the sets film, one, two and zed).
 import assert from 'node:assert/strict'
-import { cpSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
 let count = 0
@@ -689,6 +689,27 @@ export const scenarios = {
       return [line.scrollWidth > line.clientWidth + 1 || line.scrollHeight > line.clientHeight + 1 || box.bottom > bar.bottom + 1 || bar.bottom > innerHeight + 1, top() - before]
     })()`)
     if (clipped || moved) throw new Error(`clipped ${clipped}, moved ${moved}`)
+  },
+  /** The last working directory was moved or its disk is away: the start screen says so, and makes no empty one. */
+  async opener_workdir_gone({ p, url, call }) {
+    const { workdir } = await call('/workdir')
+    await call('/workdir/open', { path: `${workdir}-other` })
+    renameSync(workdir, `${workdir}-moved`)
+    await p.go(url)
+    await p.has('.opener-body')
+    await p.click('[title="Recent working directories"]')
+    await p.click(`[role=menuitem][title="${workdir}"]`)
+    await p.until(`/is not there/.test(document.querySelector('.statusbar').textContent)`, 'what happened to the folder')
+    // The next start: the engine has none open yet, and the page asks for the one used last.
+    await call('/prefs', { workdir })
+    const { identifier } = await p.cmd('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+      const real = window.fetch
+      window.fetch = (url, opts) => String(url) === '/workdir' ? Promise.resolve(Response.json({ workdir: null, sets: [] })) : real(url, opts)
+    })()` })
+    await p.go(url)
+    await p.until(`/is not there/.test(document.querySelector('.statusbar').textContent)`, 'what happened to the folder, at the start')
+    await p.cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+    assert.ok(!existsSync(workdir), 'an empty folder was made in its place')
   },
   /** A first start on a slow computer can take longer than the start screen is willing to stay empty. */
   async opener_waits_long({ p, url }) {

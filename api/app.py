@@ -1623,8 +1623,14 @@ def _open_project_set(name: str) -> dict:
 
 @app.post("/workdir/open")
 def workdir_open(body: WorkdirBody):
-    """Use a folder as the working directory (created if missing); remember it as recent."""
+    """Use a folder as the working directory; remember it as recent. A new one is created, but not one used
+    before: moved, renamed or on a disk that is not connected, an empty one in its place would look like lost work."""
     global _project, _project_seen
+    prefs = load_prefs()
+    used = [p for p in [prefs.get("workdir"), *prefs.get("recent_workdirs", [])] if p]
+    if not Path(body.path).expanduser().exists() and any(same_path(p, body.path) for p in used):
+        raise HTTPException(400, f"The working directory {body.path} is not there: it was moved or renamed, or its "
+                                 "disk is not connected. Choose it where it is now, or another one")
     try:
         _project = Project(body.path)
     except ValueError as e:

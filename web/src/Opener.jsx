@@ -208,7 +208,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
         if (cancelled) return
         if (current.workdir) applyPayload(current)
         else if (prefs.workdir) {
-          const data = await api.workdirOpen(prefs.workdir).catch(() => null)
+          const data = await api.workdirOpen(prefs.workdir).catch((e) => { if (!cancelled) setError(e.message) })
           if (!cancelled && data) applyPayload(data)
         }
       } catch {
