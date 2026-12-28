@@ -189,6 +189,26 @@ def test_a_whole_export_does_not_fail_while_dropbox_looks_into_its_folder(made, 
     assert len(refused) == 2 and not staging.exists() and _status(made) == "exported"
 
 
+def test_a_whole_export_is_no_error_when_its_empty_folder_stays_open_elsewhere(made, monkeypatch):
+    """Windows, held for longer than the app tries: all files were there, but the export ended in an error, and so
+    did the next one."""
+    core = _open(made)
+    staging = core.output_folder / in_place.EXPORT_STAGING
+    real = Path.rmdir
+
+    def rmdir(self):
+        if self == staging:
+            raise PermissionError(13, "in use")
+        real(self)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "rmdir", rmdir)
+        for _ in range(2):
+            assert core.export_aligned(core.output_folder) == 3
+            assert list(staging.iterdir()) == [] and _status(made) == "exported"
+    assert core.export_aligned(core.output_folder) == 3 and not staging.exists()
+
+
 def test_an_export_that_makes_nothing_keeps_the_one_before(made, monkeypatch):
     assert _export(made).returncode == 0
     old = _files(made)

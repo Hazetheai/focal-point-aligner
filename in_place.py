@@ -260,4 +260,7 @@ def clear_export(folder, whole=False) -> None:
     if whole:
         when_free(lambda: (staging / PLACING).unlink(missing_ok=True))
     if not export_unfinished(folder):
-        when_free(staging.rmdir)
+        try:
+            when_free(staging.rmdir)
+        except OSError:   # still in use: it is empty and says nothing about the export; the next one takes it away
+            pass
