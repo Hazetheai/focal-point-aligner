@@ -474,6 +474,22 @@ export const scenarios = {
     assert.notEqual(k[0].crop_scale, 1, 'the zoom at In was lost when the playhead moved')
     assert.equal(k[1].crop_scale, 1)
   },
+  /** Shift+click on the timeline, then the subject: as Help says, that is the new keyframe's focal point. */
+  async clip_add_keyframe({ p, open, saved }) {
+    await open('film')
+    await p.mouse(STAGE, [0.3, 0.5])
+    await p.idle()
+    const r = await p.box('.video-scrubber-track-wrap')
+    const at = { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5, modifiers: 8, button: 'left', clickCount: 1 }
+    for (const type of ['mousePressed', 'mouseReleased']) await p.cmd('Input.dispatchMouseEvent', { type, ...at })
+    await p.has('.video-kf-popover')
+    await p.idle()
+    await p.mouse(STAGE, [0.7, 0.5])
+    await p.idle()
+    const [first, added] = byName(await saved('film'), 'c1.mp4').keyframes
+    assert.ok(first.focal_x < 160, `the click moved the keyframe before: ${first.focal_x}`)
+    assert.ok(added.focal_x > 160, `the new keyframe stayed at ${added.focal_x}`)
+  },
   async clip_stills_range({ p, call, open, at }) {
     await open('film')
     await p.mouse('.video-scrubber-handle.in', [0.5, 0.5], [12, 0.5]) // In dragged along the track

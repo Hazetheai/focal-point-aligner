@@ -1364,6 +1364,8 @@ function VideoScrubber({
       const focal = currentFocal()
       setBusy(true)
       try {
+        await leaveFrame()
+        onLocalWork?.(f) // the next click on the picture is for this keyframe
         await flushLocalRangeIfNeeded()
         const placeAt = isPlace(img)
           ? interpolateFromKeyframes(img.keyframes || [], f, { x: clampPlace(img.place_x), y: clampPlace(img.place_y) })
