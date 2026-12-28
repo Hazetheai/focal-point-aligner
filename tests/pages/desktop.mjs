@@ -1,7 +1,7 @@
 // The desktop page, driven in a browser. run.mjs calls setup() and one scenario at a time for each engine;
 // every scenario gets a page and a working directory of its own (the sets film, one, two and zed).
 import assert from 'node:assert/strict'
-import { cpSync } from 'node:fs'
+import { cpSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 let count = 0
@@ -284,6 +284,20 @@ export const scenarios = {
     await p.keys('Enter')
     await p.idle()
     assert.ok(byName(await saved('one'), 'a1.jpg').focal)
+  },
+  /** A tall size (4:5, as the phone sends): "Portrait" is upright, on the button, in the header and in the file. */
+  async export_tall_size({ p, call, open, setFocals }) {
+    await setFocals('one', [[0, 200, 200]])
+    await call('/session/target', { target_width: 1080, target_height: 1350 })
+    await open('one')
+    await p.until(`/portrait · 1080×1350/.test(document.querySelector('.header-meta .status').textContent)`, 'the shape in the header')
+    await p.keys('e')
+    await p.has('.export-card')
+    await p.clickText('.export-card button', 'Portrait')
+    await p.until(`/Export complete/.test(document.querySelector('.export-card').textContent)`, 'the export')
+    const { width, height } = await call('/session').then(async (s) => JSON.parse(readFileSync(join(s.output_folder, 'fpa_export.json'), 'utf8')))
+      .then((r) => ({ width: r.target_width, height: r.target_height }))
+    assert.deepEqual([width, height], [1080, 1350])
   },
 
   // ---- keys faster than the server answers

@@ -85,7 +85,7 @@ The new files take the place of an earlier export when all of them are ready. If
 
 ![The export window](img/export.webp)
 
-*Landscape* and *Portrait* swap the output size's width and height for this export.
+*Landscape* and *Portrait* turn the output size for this export; the first button is the size as you set it.
 
 The switch at the top of the window chooses where this export goes. It starts at the choice made on the start screen, and you can change it here for this one export.
 

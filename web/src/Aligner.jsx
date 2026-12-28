@@ -4358,6 +4358,11 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     }
   }
 
+  // The engine's "portrait" means the set's size turned: with a tall size (4:5) that is the landscape one.
+  const tall = session.target_height > session.target_width
+  const shapeOf = (mode) => ((mode === 'portrait') !== tall ? 'portrait' : 'landscape')
+  const exportButtons = ['landscape', 'portrait'].map((mode) => ({ mode, shape: shapeOf(mode), label: shapeOf(mode) === 'portrait' ? 'Portrait' : 'Landscape' }))
+
   const paneTracks = `minmax(0, ${cols[0]}fr) 6px minmax(0, ${cols[1]}fr) 6px minmax(0, ${cols[2]}fr)`
   const originalGrid = neighbors.original === 'off'
     ? { gridTemplateColumns: 'minmax(0, 1fr)', gridTemplateRows: 'minmax(0, 1fr)' }
@@ -4380,7 +4385,7 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
           <div className="header-meta-text">
             <h2 title={img?.filename}>{img?.filename}</h2>
             <div className="status">
-              {session.current_idx + 1}/{session.total} · {session.alignment_mode}
+              {session.current_idx + 1}/{session.total} · {shapeOf(session.alignment_mode)}
               {' · '}{session.target_width}×{session.target_height}
               {session.export_mode === 'in_place' && (
                 <span
@@ -5158,22 +5163,17 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
             )}
             {!exportDone && (
               <div className="row" style={{ marginTop: 16 }}>
-                <button
-                  disabled={exporting}
-                  className={inPlaceExport ? 'danger' : ''}
-                  title={inPlaceExport ? 'Replace the files in their folder (landscape)' : 'Export landscape'}
-                  onClick={() => runExport('landscape')}
-                >
-                  {inPlaceExport ? 'Replace · Landscape' : 'Landscape'}
-                </button>
-                <button
-                  disabled={exporting}
-                  className="secondary"
-                  title={inPlaceExport ? 'Replace the files in their folder (portrait)' : 'Export portrait'}
-                  onClick={() => runExport('portrait')}
-                >
-                  {inPlaceExport ? 'Replace · Portrait' : 'Portrait'}
-                </button>
+                {exportButtons.map(({ mode, shape, label }) => (
+                  <button
+                    key={mode}
+                    disabled={exporting}
+                    className={mode === 'portrait' ? 'secondary' : inPlaceExport ? 'danger' : ''}
+                    title={inPlaceExport ? `Replace the files in their folder (${shape})` : `Export ${shape}`}
+                    onClick={() => runExport(mode)}
+                  >
+                    {inPlaceExport ? `Replace · ${label}` : label}
+                  </button>
+                ))}
               </div>
             )}
             {(exporting || progress) && (
