@@ -33,7 +33,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from focal_merge import read_when_free, replace_when_free, when_free
+from focal_merge import disk_paths, read_when_free, replace_when_free, when_free
 
 STAGING = ".fpa_in_place"
 MARKER = ".rendering"
@@ -91,13 +91,15 @@ def same_file(there, wanted) -> bool:
     return there[1] == wanted[1] or (there[1] % 10**9 == 0 and abs(there[1] - wanted[1]) < 10**9)
 
 
-def find(folder, name, wanted) -> Optional[Path]:
-    """The file ``name`` (or ``name`` with _2, _3… when the name was taken) in ``folder`` with that stamp."""
-    path, n = Path(folder) / name, 2
+def find(folder, name, wanted, on_disk=None) -> Optional[Path]:
+    """The file ``name`` (or ``name`` with _2, _3… when the name was taken) in ``folder`` with that stamp.
+    ``on_disk``: ``focal_merge.disk_paths()``, for a name the other computer may have spelled its own way."""
+    on_disk = on_disk or disk_paths()
+    path, n = on_disk(Path(folder) / name), 2
     while (found := stamp(path)) is not None or n == 2:   # (what had taken the name can be gone by now)
         if same_file(found, wanted):
             return path
-        path = Path(folder) / f"{Path(name).stem}_{n}{Path(name).suffix}"
+        path = on_disk(Path(folder) / f"{Path(name).stem}_{n}{Path(name).suffix}")
         n += 1
     return None
 

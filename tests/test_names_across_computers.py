@@ -477,3 +477,72 @@ def _to_the_other_computer(folder: Path, form) -> None:
             aside = path.with_name("on its way")
             path.rename(aside)
             aside.rename(path.with_name(form(path.name)))
+
+
+@pytest.mark.parametrize("stop", range(1, 9))
+@pytest.mark.parametrize("here", [NFD, NFC])
+def test_a_run_stopped_on_one_computer_is_finished_on_the_other(tmp_path, monkeypatch, here, stop):
+    if here is NFC:
+        exact_names(monkeypatch, tmp_path)
+    there = NFC if here is NFD else NFD
+    trash = tmp_path / "Trash"
+    trash.mkdir()
+    folder = _folder(tmp_path / "set", [there(n) for n in K])
+    config = {"input_folder": str(folder), "target_width": 40, "target_height": 30, "export_mode": "in_place"}
+    core = FocalPointAlignerCore(config)
+    core.focal_points = {0: (20, 20), 1: (50, 30)}
+    core.set_hold(3, 30)
+    core.save_focal_points()
+    montage_tags.edit_tags(folder, [there(n) for n in K], add=["all"])
+    montage_tags.edit_tags(folder, [there(K[3])], add=["last"])
+    left = [stop]
+
+    def stopping(*args):    # originals to the Trash (1, 2), kept ones aside (3, 4), all into the folder (5-8)
+        left[0] -= 1
+        if left[0] == 0:
+            raise KeyboardInterrupt
+
+    def to_trash(path):
+        stopping()
+        shutil.move(str(path), str(trash / Path(path).name))
+    replace = aligner_core.replace_when_free
+    with monkeypatch.context() as m:
+        m.setattr(in_place, "computer", lambda: {"name": "Other", "id": "1"})
+        m.setattr(aligner_core, "replace_when_free",
+                  lambda a, b: (Path(a).suffix == ".jpg" and stopping(), replace(a, b)))
+        with pytest.raises(KeyboardInterrupt):
+            core.export_in_place(trash=to_trash)
+    _to_the_other_computer(folder, here)
+    (folder / in_place.FINISH).mkdir()
+    monkeypatch.setattr(aligner_core, "move_to_trash", lambda p: shutil.move(str(p), str(trash / Path(p).name)))
+
+    core = FocalPointAlignerCore(config)
+    assert [NFC(f.name) for f in core.image_files] == [NFC(f"000{i}_{n}") for i, n in enumerate(K)]
+    assert not (folder / ".fpa_in_place").exists() and len(list(trash.iterdir())) == 2
+    assert core.hold_of(3) == 30 and [NFC(core.original_name(i)) for i in range(4)] == [NFC(n) for n in K]
+    on_disk = sorted(n for n in os.listdir(folder) if n.endswith(".jpg"))
+    assert sorted(_assets(folder)) == on_disk, "Montage on this computer finds every entry"
+    assert _assets(folder)[core.image_files[3].name] == {"tags": ["all", "last"]}
+    assert _json(folder / "focal_points.json")["order"] == [f.name for f in core.image_files]
+
+
+def test_a_discarded_picture_saved_again_in_the_other_spelling_is_one_entry(tmp_path, monkeypatch):
+    """The other computer saved the set once more while the run waited to be finished."""
+    folder = _folder(tmp_path / "set", MAC[1:3])
+    config = {"input_folder": str(folder), "target_width": 40, "target_height": 30, "export_mode": "in_place"}
+    data = {"_meta": {"version": "2.0"}, "order": [PC[1]], "discarded": [PC[2]], PC[2]: _focal(2),
+            PC[3]: _focal(3, other_tool=1)}
+    _write(folder / "focal_points.json", data)
+    core = FocalPointAlignerCore(config)
+    core.focal_points = {0: (20, 20)}
+    monkeypatch.setattr(aligner_core, "move_to_trash", lambda p: Path(p).unlink())
+    finish = core._finish_in_place
+
+    def saved_meanwhile(staging, record, *args):
+        now = _json(folder / "focal_points.json")
+        _write(folder / "focal_points.json", _spell(now, NFC if MAC[2] in now else NFD))
+        return finish(staging, record, *args)
+    core._finish_in_place = saved_meanwhile
+    core.export_in_place()
+    left = [NFC(k) for k in _json(folder / "focal_points.json") if NFC(k) in PC]
+    assert left == [PC[3]]

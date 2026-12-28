@@ -4280,6 +4280,7 @@ class FocalPointAlignerCore:
         folder), ``rendered`` and ``still_discarded`` to the record."""
         folder = self.input_folder
         items = record["items"]
+        on_disk = disk_paths()   # the record may be the other computer's, which spells "ü" its own way
         known = {}   # size -> the run's own files of that size
         for own in [*(s for item in items for s in (item["was"], item["ready"]) if s), *(d["was"] for d in record["discarded"])]:
             known.setdefault(own[0], []).append(own)
@@ -4287,6 +4288,7 @@ class FocalPointAlignerCore:
 
         def unknown(path):
             """``path`` when a file is there that is none of this run's: one of them, changed since."""
+            path = on_disk(path)
             there = in_place.stamp(path)
             return path if there and not any(in_place.same_file(there, k) for k in known.get(there[0], ())) else None
 
@@ -4295,7 +4297,7 @@ class FocalPointAlignerCore:
 
         def source(item):
             """Where the file was before the run, None when it is not there. (Another item's can be, by now.)"""
-            path = (media if item["own"] else folder) / item.get("path", item["old"])
+            path = on_disk((media if item["own"] else folder) / item.get("path", item["old"]))
             if unknown(path):
                 odd[f"{path.name} has changed"] = path
             return path if in_place.same_file(in_place.stamp(path), item["was"]) else None
@@ -4304,8 +4306,8 @@ class FocalPointAlignerCore:
         for i, item in enumerate(items):
             old = source(item)
             if item["ready"]:
-                new = in_place.find(staging, item["new"], item["ready"]) \
-                    or in_place.find(folder, item["new"], item["ready"])
+                new = in_place.find(staging, item["new"], item["ready"], on_disk) \
+                    or in_place.find(folder, item["new"], item["ready"], on_disk)
                 if new:
                     ready[i] = (new, old)
                     continue
@@ -4315,7 +4317,8 @@ class FocalPointAlignerCore:
                     ready[i] = (new, old)
                     continue
             name = kept_name(item)   # in staging first: its old name can be another one's new name by now
-            old = in_place.find(staging, name, item["was"]) or old or in_place.find(folder, name, item["was"])
+            old = in_place.find(staging, name, item["was"], on_disk) or old \
+                or in_place.find(folder, name, item["was"], on_disk)
             # (its render went when the Trash refused it; a duplicate that is a link is no picture without its original)
             if old and (item["focal"] or not item["ready"]) and not old.is_symlink():
                 kept[i] = old
@@ -4368,7 +4371,7 @@ class FocalPointAlignerCore:
         # (open in another program, gone, name too long) stays where it is; the rest goes on.
         for i, old in kept.items():
             name = kept_name(items[i])
-            if old.parent == staging or old == folder / name:
+            if old.parent == staging or old == on_disk(folder / name):
                 continue
             try:
                 replace_when_free(old, staging / name)
@@ -4399,7 +4402,9 @@ class FocalPointAlignerCore:
         items, final_names = record["items"], record["final"]
         try:
             now = json.loads(read_when_free(json_path).decode("utf-8"))
-            now = match_names(now, [item["old"] for item in items]) if isinstance(now, dict) else {}
+            known = [*(item["old"] for item in items), *(d["name"] for d in record["discarded"]),
+                     *record["orphans"], *record.get("gone", [])]
+            now = match_names(now, known) if isinstance(now, dict) else {}
         except (FileNotFoundError, ValueError):
             now = {}
         if file_versions.check("fpa.focal", now)[0] == file_versions.UNKNOWN:
