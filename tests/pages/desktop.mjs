@@ -262,6 +262,21 @@ export const scenarios = {
     assert.equal(await p.text('.header-meta h2'), 'b1.jpg', 'the set left came back on the screen')
   },
 
+  /** The same for a clip's focal point that is saved slowly. */
+  async leave_while_saving({ p, open, at }) {
+    await open('film')
+    await p.net({ late: 1500 })
+    await p.mouse(STAGE, [0.4, 0.4])
+    await p.until('window.__net.answered', 'the save')
+    await p.net({ late: 0 })
+    await p.keys('Escape')
+    await p.has('.set-row')
+    await open('two')
+    await at('b1.jpg')
+    await p.after(1600)
+    assert.equal(await p.text('.header-meta h2'), 'b1.jpg', 'the set left came back on the screen')
+  },
+
   /** Another set opened in a second window: what is done here must not land on its pictures. */
   async second_window({ p, call, open, saved }) {
     await open('one')

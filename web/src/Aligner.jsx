@@ -3404,7 +3404,7 @@ const KEY_WAIT_MS = 2000
 const NO_ANSWER_MS = 10000
 const noAnswer = () => new Promise((_, no) => { setTimeout(() => no(new Error('the engine does not answer')), NO_ANSWER_MS) })
 
-export default function Aligner({ session, setSession, batchMode, onFinished, theme = 'dark', onToggleTheme, onOpenHelp }) {
+export default function Aligner({ session, setSession: show, batchMode, onFinished, theme = 'dark', onToggleTheme, onOpenHelp }) {
   const [tab, setTab] = useState('original')
   const [pending, setPending] = useState(null)
   const [exportOpen, setExportOpen] = useState(false)
@@ -3609,8 +3609,13 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
     return () => { setHere.current = null; onSet(null) }
   }, [session.input_folder])
 
+  const setSession = (next) => {
+    if (typeof next === 'function') show((s) => s && next(s))
+    else if (next.input_folder === setHere.current) show(next) // not the answer for a set left meanwhile
+  }
+
   const apply = (next) => {
-    if (next.input_folder !== setHere.current) return // the answer for a set left meanwhile
+    if (next.input_folder !== setHere.current) return
     setSession(next)
     setPending(null)
     pendingRef.current = null
