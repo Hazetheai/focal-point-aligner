@@ -40,6 +40,8 @@ focal points of files that have not arrived through Dropbox yet.
 - `./focalpoint export --output` only replaces its own earlier exports in that folder.
 - Phone app: when the storage is full it says so and keeps your changes in memory; an update that arrives only in part no longer
   leaves the app blank offline; **Undo** keeps what you did since; **Send to Mac** opens at the picture you were on.
+- **Open in Montage** no longer says that your Place pictures play as Fill and need an export first: Montage plays them as
+  you framed them.
 - The buttons under the picture no longer overlap in narrow windows, and long messages on the start screen show in full.
 
 ## 0.8.1 (2026-12-27)

@@ -75,7 +75,7 @@ The trash button in the bar lists discarded pictures and brings them back.
 Two buttons at the right of the Arrange toolbar show the order as a sequence:
 
 - **Play the sequence** (film strip): flips through the aligned pictures full screen, in this order, again and again. Choose how long each one shows, from *6f* (a fast cut: 6 frames at 60 per second) to *2 s*; a picture with its own **Length** (set in Preview) keeps it. **Space** pauses, **← →** step one picture, **Esc** closes and stays on the picture shown. A picture without a focal point shows centred.
-- **Open in Montage** (only when Montage is on this computer): opens Montage's *Cut it yourself* page in the browser, already filled in with this set and the slot you are on, ready to pick music. Montage is started if it is not running. It plays your exported files when they match this order; otherwise it crops the originals at your focal points itself (export first if you use *Place*). For a folder added from outside the working directory, Montage finds your order only once the set has been exported. The same button is in the export window once an export is finished.
+- **Open in Montage** (only when Montage is on this computer): opens Montage's *Cut it yourself* page in the browser, already filled in with this set and the slot you are on, ready to pick music. Montage is started if it is not running. It plays your exported files when they match this order; otherwise it frames the originals itself, as you set them here. For a folder added from outside the working directory, Montage finds your order only once the set has been exported. The same button is in the export window once an export is finished.
 
 ## Export
 

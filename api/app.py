@@ -1045,9 +1045,7 @@ def montage_open(body: MontageOpenBody = MontageOpenBody()):
     exported = status["current"]
     use = "aligned" if exported else "source"
     note = None
-    if not exported and any(core.framing_for(i)["framing"] == "place" for i in range(core.total_images)):
-        note = "Montage crops the originals as Fill: export first to see your Place pictures as framed"
-    elif status["reason"] == "order":
+    if status["reason"] == "order":
         note = "The export is older than this order, so Montage uses the originals"
     elif status["reason"] == "content":
         note = "Focal points or settings changed since the export (older than these edits), so Montage uses the originals"

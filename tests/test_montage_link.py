@@ -402,6 +402,20 @@ def test_api_montage_status_and_open(client, workset):
     assert q["folder"] == [str(proj.output_dir("shoot"))], "Montage maps the exports back to the originals"
 
 
+def test_api_montage_plays_place_from_the_originals(client, workset):
+    """Montage reads Place and trim itself (since 0.12.0): the note said it crops them as Fill, export first."""
+    c, opened, calls, api_app = client
+    proj, _ = workset
+    core = api_app._core()
+    _focal_all(core)
+    core.export_aligned(proj.output_dir("shoot"), "landscape")
+    r = c.post("/framing", json={"index": 0, "framing": "place", "place_x": 0.25, "place_y": 0.6})
+    assert r.status_code == 200, r.text
+    body = c.post("/montage/open", json={}).json()
+    assert body["use"] == "source"
+    assert "Fill" not in body["note"] and "changed since the export" in body["note"]
+
+
 def test_api_montage_missing(client, monkeypatch):
     c, *_ = client
     monkeypatch.setenv("FPA_MONTAGE_ROOT", "")
