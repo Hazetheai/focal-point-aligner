@@ -1613,7 +1613,7 @@ def workdir_open(body: WorkdirBody):
         raise HTTPException(400, f"Cannot use {body.path}: {e}") from e
     _project_seen = set()
     key = str(_project.workdir)
-    recent = [p for p in load_prefs().get("recent_workdirs", []) if p != key]
+    recent = [p for p in load_prefs().get("recent_workdirs", []) if not same_path(p, key)]
     save_prefs({"workdir": key, "recent_workdirs": [key, *recent][:RECENT_LIMIT]})
     return _workdir_payload()
 
@@ -1717,7 +1717,7 @@ def workdir_phone_folders(body: PhoneFoldersBody):
         raise HTTPException(400, str(e)) from e
     merged = {**load_prefs(), **changes}
     phone, voice = merged.get("phone_folder"), merged.get("voice_folder")
-    if phone and voice and Path(voice).is_relative_to(phone):
+    if phone and voice and Path(voice).is_relative_to(respell(phone, voice)):
         raise HTTPException(400, "The voice folder is inside the phone folder, which is only read. "
                                  "Choose a folder outside it.")
     save_prefs(changes)
@@ -1840,8 +1840,10 @@ def workdir_fix_extensions(body: WorkdirFixBody):
 
 @app.post("/workdir/open-set")
 def workdir_open_set(body: WorkdirSetBody):
-    _project_seen.add(body.name)
-    return _open_project_set(body.name)
+    found = _proj().get(body.name)
+    name = found["name"] if found else body.name    # the page may have it as the other computer spells it
+    _project_seen.add(name)
+    return _open_project_set(name)
 
 
 @app.post("/workdir/next")

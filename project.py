@@ -38,7 +38,20 @@ import provenance
 import tags as montage_tags
 from aligner_core import JSON_VERSION
 from data_files import data_file_filter
-from focal_merge import is_entry_key, match_names, merge_focal_data, read_when_free, replace_when_free, WRITE_LOCK
+from focal_merge import (
+    WRITE_LOCK,
+    find_path,
+    folded,
+    is_entry_key,
+    match_names,
+    merge_focal_data,
+    read_when_free,
+    replace_when_free,
+    respell,
+    same_name,
+    same_path,
+    spelled_as,
+)
 from batch import (
     MEDIA_EXTENSIONS,
     _contains_media,
@@ -292,33 +305,40 @@ class Project:
     def sets(self):
         out = self.internal_sets()
         names = {s["name"] for s in self.sources}
-        clash = {n.lower() for n in names}
+        clash = {folded(n) for n in names}
+        # Windows can hold two folders whose names differ only in how "ü" is spelled: one that has data keeps it.
+        spellings = [same_name(s["name"]) for s in out]
+        twins = {s["name"] for s, n in zip(out, spellings)
+                 if spellings.count(n) > 1 and self._state_is_of(s["name"], s["source"])}
         first = set()   # names an in-workdir folder keeps although an added one has them too
         for s in out:  # an in-workdir folder that appeared later must not take an added set's focal data
-            if s["name"].lower() in clash and self._state_is_of(s["name"], s["source"]):
-                first.add(s["name"].lower())   # up to 0.8.1 it did, and the data under the name is its own now
-            else:
-                s["name"] = self._unique_name(s["name"], names)
+            if folded(s["name"]) in clash and self._state_is_of(s["name"], s["source"]):
+                first.add(folded(s["name"]))   # up to 0.8.1 it did, and the data under the name is its own now
+            elif s["name"] not in twins:
+                s["name"] = self._unique_name(s["name"], names | twins)
             names.add(s["name"])
         for src in self.sources:
             name = src["name"]
-            if name.lower() in first:
+            if folded(name) in first:
                 name = self._unique_name(name, names)
                 names.add(name)
-            out.append({"name": name, "source": Path(src["path"]), "external": True})
+            out.append({"name": name, "source": find_path(src["path"]), "external": True})
         return out
 
     def get(self, name: str):
-        for s in self.sets():
+        """The set of that name, spelled as here or as on the other computer (``s["name"]`` is as here)."""
+        sets = self.sets()
+        name = spelled_as(s["name"] for s in sets)(name)
+        for s in sets:
             if s["name"] == name:
                 return s
         return None
 
     def _unique_name(self, base: str, taken, free=lambda name: True) -> str:
         """``base``, else ``base-2``… Case is ignored: "Berlin" and "berlin" are one folder on disk."""
-        taken = {t.lower() for t in taken}
+        taken = {folded(t) for t in taken}
         name, n = base, 2
-        while name.lower() in taken or not free(name):
+        while folded(name) in taken or not free(name):
             name = f"{base}-{n}"
             n += 1
         return name
@@ -327,24 +347,24 @@ class Project:
         """Whether the focal data under ``name`` was last saved for ``folder``."""
         state = self.state_dir(name)
         made_for = provenance.resolve_stored(_read_json(state / "focal_points.json").get("_meta"), "source_folder", state)
-        return made_for is not None and made_for.resolve() == Path(folder).resolve()
+        return made_for is not None and same_path(made_for.resolve(), Path(folder).resolve())
 
     def _state_fits(self, name: str, folder: Path) -> bool:
         """Whether focal data left under ``name`` can be ``folder``'s: it is unless it was made for
         another folder that is still there (then this is not that folder, moved)."""
         meta = _read_json(self.state_dir(name) / "focal_points.json").get("_meta")
         made_for = meta.get("source_folder") if isinstance(meta, dict) else None
-        return not isinstance(made_for, str) or Path(made_for) == folder or not Path(made_for).is_dir()
+        return not isinstance(made_for, str) or same_path(made_for, folder) or not Path(made_for).is_dir()
 
     def state_dir(self, name: str) -> Path:
-        return self.workdir / STATE_DIR / "sets" / name
+        return find_path(self.workdir / STATE_DIR / "sets" / name)
 
     def output_dir(self, name: str) -> Path:
-        return self.workdir / f"{name}_aligned"
+        return find_path(self.workdir / f"{name}_aligned")
 
     def _inside_workdir(self, path: Path) -> bool:
         try:
-            path.relative_to(self.workdir)
+            path.relative_to(respell(self.workdir, path))
             return True
         except ValueError:
             return False
@@ -356,7 +376,7 @@ class Project:
         ``expand`` does that even when the folder also has loose media.
         """
         taken = {s["name"] for s in self.sets()}
-        known = {str(Path(s["path"]).resolve()) for s in self.sources}
+        known = [str(Path(s["path"]).resolve()) for s in self.sources]
         added = []
         for raw in paths:
             folder = Path(raw).expanduser().resolve()
@@ -374,11 +394,11 @@ class Project:
                 raise ValueError(f"No photos or videos in {folder}")
             for f in folders:
                 key = str(f)
-                if key in known:
+                if any(same_path(key, k) for k in known):
                     continue
                 name = self._unique_name(f.name, taken, lambda n: self._state_fits(n, f))
                 taken.add(name)
-                known.add(key)
+                known.append(key)
                 self.sources.append({
                     "name": name,
                     "path": key,
@@ -393,6 +413,7 @@ class Project:
     def remove_source(self, name: str) -> bool:
         """Forget an external folder. Its outputs and focal data stay in the working directory."""
         before = len(self.sources)
+        name = spelled_as(s["name"] for s in self.sources)(name)
         self.sources = [s for s in self.sources if s["name"] != name]
         if len(self.sources) != before:
             self.save()
@@ -402,12 +423,12 @@ class Project:
     # ---------- archives (phone app) ----------
 
     def _taken_names(self) -> set:
-        """Lower-cased names a new in-workdir set must not use: set names, anything in the
+        """Names (``folded``) a new in-workdir set must not use: set names, anything in the
         workdir, sets with exports (``<name>_aligned*``) and leftover state dirs."""
-        taken = {s["name"].lower() for s in self.sets()}
+        taken = {folded(s["name"]) for s in self.sets()}
         try:
             for p in self.workdir.iterdir():
-                n = p.name.lower()
+                n = folded(p.name)
                 taken.add(n)
                 cut = n.find("_aligned")
                 if cut > 0:
@@ -416,7 +437,7 @@ class Project:
             pass
         sets_root = self.workdir / STATE_DIR / "sets"
         try:
-            taken |= {p.name.lower() for p in sets_root.iterdir()}
+            taken |= {folded(p.name) for p in sets_root.iterdir()}
         except OSError:
             pass
         return taken
@@ -425,7 +446,7 @@ class Project:
         """``base``, or ``base-2``, ``base-3``… when that name is taken (case ignored)."""
         taken = self._taken_names()
         name, n = base, 2
-        while name.lower() in taken:
+        while folded(name) in taken:
             name = f"{base}-{n}"
             n += 1
         return name
@@ -492,9 +513,15 @@ class Project:
             tmp = self.workdir / f"{ARCHIVE_TMP_PREFIX}{uuid.uuid4().hex[:12]}"
             tmp.mkdir()
             state_made = False
+            renamed = {}
             try:
                 for info, fname in members:
                     target = tmp / fname
+                    n = 2
+                    while target.exists():   # a Mac takes two spellings of "ü" for one name
+                        target = tmp / f"{Path(fname).stem}_{n}{Path(fname).suffix}"
+                        renamed[fname] = target.name
+                        n += 1
                     with zf.open(info) as src, open(target, "xb") as out:
                         while chunk := src.read(1 << 20):
                             out.write(chunk)
@@ -504,6 +531,7 @@ class Project:
                         stamp = datetime(*info.date_time).timestamp()
                         os.utime(target, (stamp, stamp))
                 focal = tmp / "focal_points.json"
+                _rename_in_focal_json(focal, renamed, tmp)
                 data = {}
                 if focal.exists():
                     data = _read_json(focal)
@@ -513,6 +541,7 @@ class Project:
                 sidecar = tmp / "montage.json"
                 if sidecar.exists():
                     try:
+                        montage_tags.rename_keys(tmp, renamed)
                         montage_tags.read_sidecar(tmp)
                     except montage_tags.SidecarError:
                         sidecar.unlink()  # an unusable sidecar would block every tag edit
@@ -698,7 +727,7 @@ class Project:
         s = self.get(name)
         if s is None:
             raise KeyError(name)
-        source = Path(s["source"])
+        name, source = s["name"], Path(s["source"])
         if not source.is_dir():
             raise ValueError(f"Source folder is missing: {source}")
         self._seed_state(name, source, resolve=True)
@@ -738,7 +767,7 @@ class Project:
                 raise ValueError(f"No set named {name}")
             out = self.output_dir(name)
             folders.append(out if use_aligned and _has_export(out) else Path(s["source"]))
-            prefixes.append(name)
+            prefixes.append(s["name"])
         return merge_folders(folders, dest, use_aligned=False, delete_sources=False, prefixes=prefixes)
 
     def fix_extensions(self, dry_run: bool = False) -> dict:

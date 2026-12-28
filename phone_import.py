@@ -30,6 +30,7 @@ from io import BytesIO
 from pathlib import Path
 
 from aligner_core import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
+from focal_merge import respell
 from project import (ARCHIVE_STATE_FILES, PROJECT_FILE, Project, _archive_members, _archive_set_name, _UNSAFE_NAME,
                      rename_when_free)
 from tags import is_online_only
@@ -301,7 +302,7 @@ def check_phone_folder(folder, workdir=None) -> Path:
         raise PhoneImportError("That is inside the Photos library. Import into an ordinary folder and choose that.")
     if not path.is_dir():
         raise PhoneImportError(f"The phone folder is missing: {path}")
-    if workdir is not None and path.is_relative_to(Path(workdir).resolve()):
+    if workdir is not None and path.is_relative_to(respell(Path(workdir).resolve(), path)):
         raise PhoneImportError("The phone folder is inside the working directory. Choose a folder outside it.")
     return path
 

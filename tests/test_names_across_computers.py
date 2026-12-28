@@ -261,6 +261,147 @@ def test_a_skipped_file_does_not_take_the_other_spelling_along(tmp_path, pc_disk
     assert [f.name for f in _core(folder, tmp_path / "out").image_files] == [MAC[1]]
 
 
+# ---------------------------------------------------------------- sets of a working directory
+
+
+def test_a_set_opens_by_either_spelling(tmp_path, client):
+    work = tmp_path / "work"
+    _folder(work / NFD(SET), ["a.jpg"])
+    _folder(tmp_path / "away" / "Bäder", ["b.jpg"])
+    client.post("/workdir/open", json={"path": str(work)})
+    client.post("/workdir/add", json={"paths": [str(tmp_path / "away" / "Bäder")]})
+    r = client.post("/workdir/open-set", json={"name": NFC(SET)})
+    assert r.status_code == 200 and r.json()["set"] == NFD(SET)
+    # Opened already: "next" goes on to the other one.
+    assert client.post("/workdir/next", json={}).json()["set"] == "Bäder"
+    assert client.post("/workdir/next", json={}).json()["session"] is None
+    r = client.post("/workdir/merge", json={"names": [NFC(SET), NFD("Bäder")], "dest_name": "both"})
+    assert r.json()["report"]["merged_count"] == 2
+    assert client.post("/workdir/remove", json={"name": NFD("Bäder")}).status_code == 200
+    assert client.post("/workdir/open-set", json={"name": "Kuche"}).status_code == 404
+
+
+def test_a_working_directory_is_listed_once_in_recent(tmp_path, client):
+    (tmp_path / NFD("Büro")).mkdir()
+    if not (tmp_path / NFC("Büro")).exists():
+        pytest.skip("this disk tells the two folders apart")
+    for form in (NFD, NFC):
+        client.post("/workdir/open", json={"path": str(tmp_path / form("Büro"))})
+    assert api_app.load_prefs()["recent_workdirs"] == [str((tmp_path / NFC("Büro")).resolve())]
+
+
+def test_new_sets_do_not_take_a_name_that_is_there_in_the_other_spelling(tmp_path):
+    work = tmp_path / "work"
+    _folder(work / NFD(SET), ["a.jpg"])
+    proj = Project(work)
+    sent = tmp_path / "sent.zip"
+    with zipfile.ZipFile(sent, "w") as zf:
+        zf.writestr(NFC(f"{SET}/b.jpg"), _img(tmp_path / "b.jpg"))
+    assert proj.import_archive(sent) == NFC(SET) + "-2"
+    assert proj.create_set(NFC(SET), lambda d: [_img(d / "c.jpg") and "c.jpg"]) == NFC(SET) + "-3"
+    away = _folder(tmp_path / "away" / NFC(SET), ["d.jpg"])
+    assert proj.add_sources([away]) == [NFC(SET) + "-4"]
+
+
+def test_an_added_set_and_a_folder_of_its_name_do_not_share_their_data(tmp_path):
+    work = tmp_path / "work"
+    proj = Project(work)
+    away = _folder(tmp_path / "away" / NFC(SET), ["a.jpg"])
+    proj.add_sources([away])
+    core = FocalPointAlignerCore(proj.core_config(NFC(SET), 40, 30))
+    core.focal_points = {0: (7, 7)}
+    core.save_focal_points()
+    _folder(work / NFD(SET), ["a.jpg"])     # comes later, from the other computer
+    sets = {s["name"]: s["focal_count"] for s in proj.list_sets()}
+    assert sets == {NFD(SET) + "-2": 0, NFC(SET): 1}
+
+
+def test_a_folder_added_again_in_the_other_spelling_is_the_same_one(tmp_path):
+    away = _folder(tmp_path / "away" / NFD(SET), ["a.jpg"])
+    other = tmp_path / "away" / NFC(SET)
+    if not other.exists():
+        pytest.skip("this disk tells the two folders apart")
+    proj = Project(tmp_path / "work")
+    proj.add_sources([away])
+    core = FocalPointAlignerCore(proj.core_config(NFD(SET), 40, 30))
+    core.focal_points = {0: (7, 7)}
+    core.save_focal_points()
+    assert proj.add_sources([other]) == []
+    proj.remove_source(NFD(SET))
+    assert proj.add_sources([other]) == [NFC(SET)]      # and not -2: its focal points are there
+    assert proj.list_sets()[0]["focal_count"] == 1
+
+
+def test_a_folder_inside_the_working_directory_is_not_added_twice(tmp_path):
+    folder = _folder(tmp_path / NFD("Büro") / "set", ["a.jpg"])
+    if not (tmp_path / NFC("Büro")).exists():
+        pytest.skip("this disk tells the two folders apart")
+    proj = Project(tmp_path / NFC("Büro"))
+    assert proj.add_sources([folder]) == [] and len(proj.sets()) == 1
+    with pytest.raises(phone_import.PhoneImportError, match="inside the working directory"):
+        phone_import.check_phone_folder(folder, proj.workdir)
+
+
+def test_the_voice_folder_is_not_taken_from_inside_the_phone_folder(tmp_path, client):
+    (tmp_path / NFD("Büro") / "Voice").mkdir(parents=True)
+    if not (tmp_path / NFC("Büro")).exists():
+        pytest.skip("this disk tells the two folders apart")
+    client.post("/workdir/open", json={"path": str(tmp_path / "work")})
+    r = client.post("/workdir/phone/folders", json={"phone_folder": str(tmp_path / NFC("Büro")),
+                                                    "voice_folder": str(tmp_path / NFD("Büro") / "Voice")})
+    assert r.status_code == 400 and "inside the phone folder" in r.json()["detail"]
+
+
+def test_paths_below_a_folder_spelled_differently_stay_portable(tmp_path, monkeypatch):
+    monkeypatch.setattr(provenance, "dropbox_root", lambda: str(tmp_path / NFC("Jürgen")))
+    base = tmp_path / NFC("Jürgen") / "work" / ".fpa"
+    base.mkdir(parents=True)
+    media = tmp_path / NFD("Jürgen") / "Fotos"
+    media.mkdir(parents=True, exist_ok=True)
+    if not (tmp_path / NFC("Jürgen") / "Fotos").exists():
+        pytest.skip("this disk tells the two folders apart")
+    d = provenance.add_portable({}, "source_folder", media, base)
+    assert (d["source_folder_rel"], d["source_folder_dropbox"]) == ("../../Fotos", "dropbox://Fotos")
+
+
+def test_a_set_the_mac_added_is_found_on_the_pc(tmp_path, pc_disk):
+    """Its name in fpa_project.json is the Mac's; its data and exports came through Dropbox."""
+    work = tmp_path / "work"
+    _write(work / "fpa_project.json", {"version": 1, "mode": "copy", "sources": [
+        {"name": NFD(SET), "path": str(tmp_path / "away" / NFD(SET))}]})
+    away = _folder(tmp_path / "away" / NFC(SET), [PC[1]])
+    _write(work / ".fpa" / "sets" / NFC(SET) / "focal_points.json", {
+        "_meta": {"version": "2.0", "source_folder": "/away", "source_folder_rel": NFD(f"../../../../away/{SET}")},
+        MAC[1]: _focal(9)})
+    _img(work / NFC(f"{SET}_aligned") / "0000.jpg")
+    proj = Project(work)
+    info = proj.list_sets()[0]
+    assert (info["available"], info["focal_count"], info["status"]) == (True, 1, "exported")
+    core = FocalPointAlignerCore(proj.core_config(NFD(SET), 40, 30))
+    assert core.focal_points == {0: (9, 5)}
+    core.save_focal_points()
+    assert sorted(os.listdir(work / ".fpa" / "sets")) == [NFC(SET)]
+    meta = _json(work / ".fpa" / "sets" / NFC(SET) / "focal_points.json")["_meta"]
+    assert provenance.resolve_stored({"p_rel": NFD(meta["source_folder_rel"])}, "p", core.state_folder) == away
+
+
+def test_two_folders_that_differ_only_in_the_spelling_stay_two_sets(tmp_path, pc_disk):
+    work = tmp_path / "work"
+    for form in (NFC, NFD):
+        _folder(work / form(SET), ["a.jpg"])
+        _write(work / ".fpa" / "sets" / form(SET) / "focal_points.json", {
+            "_meta": {"version": "2.0", "source_folder_rel": f"../../../{form(SET)}"},
+            "a.jpg": _focal(1 if form is NFC else 2)})
+    proj = Project(work)
+    names = [s["name"] for s in proj.sets()]
+    assert sorted(names) == sorted([NFC(SET), NFD(SET)])
+    for name, x in ((NFC(SET), 1), (NFD(SET), 2)):
+        core = FocalPointAlignerCore(proj.core_config(name, 40, 30))
+        assert core.input_folder.name == name and core.focal_points == {0: (x, 5)}
+    shutil.rmtree(work / ".fpa")            # new ones: each gets data of its own on every computer
+    assert len({NFC(s["name"]) for s in Project(work).sets()}) == 2
+
+
 # ---------------------------------------------------------------- folder tools, zips
 
 
@@ -299,6 +440,23 @@ def test_a_merge_into_its_own_source_is_not_deleted_with_it(tmp_path):
         pytest.skip("this disk tells the two folders apart")
     report = batch.merge_folders([src], tmp_path / NFC(SET) / "all", use_aligned=False, delete_sources=True)
     assert not report["deleted"] and (src / "a.jpg").exists()
+
+
+def test_a_zip_with_two_pictures_that_differ_only_in_the_spelling(tmp_path):
+    pics = {PC[1]: _img(tmp_path / "1.jpg", (1, 2, 3)), MAC[1]: _img(tmp_path / "2.jpg", (200, 2, 3))}
+    sent = tmp_path / "sent.zip"
+    with zipfile.ZipFile(sent, "w") as zf:
+        for name, raw in pics.items():
+            zf.writestr(f"set/{name}", raw)
+        zf.writestr("set/focal_points.json", json.dumps({
+            "_meta": {"version": "2.0"}, "order": [MAC[1], PC[1]], PC[1]: _focal(1), MAC[1]: _focal(2)}))
+        zf.writestr("set/montage.json", json.dumps({"assets": {PC[1]: {"tags": ["one"]}, MAC[1]: {"tags": ["two"]}}}))
+    proj = Project(tmp_path / "work")
+    core = FocalPointAlignerCore(proj.core_config(proj.import_archive(sent), 40, 30))
+    assert [f.read_bytes() for f in core.image_files] == [pics[MAC[1]], pics[PC[1]]]
+    assert [core.focal_points[i][0] for i in range(2)] == [2, 1]
+    files = montage_tags.folder_tags(core.input_folder, [f.name for f in core.image_files])["files"]
+    assert list(files.values()) == [["two"], ["one"]]
 
 
 # ---------------------------------------------------------------- Work in place, stopped on the other computer

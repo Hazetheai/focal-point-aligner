@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Optional
 
 import interop_registry
+from focal_merge import find_path, respell
 
 APP_NAME = "Focal Point Aligner"
 TOOL_ID = "aligner"
@@ -83,8 +84,9 @@ def dropbox_root() -> Optional[str]:
 def relative_path(path, base) -> Optional[str]:
     """``path`` relative to the folder ``base`` with ``/`` separators; None when there is none
     (another drive on Windows)."""
+    path, base = os.path.realpath(str(path)), os.path.realpath(str(base))
     try:
-        rel = os.path.relpath(os.path.realpath(str(path)), os.path.realpath(str(base)))
+        rel = os.path.relpath(path, respell(base, path))
     except ValueError:
         return None
     return rel.replace(os.sep, "/")
@@ -96,7 +98,7 @@ def dropbox_path(path, root: Optional[str] = None) -> Optional[str]:
     if not root:
         return None
     real = os.path.realpath(str(path))
-    root = os.path.realpath(root)
+    root = str(respell(os.path.realpath(root), real))
     if real == root:
         return DROPBOX_SCHEME
     if not real.startswith(root.rstrip(os.sep) + os.sep):
@@ -126,8 +128,8 @@ def drop_portable(d: dict, key: str) -> None:
 
 def resolve_stored(d: dict, key: str, base) -> Optional[Path]:
     """A path stored with ``add_portable``: the relative form (against ``base``), then the
-    ``dropbox://`` form, then the absolute one; the first that exists, else the last given (the absolute
-    path as written)."""
+    ``dropbox://`` form, then the absolute one; the first that exists (as it is spelled on this disk:
+    ``find_path``), else the last given (the absolute path as written)."""
     if not isinstance(d, dict):
         return None
     candidates = []
@@ -142,7 +144,7 @@ def resolve_stored(d: dict, key: str, base) -> Optional[Path]:
     absolute = d.get(key)
     if isinstance(absolute, str) and absolute:
         candidates.append(Path(absolute))
-    for c in candidates:
+    for c in map(find_path, candidates):
         if c.exists():
             return c
     return candidates[-1] if candidates else None  # as Montage's pick_path: the absolute one as written
