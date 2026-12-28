@@ -574,3 +574,15 @@ def test_a_point_set_by_hand_beats_an_automatic_one(tmp_path):
     assert [core.focal_points[i][0] for i in range(2)] == [11, 12] and core.auto_center_flags[0] is False
     core.save_focal_points()
     assert _json(core.json_path)[MAC[1]]["track"] == "a"
+
+
+def test_two_sets_that_differ_only_in_the_spelling_have_their_own_exports(tmp_path, pc_disk):
+    work = tmp_path / "work"
+    for form in (NFC, NFD):
+        _folder(work / form(SET), ["a.jpg"])
+        _write(work / ".fpa" / "sets" / form(SET) / "focal_points.json", {
+            "_meta": {"version": "2.0", "source_folder_rel": f"../../../{form(SET)}"}, "a.jpg": _focal(20)})
+    _img(work / f"{NFD(SET)}_aligned" / "0000.jpg")
+    proj = Project(work)
+    assert {s["name"]: s["status"] for s in proj.list_sets()} == {NFC(SET): "in_progress", NFD(SET): "exported"}
+    assert proj.output_dir(NFC(SET)).name == f"{NFC(SET)}_aligned"

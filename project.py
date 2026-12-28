@@ -360,7 +360,13 @@ class Project:
         return find_path(self.workdir / STATE_DIR / "sets" / name)
 
     def output_dir(self, name: str) -> Path:
-        return find_path(self.workdir / f"{name}_aligned")
+        found = find_path(self.workdir / f"{name}_aligned")
+        other = found.name[:-len("_aligned")]
+        if other != name:   # on Windows it can be the export of another set, whose name differs only in this
+            here = os.listdir(self.workdir)
+            if name in here and other in here:
+                return self.workdir / f"{name}_aligned"
+        return found
 
     def _inside_workdir(self, path: Path) -> bool:
         try:
