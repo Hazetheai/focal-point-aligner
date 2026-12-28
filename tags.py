@@ -43,7 +43,7 @@ from typing import Iterable, Optional
 import file_versions
 import montage_home
 import provenance
-from focal_merge import replace_when_free
+from focal_merge import replace_when_free, same_name
 
 logger = logging.getLogger(__name__)
 
@@ -194,6 +194,55 @@ def parse_tags(values: Iterable) -> set:
     return out
 
 
+class _Entries:
+    """A sidecar's ``assets`` by the names of files on this disk. The other computer may have written "Küche.jpg"
+    with the other spelling of "ü" (``same_name``): that entry is the file's too, unless the folder has a file of
+    that very name or it is one of ``names`` (files that were just renamed or removed)."""
+
+    def __init__(self, assets: dict, folder, names: Iterable[str] = ()):
+        self.assets, self.folder, self.others = assets, folder, set(names)
+        self._listed = False
+        self._keys: dict = {}
+        for k in assets:
+            self._keys.setdefault(same_name(k), []).append(k)
+
+    def _is_another_file(self, key) -> bool:
+        if not self._listed:
+            self._listed = True
+            try:
+                self.others.update(os.listdir(self.folder))
+            except OSError:
+                pass
+        return key in self.others
+
+    def keys(self, name) -> list:
+        """The keys of the file's entries (two when both computers wrote one), its own spelling first."""
+        same = [k for k in self._keys.get(same_name(name), ()) if k != name and k in self.assets]
+        return [name] * (name in self.assets) + [k for k in same if not self._is_another_file(k)]
+
+    def get(self, name):
+        """The file's entry, two of them joined; None when it has none."""
+        entry = None
+        for k in reversed(self.keys(name)):
+            entry = self.assets[k] if entry is None else _merge_entry(entry, self.assets[k])
+        return entry
+
+    def pop(self, name):
+        entry = self.get(name)
+        for k in self.keys(name):
+            del self.assets[k]
+        return entry
+
+    def put(self, name, entry) -> None:
+        """The one entry of the file from now on, under the key that is there (the other computer finds it by
+        that), else its name on this disk, by which Montage here finds it."""
+        key = [*self.keys(name), name][0]
+        self.pop(name)
+        self.assets[key] = entry
+        if key not in self._keys.setdefault(same_name(key), []):
+            self._keys[same_name(key)].append(key)
+
+
 def _entry_tags(entry) -> list:
     if not isinstance(entry, dict):
         return []
@@ -216,7 +265,7 @@ def folder_tags(folder, filenames: Iterable[str]) -> dict:
         sc = read_sidecar(folder)
     except SidecarError as err:
         return {"available": False, "error": str(err), "folder_tags": [], "files": {n: [] for n in names}}
-    assets = sc.get("assets") or {}
+    assets = _Entries(sc.get("assets") or {}, folder, names)
     refusal = write_refusal(sc) if sc else None
     return {
         # Another major version: its tags are shown, but not editable here.
@@ -249,11 +298,13 @@ def edit_tags(folder, filenames: Iterable[str], add: Iterable = (), remove: Iter
         assets = sc.get("assets")
         if assets is None:
             assets = {}
+        entries = _Entries(assets, folder, names)
         result = {}
         changed = False
         for n in names:
-            entry = assets.get(n, {})
-            if not isinstance(entry, dict):
+            keys = entries.keys(n)
+            entry = entries.get(n) if keys else {}
+            if not all(isinstance(assets[k], dict) for k in keys):
                 raise SidecarError(f"{sidecar_path(folder)}: entry for {n!r} is not an object")
             before = set(_entry_tags(entry))
             after = (before | add_set) - remove_set
@@ -264,9 +315,9 @@ def edit_tags(folder, filenames: Iterable[str], add: Iterable = (), remove: Iter
                 else:
                     entry.pop("tags", None)
                 if entry:
-                    assets[n] = entry
+                    entries.put(n, entry)
                 else:
-                    assets.pop(n, None)
+                    entries.pop(n)
                 changed = True
             result[n] = sorted(after)
         if changed:
@@ -325,10 +376,12 @@ def rename_keys(folder, renames: dict, tmp_name: Optional[str] = None) -> bool:
         if not assets:
             return False
         # All out first: a new name can be another file's old one (0000_a.jpg <-> 0001_a.jpg).
-        moved = {old: assets.pop(old) for old, new in renames.items() if old != new and old in assets}
+        entries = _Entries(assets, folder, renames)
+        moved = {old: entries.pop(old) for old, new in renames.items() if old != new and entries.keys(old)}
         changed = bool(moved)
+        entries = _Entries(assets, folder)
         for old, entry in moved.items():
-            assets[renames[old]] = _merge_entry(assets.get(renames[old]), entry)
+            entries.put(renames[old], _merge_entry(entries.get(renames[old]), entry))
         if changed:
             write_sidecar(folder, sc, tmp_name)
         return changed
@@ -364,7 +417,7 @@ def copy_key(folder, src: str, dst: str, dst_folder=None) -> bool:
         return False
     with _lock:
         sc = read_sidecar(folder)
-        entry = (sc.get("assets") or {}).get(src)
+        entry = _Entries(sc.get("assets") or {}, folder).get(src)
         if not isinstance(entry, dict):
             return False
         new = {k: copy.deepcopy(v) for k, v in entry.items() if k not in RESOLVE_KEYS}
@@ -375,7 +428,7 @@ def copy_key(folder, src: str, dst: str, dst_folder=None) -> bool:
         assets = out.get("assets") or {}
         if assets.get(dst) == new:
             return False
-        assets[dst] = new
+        _Entries(assets, dst_folder).put(dst, new)
         out.setdefault("_meta", dict(SIDECAR_META))
         out["assets"] = assets
         write_sidecar(dst_folder, out)
@@ -398,7 +451,7 @@ def add_stills(src_folder, src: str, dst_folder, names: Iterable[str], thread: s
         return False
     with _lock:
         src_sc = read_sidecar(src_folder)
-        entry = (src_sc.get("assets") or {}).get(src)
+        entry = _Entries(src_sc.get("assets") or {}, src_folder).get(src)
         base = {k: copy.deepcopy(v) for k, v in entry.items() if k not in RESOLVE_KEYS} \
             if isinstance(entry, dict) else {}
         if not base.get("thread"):
@@ -406,8 +459,9 @@ def add_stills(src_folder, src: str, dst_folder, names: Iterable[str], thread: s
         same = sidecar_path(dst_folder).resolve() == sidecar_path(src_folder).resolve()
         out = src_sc if same else read_sidecar(dst_folder)
         assets = out.get("assets") or {}
+        entries = _Entries(assets, dst_folder)
         for name in names:
-            assets[name] = copy.deepcopy(base)
+            entries.put(name, copy.deepcopy(base))
         out.setdefault("_meta", dict(SIDECAR_META))
         out.setdefault("tags", [])
         out["assets"] = assets
@@ -423,11 +477,12 @@ def drop_keys(folder, names: Iterable[str]) -> bool:
     with _lock:
         sc = read_sidecar(folder)
         assets = sc.get("assets") or {}
-        gone = [n for n in names if n in assets]
+        entries = _Entries(assets, folder, names)
+        gone = [n for n in names if entries.keys(n)]
         if not gone:
             return False
         for n in gone:
-            del assets[n]
+            entries.pop(n)
         write_sidecar(folder, sc)
         return True
 
@@ -457,14 +512,16 @@ def move_keys(src_folder, dst_folder, names: Iterable[str], tmp_name: Optional[s
     with _lock:
         src = read_sidecar(src_folder)
         src_assets = src.get("assets") or {}
-        moving = [n for n in names if n in src_assets]
+        entries = _Entries(src_assets, src_folder, names)
+        moving = [n for n in names if entries.keys(n)]
         if not moving:
             return []
         dst = read_sidecar(dst_folder) if sidecar_path(dst_folder).exists() else {}
         dst.setdefault("_meta", dict(SIDECAR_META))
         dst_assets = dst.get("assets") or {}
+        there = _Entries(dst_assets, dst_folder, names)
         for n in moving:
-            dst_assets[n] = _merge_entry(dst_assets.get(n), src_assets.pop(n))
+            there.put(n, _merge_entry(there.get(n), entries.pop(n)))
         dst["assets"] = dst_assets
         write_sidecar(dst_folder, dst, tmp_name)
         src["assets"] = src_assets
@@ -500,16 +557,17 @@ def move_sidecar(src_folder, dst_folder) -> str:
         if folder:
             out["tags"] = folder
         assets = out.setdefault("assets", {})
+        entries = _Entries(assets, dst_folder)
         for name, entry in old_assets.items():
-            have = assets.get(name)
+            have = entries.get(name)
             if not isinstance(have, dict):
-                assets[name] = copy.deepcopy(entry)
+                entries.put(name, copy.deepcopy(entry))
                 continue
             merged = {**copy.deepcopy(entry), **have}
             tags = sorted(set(_entry_tags(have)) | set(_entry_tags(entry)))
             if tags:
                 merged["tags"] = tags
-            assets[name] = merged
+            entries.put(name, merged)
         write_sidecar(dst_folder, out)
         src.replace(src.with_name(SIDECAR + ".merged"))
         return "merged"
@@ -560,7 +618,7 @@ def library_vocabulary(path) -> Counter:
             for t in a.get("tags") or []:
                 if not isinstance(t, str):
                     continue
-                t = t.strip().lower()
+                t = same_name(t.strip().lower())   # (a tag from a folder's name can be spelled the Mac's way)
                 if t and ":" not in t and t not in LIBRARY_SKIP:
                     counts[t] += 1
     except (OSError, ValueError) as err:

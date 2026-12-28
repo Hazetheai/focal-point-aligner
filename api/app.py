@@ -32,7 +32,7 @@ from batch import (
     move_aligned_outputs,
 )
 
-from focal_merge import read_when_free, replace_when_free
+from focal_merge import read_when_free, replace_when_free, respell, same_path, spelled_as
 from project import Project  # noqa: E402
 from api import win_dialogs
 
@@ -992,12 +992,14 @@ def post_tags(body: TagsBody):
     if not body.files:
         raise HTTPException(400, "No files given")
     names = {p.name for p in core.image_files}
-    unknown = [f for f in body.files if f not in names]
+    spelled = spelled_as(names)
+    wanted = [spelled(f) for f in body.files]
+    unknown = [f for f in wanted if f not in names]
     if unknown:
         raise HTTPException(400, f"Not in this session: {', '.join(unknown[:5])}")
     try:
         files = montage_tags.edit_tags_in(
-            {f: n for f, n in core.tag_groups(body.files).items() if n}, body.add, body.remove)
+            {f: n for f, n in core.tag_groups(wanted).items() if n}, body.add, body.remove)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
     except montage_tags.SidecarError as e:

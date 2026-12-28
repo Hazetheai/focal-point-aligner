@@ -83,6 +83,85 @@ def pc_disk(tmp_path, monkeypatch):
     exact_names(monkeypatch, tmp_path)
 
 
+# ---------------------------------------------------------------- tags
+
+
+def test_tags_from_the_pc_show_and_stay_one_entry(tmp_path, client):
+    folder = _folder(tmp_path / "work" / NFD(SET), MAC[1:3])
+    _sidecar(folder, {PC[1]: {"tags": ["grün"], "relations": {"pairs": [PC[2]]}, "note": "n"}})
+    client.post("/workdir/open", json={"path": str(tmp_path / "work")})
+    client.post("/workdir/open-set", json={"name": NFD(SET)})
+    assert client.get("/tags").json()["files"] == {MAC[1]: ["grün"], MAC[2]: []}
+    # The key stays as Montage on the PC finds it, with what else is in the entry.
+    r = client.post("/tags", json={"files": [MAC[1], PC[2]], "add": ["night"]})
+    assert r.json()["files"] == {MAC[1]: ["grün", "night"], MAC[2]: ["night"]}
+    assert _assets(folder) == {PC[1]: {"tags": ["grün", "night"], "relations": {"pairs": [PC[2]]}, "note": "n"},
+                               MAC[2]: {"tags": ["night"]}}
+    client.post("/tags", json={"files": [MAC[1], MAC[2]], "remove": ["night", "grün"]})
+    assert _assets(folder) == {PC[1]: {"relations": {"pairs": [PC[2]]}, "note": "n"}}
+
+
+def test_two_entries_for_one_file_become_one(tmp_path):
+    folder = _folder(tmp_path, MAC[1:2])
+    _sidecar(folder, {PC[1]: {"tags": ["pc"], "sound": "own"}, MAC[1]: {"tags": ["mac"], "thread": "t"}})
+    assert montage_tags.folder_tags(folder, [MAC[1]])["files"] == {MAC[1]: ["mac", "pc"]}
+    montage_tags.edit_tags(folder, [MAC[1]], add=["new"])
+    assert _assets(folder) == {MAC[1]: {"tags": ["mac", "new", "pc"], "sound": "own", "thread": "t"}}
+
+
+def test_a_tag_removed_from_two_entries_is_gone(tmp_path):
+    folder = _folder(tmp_path, MAC[1:2])
+    _sidecar(folder, {PC[1]: {"tags": ["x"]}, MAC[1]: {"tags": ["x"]}})
+    assert montage_tags.edit_tags(folder, [MAC[1]], remove=["x"]) == {MAC[1]: []}
+    assert _assets(folder) == {}
+
+
+def test_two_files_that_differ_only_in_the_spelling_keep_their_own_tags(tmp_path, pc_disk):
+    folder = _folder(tmp_path / "set", [MAC[1], PC[1]])
+    _sidecar(folder, {PC[1]: {"tags": ["pc"]}})
+    assert montage_tags.folder_tags(folder, [MAC[1], PC[1]])["files"] == {MAC[1]: [], PC[1]: ["pc"]}
+    montage_tags.edit_tags(folder, [MAC[1]], add=["mac"])
+    assert _assets(folder) == {PC[1]: {"tags": ["pc"]}, MAC[1]: {"tags": ["mac"]}}
+    (folder / MAC[1]).rename(folder / "a.jpg")
+    montage_tags.rename_keys(folder, {MAC[1]: "a.jpg"})
+    assert _assets(folder) == {PC[1]: {"tags": ["pc"]}, "a.jpg": {"tags": ["mac"]}}
+    (folder / PC[1]).rename(folder / MAC[1])        # both renamed at once: each entry goes with its own file
+    (folder / "a.jpg").rename(folder / PC[1])
+    montage_tags.rename_keys(folder, {PC[1]: MAC[1], "a.jpg": PC[1]})
+    assert _assets(folder) == {MAC[1]: {"tags": ["pc"]}, PC[1]: {"tags": ["mac"]}}
+
+
+def test_tags_follow_renames_copies_moves_and_removals(tmp_path):
+    folder, other = _folder(tmp_path / "a", MAC), _folder(tmp_path / "b", [])
+    other.mkdir()
+    start = {PC[1]: {"tags": ["one"], "resolve": {"x": 1}}, PC[2]: {"tags": ["two"]}, PC[3]: {"tags": ["three"]}}
+    _sidecar(folder, start)
+    assert montage_tags.rename_keys(folder, {MAC[1]: "new.jpg"})
+    assert _assets(folder) == {"new.jpg": start[PC[1]], PC[2]: start[PC[2]], PC[3]: start[PC[3]]}
+    assert montage_tags.copy_key(folder, MAC[2], "copy.jpg")
+    assert _assets(folder)["copy.jpg"] == {"tags": ["two"]}
+    assert montage_tags.add_stills(folder, MAC[3], other, ["still.jpg"], "clip")
+    assert _assets(other) == {"still.jpg": {"tags": ["three"], "thread": "clip"}}
+    assert montage_tags.move_keys(folder, other, [MAC[2]]) == [MAC[2]]
+    assert PC[2] not in _assets(folder) and _assets(other)[MAC[2]] == {"tags": ["two"]}
+    assert montage_tags.drop_keys(folder, [MAC[3]])
+    assert set(_assets(folder)) == {"new.jpg", "copy.jpg"}
+
+
+def test_tags_from_the_state_folder_join_the_entry_that_is_there(tmp_path):
+    folder, state = _folder(tmp_path / "a", MAC[1:2]), tmp_path / "state"
+    _sidecar(folder, {PC[1]: {"tags": ["pc"]}})
+    _sidecar(state, {MAC[1]: {"tags": ["old"], "note": "n"}})
+    assert montage_tags.move_sidecar(state, folder) == "merged"
+    assert _assets(folder) == {PC[1]: {"tags": ["old", "pc"], "note": "n"}}
+
+
+def test_a_tag_from_a_folders_name_is_suggested_once(tmp_path):
+    index = tmp_path / "index.json"
+    _write(index, {"assets": [{"tags": [NFD("küche")]}, {"tags": [NFC("küche")]}]})
+    assert montage_tags.library_vocabulary(index) == {NFC("küche"): 2}
+
+
 # ---------------------------------------------------------------- focal_points.json
 
 
