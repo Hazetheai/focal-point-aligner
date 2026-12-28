@@ -557,3 +557,20 @@ def test_a_discarded_picture_saved_again_in_the_other_spelling_is_one_entry(tmp_
     core.export_in_place()
     left = [NFC(k) for k in _json(folder / "focal_points.json") if NFC(k) in PC]
     assert left == [PC[3]]
+
+
+# ---------------------------------------------------------------- found in the second review
+
+
+def test_a_point_set_by_hand_beats_an_automatic_one(tmp_path):
+    """Enter on a picture without a point saves its middle: later or not, that is no reason to drop a real one."""
+    folder = _folder(tmp_path / "set", MAC[1:3])
+    late = "2026-12-20T10:00:00"
+    _write(folder / "focal_points.json", {
+        "_meta": {"version": "2.0"},
+        PC[1]: _focal(11, auto_center=False), MAC[1]: _focal(40, late, auto_center=True, track="a"),
+        MAC[2]: _focal(12), PC[2]: _focal(40, late, auto_center=True)})
+    core = _core(folder, tmp_path / "out")
+    assert [core.focal_points[i][0] for i in range(2)] == [11, 12] and core.auto_center_flags[0] is False
+    core.save_focal_points()
+    assert _json(core.json_path)[MAC[1]]["track"] == "a"

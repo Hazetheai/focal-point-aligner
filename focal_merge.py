@@ -163,10 +163,11 @@ def folded(name) -> str:
 
 def _join_entries(mine, other):
     """One file's two entries, written on two computers, as one: the focal point (with all that belongs to it)
-    of the later one, and the keys other tools wrote in either."""
+    of the later one, one set by hand before the automatic middle, and the keys other tools wrote in either."""
     if not isinstance(mine, dict) or not isinstance(other, dict):
         return mine if isinstance(mine, dict) or not isinstance(other, dict) else other
-    old, new = sorted((other, mine), key=lambda e: ("focal_x" in e, str(e.get("timestamp") or "")))
+    old, new = sorted((other, mine), key=lambda e: (
+        "focal_x" in e, not e.get("auto_center"), str(e.get("timestamp") or "")))
     return {**{k: v for k, v in old.items() if k not in OWN_ENTRY_KEYS}, **new}
 
 
