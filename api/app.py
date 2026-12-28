@@ -11,6 +11,7 @@ import subprocess
 import threading
 from pathlib import Path
 from typing import Optional
+from urllib.parse import unquote
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -101,7 +102,26 @@ class OwnPagesOnly:
         await self.app(scope, receive, send)
 
 
+class SameSet:
+    """Refuse a change made on a page that shows another set than the open one (``X-Set``, the set's folder):
+    a second window opened that one, and the change would land on its pictures."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and _session is not None:
+            shown = next((v for k, v in scope["headers"] if k == b"x-set"), None)
+            if shown is not None and unquote(shown.decode("latin-1")) != str(_session.input_folder.resolve()):
+                await JSONResponse({"detail": f"Not saved: {_session.input_folder.name} was opened in another window, "
+                                              "and only one set can be open. Go back to your sets and open this one "
+                                              "again"}, 409)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 app = FastAPI(title="Focal Point Aligner API")
+app.add_middleware(SameSet)
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=_OWN_ORIGIN.pattern,

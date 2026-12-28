@@ -4,6 +4,11 @@ export const API_BASE = isTauri()
   ? (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8765')
   : (import.meta.env.VITE_API_URL || '')
 
+/** The set on this page. The engine holds one open set: with another one opened in a second window, a
+ *  change made here would land on that one's pictures, so the engine refuses it (api/app.py, SameSet). */
+let setHere = null
+export function onSet(folder) { setHere = folder || null }
+
 const changes = new Set() // requests that change something, on their way
 
 function req(path, opts = {}) {
@@ -35,7 +40,7 @@ if (typeof window !== 'undefined') {
 
 async function send(path, opts) {
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+    headers: { 'Content-Type': 'application/json', ...(opts.method && setHere && { 'X-Set': encodeURIComponent(setHere) }), ...(opts.headers || {}) },
     ...opts,
   })
   if (!res.ok) {

@@ -8,7 +8,7 @@ import {
 } from '@dnd-kit/core'
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { api, mediaUrl, onClosing, readSse } from './api.js'
+import { api, mediaUrl, onClosing, onSet, readSse } from './api.js'
 import {
   computeCrop,
   computeCropFrame,
@@ -3605,7 +3605,8 @@ export default function Aligner({ session, setSession, batchMode, onFinished, th
   const setHere = useRef(null)
   useEffect(() => {
     setHere.current = session.input_folder
-    return () => { setHere.current = null }
+    onSet(session.input_folder)
+    return () => { setHere.current = null; onSet(null) }
   }, [session.input_folder])
 
   const apply = (next) => {

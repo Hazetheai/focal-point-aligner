@@ -261,6 +261,31 @@ export const scenarios = {
     assert.equal(await p.text('.header-meta h2'), 'b1.jpg', 'the set left came back on the screen')
   },
 
+  /** Another set opened in a second window: what is done here must not land on its pictures. */
+  async second_window({ p, call, open, saved }) {
+    await open('one')
+    await call('/workdir/open-set', { name: 'two' }) // the second window
+    await p.mouse(STAGE, [0.4, 0.4])
+    await p.keys('Enter')
+    await p.has('.toast')
+    assert.match(await p.text('.toast'), /two was opened in another window/)
+    await p.keys('x')
+    await p.idle()
+    const there = await call('/session')
+    assert.equal(there.total, 5, 'X discarded a picture of the set in the other window')
+    assert.ok(there.images.every((im) => !im.focal), 'the focal point went to the set in the other window')
+    await p.keys('Escape')
+    await p.until(`/Leave again/.test(document.querySelector('.toast')?.textContent)`, 'what is not saved')
+    await p.keys('Escape')
+    await p.has('.set-row')
+    assert.equal((await call('/session')).total, 5, 'leaving closed the set in the other window')
+    await open('one')
+    await p.mouse(STAGE, [0.4, 0.4])
+    await p.keys('Enter')
+    await p.idle()
+    assert.ok(byName(await saved('one'), 'a1.jpg').focal)
+  },
+
   // ---- keys faster than the server answers
   /** Keys typed after Esc were meant for the set being left. */
   async keys_after_leaving({ p, call, at }) {
