@@ -411,7 +411,7 @@ The GUI uses the working directory; these rules still hold for `/batch*` and the
 - Opener `mode` `"single"` / `"batch"` in `config.json` (no longer used by the GUI).
 - Auto-advance: next pending subfolder whose `<sub>_aligned` does **not** already contain images.
 - Do not loop on escaped batches: skip folders already opened this session; Esc without export leaves the folder pending (focals survive in that folder’s `focal_points.json`).
-- Merge (`batch.merge_folders`) prefixes `<source>_`; `delete_sources=True` only after success.
+- Merge (`batch.merge_folders`) prefixes `<source>_`; `delete_sources=True` only after success, and never a folder the result lies in. That check and the one that keeps an export out of the originals' folder ask the disk (`samefile`), not the path's text: capitals, accents and links can differ.
 - Move aligned: `<sub>_aligned` → sibling `<root>_aligned`.
 - List shows image-bearing subfolders including `*_aligned` (`done=True`); auto-advance never re-opens those.
 

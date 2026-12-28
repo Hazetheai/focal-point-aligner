@@ -23,6 +23,9 @@ focal points of files that have not arrived through Dropbox yet.
   now keep everything set on the other computer: tags, the "exported" mark and the set itself were not found there, and
   a stopped **Work in place** could not be finished. A picture that got tags on both computers has them all again.
 - Merging folders of the same name no longer replaces files of the same name.
+- Originals could be lost in three rare cases: **Fix extensions** with two pictures such as `A.png` and `a.webp`, and
+  `./focalpoint export --output` or `merge --delete-sources` with the originals' folder written in other capitals or
+  through a link.
 - Changes made just before leaving a set, exporting, turning the frame or reloading are saved. Fast **Enter**, **X** and **D**
   act on the picture you see.
 - Windows: discarding a picture while the page was still loading it could fail halfway. The picture stayed in the list and
