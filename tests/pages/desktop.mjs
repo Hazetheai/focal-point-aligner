@@ -1,7 +1,7 @@
 // The desktop page, driven in a browser. run.mjs calls setup() and one scenario at a time for each engine;
 // every scenario gets a page and a working directory of its own (the sets film, one, two and zed).
 import assert from 'node:assert/strict'
-import { cpSync, existsSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 let count = 0
@@ -710,6 +710,28 @@ export const scenarios = {
     await p.until(`/is not there/.test(document.querySelector('.statusbar').textContent)`, 'what happened to the folder, at the start')
     await p.cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier })
     assert.ok(!existsSync(workdir), 'an empty folder was made in its place')
+  },
+  /** Tools: what could not be done is said, with the reason. */
+  async opener_tools_refused({ p, url, call }) {
+    const { workdir } = await call('/workdir')
+    cpSync(join(workdir, 'one', 'a1.jpg'), join(workdir, 'one', 'wrong.png'))
+    writeFileSync(join(workdir, 'one', 'montage.json'), '{damaged')
+    await p.go(url)
+    await p.has('.set-row')
+    const tool = async (label) => {
+      await p.click('[title="Folder tools"]')
+      await p.until(`[...document.querySelectorAll('[role=menuitem]')].some((e) => e.textContent.includes('${label}'))`, label)
+      await p.clickText('[role=menuitem]', label)
+    }
+    await tool('Fix extensions')
+    await p.until(`/^one: .*nothing renamed/.test(document.querySelector('.statusbar').textContent)`, 'why nothing was renamed')
+    if (process.platform === 'win32') return // no file that cannot be read there
+    chmodSync(join(workdir, 'one', 'a2.jpg'), 0)
+    await tool('Merge sets')
+    await p.until(`[...document.querySelectorAll('button')].some((b) => /^Merge/.test(b.textContent.trim()))`, 'the merge window')
+    await p.js(`[...document.querySelectorAll('label')].filter((l) => /^(one|two)/.test(l.textContent)).forEach((l) => l.querySelector('input').click())`)
+    await p.clickText('button', 'Merge 2')
+    await p.until(`/^Merged 10 file.*Could not copy a2\\.jpg from one/.test(document.querySelector('.statusbar').textContent)`, 'what was left out of the merged set')
   },
   /** A first start on a slow computer can take longer than the start screen is willing to stay empty. */
   async opener_waits_long({ p, url }) {

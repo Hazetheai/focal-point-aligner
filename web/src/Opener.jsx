@@ -363,12 +363,17 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
 
   // ---------- Tools ----------
 
+  /** Sets left as they are, and why (a tag file that cannot be read, ...). */
+  const fixRefused = (report) => (report.folders || []).filter((f) => f.error).map((f) => `${f.set}: ${f.error}`).join(' · ')
+
   async function previewFix() {
     const data = await run(() => api.workdirFixExtensions(true))
     if (!data) return
     const items = (data.report.folders || []).flatMap((f) => (f.renamed || []).map((r) => ({ ...r, set: f.set })))
+    const refused = fixRefused(data.report)
+    if (refused) setError(refused)
     if (!items.length) {
-      setInfo('Every image extension already matches its contents')
+      if (!refused) setInfo(`Every image extension already matches its contents${inPlace ? '' : ' in the sets inside the working directory'}`)
       return
     }
     setFixPlan(items)
@@ -379,7 +384,10 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
     const data = await run(() => api.workdirFixExtensions(false))
     if (!data) return
     applyPayload(data)
-    setInfo(`Renamed ${data.report.renamed} file(s) to match their contents; focal points kept`)
+    const done = `Renamed ${data.report.renamed} file(s) to match their contents; focal points kept`
+    const refused = fixRefused(data.report)
+    if (refused) setError(`${data.report.renamed ? `${done}. ` : ''}${refused}`)
+    else setInfo(done)
     setDialog(null)
     setFixPlan(null)
   }
@@ -403,8 +411,9 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
     if (!data) return
     applyPayload(data)
     const r = data.report
-    setInfo(`Merged ${r.merged_count} file(s) into ${folderName(r.dest)}`
-      + (r.warnings?.length ? ` · ${r.warnings.length} warning(s)` : ''))
+    const done = `Merged ${r.merged_count} file(s) into ${folderName(r.dest)}`
+    if (r.warnings?.length) setError(`${done}. ${r.warnings.slice(0, 5).join(' · ')}${r.warnings.length > 5 ? ' · …' : ''}`)
+    else setInfo(done)
     setDialog(null)
   }
 
