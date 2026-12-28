@@ -282,6 +282,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
       applyPayload(data)
       const n = data.added?.length || 0
       setInfo(n ? `Added ${n} set${n === 1 ? '' : 's'}: ${data.added.join(', ')}` : 'Those folders are already in the list')
+      if (data.skipped?.length) setError(`${n ? `Added ${data.added.join(', ')}. ` : ''}${data.skipped.join('. ')}`)
     }
   }
 

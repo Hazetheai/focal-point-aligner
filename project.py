@@ -380,14 +380,18 @@ class Project:
 
         A folder without loose media but with media subfolders adds each subfolder;
         ``expand`` does that even when the folder also has loose media.
+        A folder that cannot be added does not keep the others out: ``self.skipped`` says why (an
+        error only when nothing was added).
         """
+        self.skipped = []
         taken = {s["name"] for s in self.sets()}
         known = [str(Path(s["path"]).resolve()) for s in self.sources]
         added = []
         for raw in paths:
             folder = Path(raw).expanduser().resolve()
             if not folder.is_dir():
-                raise ValueError(f"Not a folder: {folder}")
+                self.skipped.append(f"Not a folder: {folder}")
+                continue
             if self._inside_workdir(folder):
                 continue  # already listed as an in-workdir set
             if expand or not _contains_media(folder):
@@ -397,7 +401,8 @@ class Project:
             else:
                 folders = [folder]
             if not folders:
-                raise ValueError(f"No photos or videos in {folder}")
+                self.skipped.append(f"No photos or videos in {folder}")
+                continue
             for f in folders:
                 key = str(f)
                 if any(same_path(key, k) for k in known):
@@ -414,6 +419,8 @@ class Project:
                 added.append(name)
         if added:
             self.save()
+        elif self.skipped:
+            raise ValueError(". ".join(self.skipped))
         return added
 
     def remove_source(self, name: str) -> bool:

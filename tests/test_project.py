@@ -58,6 +58,19 @@ def test_add_sources_names_and_expand(tmp_path, sources):
     # Persisted
     again = Project(tmp_path / "work")
     assert [s["name"] for s in again.sets()] == names
+
+
+def test_add_sources_with_an_empty_folder_among_them(tmp_path, sources):
+    a, root, _ = sources
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    proj = Project(tmp_path / "work")
+    assert proj.add_sources([a, empty, root, tmp_path / "gone"]) == ["shoot", "day1", "day2"]
+    assert [str(empty) in proj.skipped[0], str(tmp_path / "gone") in proj.skipped[1]] == [True, True]
+    again = Project(tmp_path / "work")   # saved, not only shown
+    assert [s["name"] for s in again.sets()] == ["shoot", "day1", "day2"]
+    with pytest.raises(ValueError, match="No photos or videos"):
+        proj.add_sources([empty])
     assert again.remove_source("day2")
     assert "day2" not in [s["name"] for s in again.sets()]
 

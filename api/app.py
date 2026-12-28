@@ -1630,7 +1630,7 @@ def workdir_add(body: WorkdirAddBody):
         added = _proj().add_sources(body.paths, expand=body.expand)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
-    return _workdir_payload({"added": added})
+    return _workdir_payload({"added": added, "skipped": _proj().skipped})
 
 
 @app.post("/workdir/import-archive")
