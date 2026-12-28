@@ -713,8 +713,8 @@ export const scenarios = {
     await p.go(url)
     await p.has('[title="Recent working directories"]:not([disabled])')
     await p.click('[title="Recent working directories"]')
-    await p.has(`[role=menuitem][title="${workdir}"]`)
-    await p.click(`[role=menuitem][title="${workdir}"]`)
+    await p.has(`[role=menuitem][title=${JSON.stringify(workdir)}]`)
+    await p.click(`[role=menuitem][title=${JSON.stringify(workdir)}]`)
     await p.until(`/is not there/.test(document.querySelector('.statusbar').textContent)`, 'what happened to the folder')
     // The next start: the engine has none open yet, and the page asks for the one used last.
     await call('/prefs', { workdir })
