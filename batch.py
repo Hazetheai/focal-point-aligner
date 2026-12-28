@@ -15,7 +15,7 @@ from typing import Optional
 import file_versions
 import in_place
 import tags as montage_tags
-from focal_merge import folded, match_names, read_when_free, replace_when_free, same_name, WRITE_LOCK
+from focal_merge import folded, match_names, read_when_free, replace_when_free, WRITE_LOCK
 from import_download import FORMAT_EXTENSIONS, extension_matches, sniff_image_format
 
 IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.bmp', '.webp', '.tiff'}
@@ -286,7 +286,7 @@ def move_aligned_outputs(root: Path) -> dict:
 def _unique_rename_target(folder: Path, stem: str, ext: str, taken: set) -> Path:
     candidate = folder / f"{stem}{ext}"
     n = 2
-    while candidate.exists() or same_name(candidate.name) in taken:
+    while candidate.exists() or folded(candidate.name) in taken:
         candidate = folder / f"{stem}_{n}{ext}"
         n += 1
     return candidate
@@ -404,7 +404,7 @@ def fix_media_extensions(folder, dry_run=False) -> dict:
         if not wanted or extension_matches(f.suffix, wanted):
             continue
         target = _unique_rename_target(folder, f.stem, wanted, taken)
-        taken.add(same_name(target.name))
+        taken.add(folded(target.name))
         plan.append((f, target, fmt))
     renames = {}
     for src, dst, fmt in plan:

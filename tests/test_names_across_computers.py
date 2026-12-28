@@ -419,9 +419,10 @@ def test_fixed_extensions_take_the_pcs_data_along(tmp_path):
     assert montage_tags.folder_tags(folder, [MAC[1]])["files"] == {MAC[1]: ["x"]}
 
 
-def test_fixed_extensions_do_not_write_one_picture_over_another(tmp_path):
-    a = _img(tmp_path / NFC("é.png"), (1, 2, 3))
-    b = _img(tmp_path / NFD("é.webp"), (200, 2, 3))
+@pytest.mark.parametrize("one, two", [(NFC("é.png"), NFD("é.webp")), ("A.png", "a.webp")])
+def test_fixed_extensions_do_not_write_one_picture_over_another(tmp_path, one, two):
+    a = _img(tmp_path / one, (1, 2, 3))
+    b = _img(tmp_path / two, (200, 2, 3))
     batch.fix_media_extensions(tmp_path)
     assert {f.read_bytes() for f in tmp_path.iterdir() if f.suffix == ".jpg"} == {a, b}
 
