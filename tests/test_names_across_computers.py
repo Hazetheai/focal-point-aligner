@@ -459,6 +459,17 @@ def test_a_zip_with_two_pictures_that_differ_only_in_the_spelling(tmp_path):
     assert list(files.values()) == [["two"], ["one"]]
 
 
+def test_the_phone_gives_such_a_picture_another_name():
+    if not shutil.which("node"):
+        pytest.skip("needs node")
+    script = (f"import {{ uniqueName }} from './web/src/engine/focalJson.js'\n"
+              f"console.log(JSON.stringify(uniqueName({json.dumps(MAC[1])}, new Set([{json.dumps(PC[1])}]))))")
+    out = subprocess.run(["node", "--input-type=module"], input=script, capture_output=True, encoding="utf-8",
+                         cwd=Path(aligner_core.__file__).parent)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == MAC[1].replace(".jpg", "_2.jpg")
+
+
 # ---------------------------------------------------------------- Work in place, stopped on the other computer
 
 

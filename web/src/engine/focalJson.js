@@ -143,12 +143,15 @@ export function jsonText(data, sortKeys = false) {
 /** A file name unique among `taken` (Set of names): IMG_1.jpeg → IMG_1_2.jpeg. */
 export function uniqueName(name, taken) {
   const clean = [...String(name || 'photo')].map((ch) => (ch < ' ' || '/\\:'.includes(ch) ? '_' : ch)).join('').trim() || 'photo'
-  if (!taken.has(clean)) return clean
+  // "é" as one character or as e + accent: one name on a Mac's disk
+  const same = new Set([...taken].map((n) => n.normalize()))
+  const isTaken = (n) => same.has(n.normalize())
+  if (!isTaken(clean)) return clean
   const dot = clean.lastIndexOf('.')
   const stem = dot > 0 ? clean.slice(0, dot) : clean
   const ext = dot > 0 ? clean.slice(dot) : ''
   let n = 2
-  while (taken.has(`${stem}_${n}${ext}`)) n += 1
+  while (isTaken(`${stem}_${n}${ext}`)) n += 1
   return `${stem}_${n}${ext}`
 }
 
