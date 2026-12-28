@@ -193,6 +193,22 @@ def test_a_drag_on_original_with_every_slot_full_takes_none_until_leaving(client
     assert client.post("/arrange/leave", json={}).json()["arrangements"]["1"] == first[::-1]
 
 
+def test_a_working_directory_that_cannot_be_reached_is_named(client, tmp_path, monkeypatch):
+    """A network disk that does not answer: before Python 3.14 Path.exists() raises then."""
+    gone = tmp_path / "disk" / "work"
+    api_app.save_prefs({"workdir": str(gone)})
+    exists = Path.exists
+
+    def before_3_14(self, **kw):
+        if self == gone:
+            raise PermissionError(13, "Permission denied", str(self))
+        return exists(self, **kw)
+    monkeypatch.setattr(Path, "exists", before_3_14)
+    r = client.post("/workdir/open", json={"path": str(gone)})
+    assert r.status_code == 400 and "is not there" in r.json()["detail"]
+    assert not gone.parent.is_dir()
+
+
 def _sse_events(response):
     """Parse SSE data payloads from a TestClient StreamingResponse."""
     assert response.status_code == 200
