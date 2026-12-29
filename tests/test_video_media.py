@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import cv2
@@ -490,3 +491,45 @@ def test_clip_colours_are_exact_and_tagged(tmp_path, matrix, size, full):
     says = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=color_space,color_primaries,color_transfer",
                            "-of", "json", str(out)], capture_output=True, text=True).stdout
     assert json.loads(says)["streams"][0] == {"color_space": matrix, "color_transfer": "bt709", "color_primaries": "bt709"}
+
+
+FINDER_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"   # what macOS gives an app opened from Finder
+
+
+def test_homebrews_programs_are_found_in_an_app_opened_from_finder(tmp_path, monkeypatch):
+    """ffmpeg was "not found on PATH" there. One that is on PATH stays the one used, and other systems keep their PATH."""
+    folders = []
+    for name in ("homebrew", "own"):
+        folder = tmp_path / name
+        folder.mkdir()
+        folders.append(str(folder))
+        for program in ("ffmpeg", "ffprobe"):
+            (folder / program).write_text("#!/bin/sh\n", encoding="utf-8")
+            (folder / program).chmod(0o755)
+    homebrew, own = folders
+    monkeypatch.setattr(aligner_core, "MAC_PROGRAM_FOLDERS", (homebrew,))
+    sep = aligner_core.os.pathsep
+    for system, before, after in (("darwin", FINDER_PATH, FINDER_PATH + sep + homebrew), ("darwin", own, own + sep + homebrew),
+                                  ("darwin", homebrew + sep + own, homebrew + sep + own),
+                                  ("win32", FINDER_PATH, FINDER_PATH), ("linux", FINDER_PATH, FINDER_PATH)):
+        monkeypatch.setattr(aligner_core.sys, "platform", system)
+        monkeypatch.setenv("PATH", before)
+        aligner_core.add_mac_program_folders()
+        assert aligner_core.os.environ["PATH"] == after, (system, before)
+        if system == "darwin" and aligner_core.os.name == "posix":
+            used = own if before == own else homebrew
+            assert [shutil.which(p) for p in ("ffmpeg", "ffprobe")] == [f"{used}/ffmpeg", f"{used}/ffprobe"]
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or not any(Path(d, "ffmpeg").is_file() for d in aligner_core.MAC_PROGRAM_FOLDERS),
+                    reason="needs a Mac with Homebrew's ffmpeg")
+def test_check_setup_finds_ffmpeg_with_finders_path(tmp_path):
+    """The engine itself, started with that PATH."""
+    code = ("import json, api.app as a; print(json.dumps({c['id']: c['status'] for c in a.diagnostics()['checks']}));"
+            "import aligner_core; print(aligner_core.ffmpeg_available())")
+    out = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parent.parent, capture_output=True, text=True,
+                         env={"PATH": FINDER_PATH, "HOME": str(tmp_path), "FPA_PREFS": str(tmp_path / "prefs.json")})
+    assert out.returncode == 0, out.stderr
+    checks, found = out.stdout.splitlines()
+    assert found == "True" and {k: json.loads(checks)[k] for k in ("ffmpeg", "ffprobe", "libx264")} == dict.fromkeys(
+        ("ffmpeg", "ffprobe", "libx264"), "ok")

@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -127,6 +128,23 @@ def is_video_path(path) -> bool:
 
 def is_image_path(path) -> bool:
     return Path(path).suffix.lower() in IMAGE_EXTENSIONS
+
+
+# Where Homebrew puts its programs (Apple silicon, Intel).
+MAC_PROGRAM_FOLDERS = ("/opt/homebrew/bin", "/usr/local/bin")
+
+
+def add_mac_program_folders():
+    """macOS gives an app opened from Finder or the Dock only the system's own folders as PATH, without
+    Homebrew's: ffmpeg and ffprobe were "not found". Added at the end: a program that is on PATH stays the one used."""
+    if sys.platform != "darwin":
+        return
+    path = os.environ.get("PATH") or os.defpath
+    have = path.split(os.pathsep)
+    os.environ["PATH"] = os.pathsep.join([path, *(d for d in MAC_PROGRAM_FOLDERS if d not in have)])
+
+
+add_mac_program_folders()
 
 
 def ffmpeg_available() -> bool:

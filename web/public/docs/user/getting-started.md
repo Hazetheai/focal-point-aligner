@@ -5,7 +5,7 @@
 - **Node.js** 20.19+ or 22.12+, and **Python** 3.10+
 - **Rust / Cargo** (desktop builds only)
 - System **ffmpeg** on your `PATH` for video scrub / export
-  - macOS: `brew install ffmpeg`
+  - macOS: `brew install ffmpeg` (the app also looks in Homebrew's own folders, so it works from Finder)
   - Windows: install ffmpeg and add it to PATH
 
 ## Development (browser)
