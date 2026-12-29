@@ -2,6 +2,11 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
+## 0.8.3 (not released yet)
+
+- **Colours of clips:** exported clips were still slightly too dark (up to 5 of 255), and Preview showed them about 2 too
+  dark. Both now match the original. Exported MP4s also say that their colours are BT.709; before, players had to guess.
+
 ## 0.8.2 (2026-12-28)
 
 Fixes from a review of the whole app. **If you use it on two computers, update both together:** 0.8.1 still drops the

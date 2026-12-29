@@ -440,3 +440,53 @@ def test_clip_export_keeps_its_colours(tmp_path, tagged, target):
     assert says == ("bt709" if target[0] == 1280 else "smpte170m")
     assert abs(shown(out, says) - original).max() <= 4
     assert abs(extract_video_frame(folder / "a.mp4", 0)[5, 5][::-1].astype(int) - original).max() <= 4
+
+
+@pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not on PATH")
+@pytest.mark.parametrize("matrix,size,full", [("bt709", (1280, 720), False), ("bt709", (1280, 720), True),
+                                              ("smpte170m", (720, 480), False)])
+def test_clip_colours_are_exact_and_tagged(tmp_path, matrix, size, full):
+    """Every conversion rounded down: a grey 92 was 90 in Preview and a little less in the export. And the export
+    did not say which primaries and transfer it has."""
+    w, h = size
+    # Y'CbCr of white, greys, a dark, a middle and a light skin tone, red, green, blue
+    patches = [(235, 128, 128), (95, 128, 128), (30, 128, 128), (70, 117, 144), (139, 92, 159), (187, 93, 151),
+               (63, 102, 240), (173, 42, 26), (32, 240, 118), (149, 83, 98)]
+    step = w // len(patches)
+    planes = [np.zeros((h, w), np.uint8), np.zeros((h // 2, w // 2), np.uint8), np.zeros((h // 2, w // 2), np.uint8)]
+    for i, patch in enumerate(patches):
+        for plane, value, s in zip(planes, patch, (step, step // 2, step // 2)):
+            plane[:, i * s:] = value
+    folder = tmp_path / "clips"
+    folder.mkdir()
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", f"{w}x{h}", "-r", "10",
+                    "-i", "-", "-vf", f"setparams=range={'pc' if full else 'tv'}:colorspace={matrix}",
+                    "-c:v", "libx264", "-qp", "0", str(folder / "a.mp4")],
+                   input=b"".join(p.tobytes() for p in planes) * 3, check=True, capture_output=True)
+
+    def rgb(yuv, full=False):
+        kr, kb = (0.2126, 0.0722) if matrix == "bt709" else (0.299, 0.114)
+        y, cb, cr = (np.array(yuv, float) - (0 if full else 16, 128, 128)) / ((255,) * 3 if full else (219, 224, 224))
+        r, b = y + 2 * (1 - kr) * cr, y + 2 * (1 - kb) * cb
+        return np.clip(np.array([r, (y - kr * r - kb * b) / (1 - kr - kb), b]) * 255, 0, 255)
+
+    core = FocalPointAlignerCore({"input_folder": str(folder), "output_folder": str(tmp_path / "out"),
+                                  "target_width": w, "target_height": h})
+    core.set_focal_point(w / 2, h / 2)
+    assert core.export_aligned(core.output_folder) == 1
+    out = core.output_folder / "0000.mp4"
+    raw = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-frames:v", "1", "-f", "rawvideo", "-"],
+                                       check=True, capture_output=True).stdout, np.uint8)
+    y, u, v = (raw[:w * h].reshape(h, w), raw[w * h:w * h * 5 // 4].reshape(h // 2, w // 2),
+               raw[w * h * 5 // 4:].reshape(h // 2, w // 2))
+    preview = extract_video_frame(folder / "a.mp4", 0)[:, :, ::-1]
+    for i, patch in enumerate(patches):
+        x = (i * step + step // 2) // 2
+        exported = [int(plane[row, col]) for plane, row, col in ((y, h // 2, 2 * x), (u, h // 4, x), (v, h // 4, x))]
+        assert abs(preview[h // 2, 2 * x] - rgb(patch, full)).max() <= 1, patch
+        assert abs(rgb(exported) - rgb(patch, full)).max() <= 1.5, (patch, exported)
+        if not full and patch[1:] == (128, 128):
+            assert exported == list(patch), "greys to the step"
+    says = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=color_space,color_primaries,color_transfer",
+                           "-of", "json", str(out)], capture_output=True, text=True).stdout
+    assert json.loads(says)["streams"][0] == {"color_space": matrix, "color_transfer": "bt709", "color_primaries": "bt709"}
