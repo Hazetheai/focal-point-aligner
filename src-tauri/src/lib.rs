@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem, MenuItemKind, HELP_SUBMENU_ID};
 use tauri::{Emitter, Manager};
 
+/// The engine's port, unless another program has it (`choose_port`).
 const API_PORT: u16 = 8765;
 
 /// How long the page gets to save its last change; the app closes then, saved or not.
@@ -91,13 +92,13 @@ fn save_and_exit(app: &tauri::AppHandle) {
     }
 }
 
-fn api_addr() -> SocketAddr {
-    SocketAddr::from(([127, 0, 0, 1], API_PORT))
+fn api_addr(port: u16) -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], port))
 }
 
-/// GET /health from whatever answers on the API port (None when nothing does).
-fn api_health() -> Option<serde_json::Value> {
-    let mut stream = TcpStream::connect_timeout(&api_addr(), Duration::from_millis(300)).ok()?;
+/// GET /health from whatever answers on that port (None when nothing does).
+fn api_health(port: u16) -> Option<serde_json::Value> {
+    let mut stream = TcpStream::connect_timeout(&api_addr(port), Duration::from_millis(300)).ok()?;
     stream.set_read_timeout(Some(Duration::from_millis(1500))).ok()?;
     stream
         .write_all(b"GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
@@ -108,8 +109,20 @@ fn api_health() -> Option<serde_json::Value> {
     serde_json::from_str(body).ok()
 }
 
-fn port_in_use() -> bool {
-    TcpStream::connect_timeout(&api_addr(), Duration::from_millis(300)).is_ok()
+fn port_in_use(port: u16) -> bool {
+    TcpStream::connect_timeout(&api_addr(port), Duration::from_millis(300)).is_ok()
+}
+
+/// The port for this run's engine: the usual one, or a free one when another program has that, such as
+/// the engine of another copy of this app (any version). The page is told which (`window.fpaEngine`).
+fn choose_port(usual: u16) -> u16 {
+    if !port_in_use(usual) && TcpListener::bind(api_addr(usual)).is_ok() {
+        return usual;
+    }
+    let free = TcpListener::bind(api_addr(0)).and_then(|l| l.local_addr());
+    let port = free.map(|a| a.port()).unwrap_or(usual);
+    eprintln!("Focal Point Aligner: port {usual} is taken; this app's engine uses {port}");
+    port
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {
@@ -122,17 +135,17 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 /// An engine from an earlier run of this checkout still holds the port (the app was killed,
 /// or an older build did not stop it): stop it so this launch runs the current code.
 /// Engines from another checkout, or anything else on the port, are left alone.
-fn stop_leftover_api(root: &Path) {
-    let Some(health) = api_health() else { return };
+fn stop_leftover_api(root: &Path, port: u16) {
+    let Some(health) = api_health(port) else { return };
     let pid = health.get("pid").and_then(|v| v.as_u64());
     let theirs = health.get("root").and_then(|v| v.as_str()).map(PathBuf::from);
     let (Some(pid), Some(theirs)) = (pid, theirs) else {
-        eprintln!("Focal Point Aligner: port {API_PORT} is taken by an older engine; quit it to use this version");
+        eprintln!("Focal Point Aligner: port {port} is taken by an older engine; leaving it");
         return;
     };
     if !same_dir(&theirs, root) {
         eprintln!(
-            "Focal Point Aligner: port {API_PORT} is used by an engine from {}; leaving it",
+            "Focal Point Aligner: port {port} is used by an engine from {}; leaving it",
             theirs.display()
         );
         return;
@@ -143,7 +156,7 @@ fn stop_leftover_api(root: &Path) {
     #[cfg(not(windows))]
     let _ = Command::new("kill").arg(pid.to_string()).status();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while port_in_use() && Instant::now() < deadline {
+    while port_in_use(port) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -241,7 +254,7 @@ fn python_bin(root: &Path) -> Result<PathBuf, String> {
     }
 }
 
-fn spawn_api() -> Result<Child, String> {
+fn spawn_api(port: u16) -> Result<Child, String> {
     let root = project_root();
     if !looks_like_project_root(&root) {
         return Err(format!(
@@ -250,9 +263,8 @@ fn spawn_api() -> Result<Child, String> {
         ));
     }
     let py = python_bin(&root)?;
-    stop_leftover_api(&root);
     eprintln!(
-        "Starting API with {} in {}",
+        "Starting API with {} in {} on port {port}",
         py.display(),
         root.display()
     );
@@ -260,21 +272,21 @@ fn spawn_api() -> Result<Child, String> {
     let mut cmd = Command::new(&py);
     cmd.current_dir(&root)
         .args(["-m", "api.app"])
-        .env("FPA_API_PORT", API_PORT.to_string())
+        .env("FPA_API_PORT", port.to_string())
         // The engine exits by itself when this process ends (even on a crash or force quit).
         .env("FPA_PARENT_PID", std::process::id().to_string());
 
     // python.exe is a console program. From this windowed app, Windows would
     // open a command prompt for it. Hide that window and keep the API log.
     #[cfg(windows)]
-    hide_windows_console(&root, &py, &mut cmd)?;
+    hide_windows_console(&root, &py, port, &mut cmd)?;
 
     cmd.spawn()
         .map_err(|e| format!("failed to start API: {e}"))
 }
 
 #[cfg(windows)]
-fn hide_windows_console(root: &Path, py: &Path, cmd: &mut Command) -> Result<(), String> {
+fn hide_windows_console(root: &Path, py: &Path, port: u16, cmd: &mut Command) -> Result<(), String> {
     use std::io::Write;
     use std::os::windows::process::CommandExt;
     use std::process::Stdio;
@@ -289,7 +301,7 @@ fn hide_windows_console(root: &Path, py: &Path, cmd: &mut Command) -> Result<(),
         .map_err(|e| format!("failed to open {}: {e}", log_path.display()))?;
     writeln!(
         log_file,
-        "\n--- Starting API with {} in {} ---",
+        "\n--- Starting API with {} in {} on port {port} ---", // scripts/open-app.ps1 reads the port here
         py.display(),
         root.display()
     )
@@ -398,16 +410,22 @@ fn install_help_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Before the window opens: its page needs the port from the start.
+    stop_leftover_api(&project_root(), API_PORT);
+    let port = choose_port(API_PORT);
+    let engine = serde_json::json!({ "port": port, "parent": std::process::id() });
+
     tauri::Builder::default()
+        .append_invoke_initialization_script(format!("window.fpaEngine = {engine};"))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .invoke_handler(tauri::generate_handler![read_user_doc])
-        .setup(|app| {
+        .setup(move |app| {
             if let Err(e) = install_help_menu(app.handle()) {
                 eprintln!("Focal Point Aligner: failed to install Help menu: {e}");
             }
-            match spawn_api() {
+            match spawn_api(port) {
                 Ok(child) => {
                     app.manage(ApiChild(Mutex::new(Some(child))));
                 }
@@ -458,6 +476,33 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Another copy's engine is left running and not used, also when it is old or does not answer.
+    #[test]
+    fn another_copys_engine_is_neither_used_nor_stopped() {
+        let me = std::process::id(); // stopping it would end this test
+        for health in [
+            format!(r#"{{"ok": true, "pid": {me}, "root": "/another/copy"}}"#),
+            r#"{"ok": true, "has_session": false}"#.to_string(), // an older version
+            String::new(),
+        ] {
+            let other = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = other.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                for stream in other.incoming().flatten() {
+                    let mut stream = stream;
+                    let _ = stream.read(&mut [0; 512]);
+                    let _ = write!(stream, "HTTP/1.0 200 OK\r\n\r\n{health}");
+                }
+            });
+            stop_leftover_api(&std::env::temp_dir(), port);
+            let ours = choose_port(port);
+            assert!(ours != port && ours != 0 && !port_in_use(ours));
+            assert!(port_in_use(port));
+        }
+        let free = TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        assert_eq!(choose_port(free), free);
+    }
 
     #[test]
     fn closing_waits_for_the_page_but_not_for_long() {

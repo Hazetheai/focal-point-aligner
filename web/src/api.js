@@ -1,8 +1,23 @@
 const isTauri = () => typeof window !== 'undefined' && Boolean(window.__TAURI_INTERNALS__)
 
+/** The desktop app's own engine: { port, parent: the app's process } (src-tauri/src/lib.rs). The port is not
+ *  always 8765: another copy of the app can have that one. */
+const ENGINE = (isTauri() && !import.meta.env.VITE_API_URL && window.fpaEngine) || null
+
 export const API_BASE = isTauri()
-  ? (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8765')
+  ? (import.meta.env.VITE_API_URL || `http://127.0.0.1:${ENGINE?.port || 8765}`)
   : (import.meta.env.VITE_API_URL || '')
+
+let ownEngine = !ENGINE
+/** Two copies opened in the same second can choose the same port, and only one engine gets it: never work with the other's. */
+async function checkEngine() {
+  const { parent } = await (await fetch(`${API_BASE}/health`)).json()
+  if (parent !== ENGINE.parent) {
+    throw Object.assign(new Error('Another Focal Point Aligner was opened at the same time and got in the way of this one. '
+      + 'Close this window and open the app again.'), { otherEngine: true })
+  }
+  ownEngine = true
+}
 
 /** The set on this page. The engine holds one open set: with another one opened in a second window, a
  *  change made here would land on that one's pictures, so the engine refuses it (api/app.py, SameSet). */
@@ -39,6 +54,7 @@ if (typeof window !== 'undefined') {
 }
 
 async function send(path, opts) {
+  if (!ownEngine) await checkEngine()
   const res = await fetch(`${API_BASE}${path}`, {
     headers: { 'Content-Type': 'application/json', ...(opts.method && setHere && { 'X-Set': encodeURIComponent(setHere) }), ...(opts.headers || {}) },
     ...opts,

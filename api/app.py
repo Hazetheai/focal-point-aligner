@@ -444,13 +444,16 @@ def pick_file_dialog(
 @app.get("/health")
 def health():
     # pid + root let the desktop shell recognise (and replace) an engine left over from an
-    # earlier run of this same checkout instead of silently talking to old code.
+    # earlier run of this same checkout instead of silently talking to old code. parent: the desktop
+    # app that started this engine; its page works with no other (web/src/api.js).
+    parent = os.environ.get("FPA_PARENT_PID", "").strip()
     return {
         "ok": True,
         "has_session": _session is not None,
         "version": _app_version(),
         "pid": os.getpid(),
         "root": str(ROOT.resolve()),
+        "parent": int(parent) if parent.isdigit() else None,
     }
 
 

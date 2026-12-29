@@ -288,15 +288,19 @@ def test_diagnostics_reports_checks(tmp_path, monkeypatch):
     assert "Focal Point Aligner" in data["report"]
 
 
-def test_health_identifies_the_engine():
+def test_health_identifies_the_engine(monkeypatch):
     from fastapi.testclient import TestClient
     import api.app as api_app
 
+    monkeypatch.delenv("FPA_PARENT_PID", raising=False)
     data = TestClient(api_app.app).get("/health").json()
     assert data["ok"] is True
     assert data["pid"] == os.getpid()
     assert Path(data["root"]) == Path(__file__).resolve().parent.parent
     assert data["version"]
+    assert data["parent"] is None
+    monkeypatch.setenv("FPA_PARENT_PID", "4711")   # the desktop app's page works with the engine of its own app only
+    assert TestClient(api_app.app).get("/health").json()["parent"] == 4711
 
 
 def test_engine_exits_when_its_parent_ends(tmp_path):

@@ -193,7 +193,10 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
         // the empty start screen. That comes after 30 s, and the wait goes on behind it.
         for (let i = 0; !cancelled; i += 1) {
           if (i === 60) setLoaded(true)
-          try { await api.health(); break } catch { await new Promise((r) => setTimeout(r, 500)) }
+          try { await api.health(); break } catch (e) {
+            if (e.otherEngine) { if (!cancelled) setError(e.message); return }
+            await new Promise((r) => setTimeout(r, 500))
+          }
         }
         const prefs = await api.prefs()
         if (cancelled) return

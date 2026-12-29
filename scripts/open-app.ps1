@@ -37,34 +37,14 @@ if (-not (Test-Path $VenvPython)) {
   Write-Error "Missing $VenvPython. Create the venv and install requirements.txt"
 }
 
-# Stale API processes leave port 8765 taken; the next launch then fails silently.
-function Stop-FpaApiOnPort {
-  param([int]$Port = 8765)
-  $conns = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
-  foreach ($conn in $conns) {
-    $procId = $conn.OwningProcess
-    $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
-    if (-not $proc) { continue }
-    $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction SilentlyContinue).CommandLine
-    if ($proc.ProcessName -eq "python" -or ($cmd -and $cmd -like "*api.app*")) {
-      if (-not $Quiet) {
-        Write-Host "Stopping leftover API pid $procId on port $Port"
-      }
-      Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
-    }
-  }
-  $deadline = (Get-Date).AddSeconds(5)
-  do {
-    $still = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
-    if ($still.Count -eq 0) { return }
-    Start-Sleep -Milliseconds 200
-  } while ((Get-Date) -lt $deadline)
-  if (-not $Quiet) {
-    Write-Warning "Port $Port is still in use; the app API may fail to bind. Close other Focal Point Aligner / python API processes and retry."
-  }
+# The app itself stops an engine left over from this checkout and leaves other copies' engines alone. It
+# writes the port of its own engine (8765, or a free one when that is taken) to the log.
+$log = Join-Path $Root "fpa-api.log"
+function Get-EngineStarts {
+  if (-not (Test-Path $log)) { return @() }
+  return @(Select-String -Path $log -Pattern '^--- Starting API .* on port (\d+) ---')
 }
-
-Stop-FpaApiOnPort
+$startsBefore = @(Get-EngineStarts).Count
 
 $env:FPA_ROOT = $Root
 if (-not $Quiet) {
@@ -79,19 +59,22 @@ if ($Quiet) {
   return
 }
 
-$log = Join-Path $Root "fpa-api.log"
 $deadline = (Get-Date).AddSeconds(20)
 $ready = $false
+$port = $null
 do {
   Start-Sleep -Milliseconds 500
+  $starts = @(Get-EngineStarts)
+  if ($starts.Count -le $startsBefore) { continue }
+  $port = $starts[-1].Matches[0].Groups[1].Value
   try {
-    $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 1 "http://127.0.0.1:8765/docs"
+    $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 1 "http://127.0.0.1:$port/health"
     $ready = $true
   } catch {}
 } while (-not $ready -and (Get-Date) -lt $deadline)
 
 if ($ready) {
-  Write-Host "API ready on http://127.0.0.1:8765"
+  Write-Host "API ready on http://127.0.0.1:$port"
 } else {
   Write-Warning "API did not become ready. Check $log"
   if (Test-Path $log) {

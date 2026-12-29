@@ -60,7 +60,17 @@ export async function setup({ browser, config, url, engine }) {
     await p.has('.hold-control input')
     await p.js(`(() => { const el = document.querySelector('.hold-control input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 2); el.dispatchEvent(new Event('input', { bubbles: true })) })()`)
   }
-  return { p, url, call, open, at, tab, saved, setFocals, pan, pick, setHold }
+  /** The page as in the desktop app's window: another origin than its engine, which it has to itself. */
+  const appWindow = async (own = {}) => {
+    const { parent } = await call('/health')
+    const { identifier } = await p.cmd('Page.addScriptToEvaluateOnNewDocument', { source: `
+      window.fpaEngine = ${JSON.stringify({ port: Number(new URL(engine).port), parent, ...own })}
+      window.__TAURI_INTERNALS__ = { invoke: async () => 0, transformCallback: () => 0, metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } } }
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }` })
+    await p.go(url.replace('127.0.0.1', 'localhost'))
+    return () => p.cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+  }
+  return { p, url, engine, call, open, at, tab, saved, setFocals, pan, pick, setHold, appWindow }
 }
 
 const STAGE = '.stage-overlay'
@@ -749,6 +759,21 @@ export const scenarios = {
     await p.js(`[...document.querySelectorAll('label')].filter((l) => /^(one|two)/.test(l.textContent)).forEach((l) => l.querySelector('input').click())`)
     await p.clickText('button', 'Merge 2')
     await p.until(`/^Merged 10 file.*Could not copy a2\\.jpg from one/.test(document.querySelector('.statusbar').textContent)`, 'what was left out of the merged set')
+  },
+  /** The app's window works with the engine the app started, on the port it was given, and with no other: another
+   *  copy's (an old one does not even say whose it is) was used silently, with its settings. */
+  async app_own_engine_only({ p, engine, appWindow }) {
+    for (const own of [{ parent: 1 }, { parent: undefined }]) {
+      const undo = await appWindow(own)
+      await p.until(`/Another Focal Point Aligner/.test(document.querySelector('.statusbar')?.textContent)`, 'whose engine it is')
+      assert.deepEqual(await p.js(`[...new Set(window.__net.log)]`), [`GET ${engine}/health`])
+      assert.equal(await p.js(`document.querySelectorAll('.set-row').length`), 0)
+      await undo()
+    }
+    const undo = await appWindow()
+    await p.has('.set-row')
+    assert.ok((await p.js('window.__net.log')).every((line) => line.includes(` ${engine}/`)))
+    await undo()
   },
   /** A first start on a slow computer can take longer than the start screen is willing to stay empty. */
   async opener_waits_long({ p, url }) {

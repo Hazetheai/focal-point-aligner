@@ -4,6 +4,8 @@ What changed for the person who uses the Focal Point Aligner, newest first.
 
 ## 0.8.3 (not released yet)
 
+- **A second copy of the app** (another folder or version) no longer works with the engine of the one already open, and so
+  with its settings. Each copy now has its own engine, and on Windows the shortcut no longer stops the other copy's.
 - **Mac: clips work when the app is opened from Finder or the Dock.** There it did not find an ffmpeg installed with Homebrew
   ("ffmpeg not found on PATH"), nor did **Check setup**.
 - **Colours of clips:** exported clips were still slightly too dark (up to 5 of 255), and Preview showed them about 2 too
