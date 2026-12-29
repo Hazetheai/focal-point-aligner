@@ -102,6 +102,39 @@ export const scenarios = {
     await p.idle()
     assert.equal((await stored()).sets.length, 0, 'an empty set was left behind')
   },
+  /** iOS sends only `cancel` when one photo of a pick cannot be loaded (still in iCloud). */
+  async pick_nothing_arrives({ p, newSet, tab }) {
+    const cancel = () => p.js(`document.querySelector('input[type=file]').dispatchEvent(new Event('cancel', { bubbles: true })) && 0`)
+    const told = () => p.until(`/No photos arrived.*iCloud.*Files/.test(document.querySelector('.toast')?.textContent || '')`, 'what to do when no photo arrived', 3000)
+    await cancel()
+    await told()
+    await newSet('p1.jpg')
+    await tab('Arrange')
+    await cancel()
+    await told()
+  },
+  /** Photos the phone did not hand over (empty, or not readable any more) and ones it cannot decode are named, each with what to do. */
+  async pick_not_handed_over({ p, stored }) {
+    await p.js(`(async () => {
+      const real = Blob.prototype.arrayBuffer
+      const gone = new File(['x'], 'gone.jpeg', { type: 'image/jpeg' })
+      const slice = File.prototype.slice
+      Blob.prototype.slice = function (...a) { const b = slice.apply(this, a); if (this.name === 'gone.jpeg') b.gone = true; return b }
+      Blob.prototype.arrayBuffer = function () { return this.gone ? Promise.reject(new DOMException('The object can not be found here.', 'NotFoundError')) : real.call(this) }
+      const photo = await (async () => { const c = new OffscreenCanvas(40, 30); c.getContext('2d').fillRect(0, 0, 40, 30); return c.convertToBlob({ type: 'image/jpeg' }) })()
+      const dt = new DataTransfer()
+      for (const f of [new File([photo], 'image.jpg', { type: 'image/jpeg' }), new File([], 'cloud.jpeg', { type: 'image/jpeg' }), gone,
+        new File([photo], 'image.jpg', { type: 'image/jpeg' }), new File(['text'], 'odd.jpeg', { type: 'image/jpeg' }), new File([photo], 'bare', { type: '' })]) dt.items.add(f)
+      const input = document.querySelector('input[type=file]')
+      input.files = dt.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+    await p.has('.tabbar')
+    await p.has('.toast')
+    const said = await p.text('.toast')
+    assert.match(said, /^3 could not be added: cloud\.jpeg, gone\.jpeg\. The iPhone did not hand them over.*iCloud.*Files.*odd\.jpeg\. This phone cannot read it/)
+    assert.deepEqual((await stored()).items.map((it) => it.name).sort(), ['bare.jpg', 'image.jpg', 'image_2.jpg'])
+  },
   async full_leave({ p, newSet }) {
     await newSet('p1.jpg', 'p2.jpg')
     await p.js('window.__full = true')

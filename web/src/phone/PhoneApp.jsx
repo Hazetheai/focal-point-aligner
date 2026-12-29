@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Icon } from '../icons.jsx'
 import { resolveTheme, toggleTheme } from '../theme.js'
 import * as db from '../engine/db.js'
+import { failedNote } from '../engine/importNote.js'
+import PhotoInput from './PhotoInput.jsx'
 import SetScreen from './SetScreen.jsx'
 import { copyName, copySet, defaultSetName, emptyWeave, hasFocal, importFiles, newSet, thumbUrl, weaveSourceName, weavesOf } from './store.js'
 import { Btn, Progress, Sheet, Toast } from './ui.jsx'
@@ -79,17 +81,16 @@ function Home({ onOpen }) {
   }, [load, attempt])
 
   const create = (files) => attempt('The set was not made', async () => {
-    if (!files.length) return
     const set = newSet(defaultSetName())
     await db.putSet(set)
     if (standalone()) db.persistStorage()
     setBusy({ label: 'Adding photos and clips', done: 0, total: files.length })
     const { added, failed } = await importFiles(set.id, files, [], (done, total) => setBusy({ label: 'Adding photos and clips', done, total }))
-    const note = failed.length ? `${failed.length} could not be added: ${failed[0]}` : null
+    const note = failedNote(failed)
     if (!added.length) {
       await db.deleteSet(set.id)
       setBusy(null)
-      showToast(note)
+      showToast(note, { ms: 12000 })
       return
     }
     const ids = added.map((it) => it.id)
@@ -212,8 +213,7 @@ function Home({ onOpen }) {
           onRename={(name) => rename(menu, name)} onCopy={() => copy(menu)} onArchive={(on) => archive(menu, on)} onDelete={() => remove(menu)} />
       )}
       <footer className="bottombar">
-        <input ref={pick} type="file" accept="image/*,video/*" multiple hidden
-          onChange={(e) => { const f = [...e.target.files]; e.target.value = ''; create(f) }} />
+        <PhotoInput inputRef={pick} onFiles={create} showToast={showToast} />
         <button type="button" className="primary wide" onClick={() => pick.current.click()} disabled={!!busy}>
           <Icon name="add" /> New set from Photos
         </button>

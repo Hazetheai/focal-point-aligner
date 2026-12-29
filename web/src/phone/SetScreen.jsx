@@ -10,6 +10,8 @@ import SizeSheet from './SizeSheet.jsx'
 import StillsSheet from './StillsSheet.jsx'
 import WeaveScreen from './WeaveScreen.jsx'
 import * as db from '../engine/db.js'
+import { failedNote } from '../engine/importNote.js'
+import PhotoInput from './PhotoInput.jsx'
 import { isVideo } from '../engine/clip.js'
 import { emptyWeave, hasFocal, importFiles, makeStills, mediaBitmap, newWeaveSet, stillsStorageProblem, useSet, weavesOf } from './store.js'
 import { STILLS_MAX, stillPlan, wholeTrim } from '../engine/stills.js'
@@ -39,7 +41,7 @@ export default function SetScreen({ setId, onClose, onOpenSet, note }) {
   const pick = useRef(null)
 
   useEffect(() => { sessionStorage.setItem('fpa-phone-tab', tab) }, [tab])
-  useEffect(() => { if (note) showToast(note, { ms: 8000 }) }, [note, showToast])
+  useEffect(() => { if (note) showToast(note, { ms: 12000 }) }, [note, showToast])
   useEffect(() => {
     if (weaving) sessionStorage.setItem(WEAVE_KEY, setId)
     else if (sessionStorage.getItem(WEAVE_KEY) === setId) sessionStorage.removeItem(WEAVE_KEY)
@@ -109,13 +111,14 @@ export default function SetScreen({ setId, onClose, onOpenSet, note }) {
   }, [order.length, updateSet])
 
   const addPhotos = async (files) => {
-    if (!files.length) return
     setBusy({ label: 'Adding photos and clips', done: 0, total: files.length })
     const taken = [...items.values()].map((it) => it.name)
     const { added, failed } = await importFiles(setId, files, taken, (done, total) => setBusy({ label: 'Adding photos and clips', done, total }))
     addItems(added)
     setBusy(null)
-    showToast(failed.length ? `${failed.length} could not be added: ${failed[0]}` : `Added ${added.length} item${added.length === 1 ? '' : 's'}`)
+    const note = failedNote(failed)
+    if (note) showToast(note, { ms: 12000 })
+    else showToast(`Added ${added.length} item${added.length === 1 ? '' : 's'}`)
   }
 
   const remove = (id) => {
@@ -242,8 +245,7 @@ export default function SetScreen({ setId, onClose, onOpenSet, note }) {
         ))}
       </nav>
 
-      <input ref={pick} type="file" accept="image/*,video/*" multiple hidden
-        onChange={(e) => { const f = [...e.target.files]; e.target.value = ''; addPhotos(f) }} />
+      <PhotoInput inputRef={pick} onFiles={addPhotos} showToast={showToast} />
       {stillsFor && (
         <StillsSheet clip={stillsFor.clip} order={order} head={stillsFor.head} onClose={() => setStillsFor(null)}
           onMake={(sections, keep, clipTiming) => runStills(stillsFor.clip, sections, keep, clipTiming)} />

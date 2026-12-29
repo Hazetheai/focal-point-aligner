@@ -6,6 +6,7 @@ import * as db from '../engine/db.js'
 import { canvasBlob, decode, drawFramed } from '../engine/render.js'
 import { uniqueName } from '../engine/focalJson.js'
 import { classifyColor } from '../engine/color.js'
+import { arrived } from '../engine/importNote.js'
 import { isVideo, itemAt, rangeOf, withRange } from '../engine/clip.js'
 import { clipReader, defaultRange, isVideoFile, probeClip } from '../engine/videoMedia.js'
 import { placeStills, stemOf as stillStem, stillFields, stillName } from '../engine/stills.js'
@@ -467,6 +468,11 @@ async function thumbFrom(bitmap) {
 
 const VIDEO_TYPE = { '.mov': 'video/quicktime', '.mp4': 'video/mp4', '.m4v': 'video/x-m4v', '.webm': 'video/webm' }
 
+/** Add a picked file to storage; a failure carries its reason, apart from files that cannot be read. */
+const store = (item, blob, thumb) => db.addItem(item, blob, thumb).catch((e) => {
+  throw Object.assign(new Error('not stored'), { notStored: e ? db.whyNotSaved(e) : 'the phone could not store it' })
+})
+
 /** A clip: kept as it is (the desktop reads the same file), with its frame table. */
 async function importClip(setId, file, taken) {
   let name = file.name || 'clip.mov'
@@ -507,11 +513,11 @@ async function importClip(setId, file, taken) {
     added: Date.now(),
   }
   taken.add(item.name)
-  await db.addItem(item, blob, thumb)
+  await store(item, blob, thumb)
   return item
 }
 
-/** Store picked files in a set: original bytes, size (rotation applied), thumbnail. */
+/** Store picked files in a set: original bytes, size (rotation applied), thumbnail. `failed`: see failedNote. */
 export async function importFiles(setId, files, takenNames, onProgress) {
   const taken = new Set(takenNames)
   const added = []
@@ -556,10 +562,11 @@ export async function importFiles(setId, files, takenNames, onProgress) {
       }
       bitmap.close()
       taken.add(item.name)
-      await db.addItem(item, blob, thumb)
+      await store(item, blob, thumb)
       added.push(item)
     } catch (e) {
-      failed.push(`${file.name || 'a file'}: ${db.whyNotSaved(e)}`)
+      const why = e?.notStored || (await arrived(file) ? 'format' : 'missing')
+      failed.push({ name: file.name || `picture ${i + 1}`, why })
     }
     if (onProgress) onProgress(i + 1, files.length)
   }

@@ -381,7 +381,7 @@ img { display: block; -webkit-user-drag: none; }
 
 .toast {
   position: fixed; z-index: 40; left: 50%; transform: translateX(-50%);
-  bottom: calc(var(--safe-b) + 64px); max-width: calc(100vw - 24px);
+  bottom: calc(var(--safe-b) + 64px); width: max-content; max-width: calc(100vw - 24px);
   display: flex; align-items: center; gap: var(--space-3);
   padding: var(--space-2) var(--space-3); background: var(--note-bg); color: var(--text);
   border: 1px solid var(--edge); border-radius: var(--r); box-shadow: var(--shadow); font-size: 13.5px;
