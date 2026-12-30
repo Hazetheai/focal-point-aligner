@@ -4,9 +4,9 @@
  "version": "0.17.5",
  "machine": "mac",
  "release": [
-  "dropbox://_software/touchdesigner/components/Video/Montage.tox"
+  "dropbox://tools/Video/Montage.tox"
  ],
- "docs": "https://app.notion.com/p/42f70fd91edd815d97b8f1690652fcbe",
+ "docs": "https://example.com/docs",
  "produces": {
   "montage.sequence": 0,
   "montage.sidecar": 0

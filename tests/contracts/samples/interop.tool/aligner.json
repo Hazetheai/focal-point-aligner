@@ -4,9 +4,9 @@
  "version": "0.6.2",
  "machine": "mac",
  "release": [
-  "~/Dev/image_toolkit/FocalPointAligner"
+  "FocalPointAligner"
  ],
- "docs": "https://app.notion.com/p/36570fd91edd80208551e8f8879d0da7",
+ "docs": "https://example.com/docs",
  "produces": {
   "fpa.focal": 2,
   "fpa.export": 1,

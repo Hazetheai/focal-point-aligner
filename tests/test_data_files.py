@@ -9,7 +9,7 @@ from data_files import data_file_filter
 
 
 def _results(tmp_path):
-    top = tmp_path / "Poly_Tunnels_3"
+    top = tmp_path / "Garden_Walk_3"
     td = top / "touchdesigner"
     _make_images(td, 1, size=(320, 180))
     shutil.copy(td / "image0000.jpg", td / "video.mp4")

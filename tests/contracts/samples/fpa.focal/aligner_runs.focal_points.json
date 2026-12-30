@@ -1,0 +1,116 @@
+{
+ "_meta": {
+  "version": "2.0",
+  "target_width": 1920,
+  "target_height": 1080,
+  "written_by": "made by hand for this contract",
+  "written_at": "2026-12-30T12:00:00+01:00"
+ },
+ "current_idx": 0,
+ "order": [
+  "walk__run00002.mp4",
+  "walk__f00012.jpg",
+  "walk__run00018.mp4",
+  "walk.mp4"
+ ],
+ "walk__run00002.mp4": {
+  "timestamp": "2026-12-30T12:00:00.000000",
+  "focal_x": 640.0,
+  "focal_y": 360.0,
+  "original_width": 1280,
+  "original_height": 720,
+  "auto_center": false,
+  "crop_scale": 1.0,
+  "flip_h": false,
+  "flip_v": false,
+  "media_kind": "video",
+  "fps": 30.0,
+  "frame_count": 30,
+  "in_frame": 2,
+  "out_frame": 9,
+  "work_frame": 2,
+  "keyframes": [
+   {
+    "frame": 2,
+    "focal_x": 600.0,
+    "focal_y": 360.0,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 9,
+    "focal_x": 640.0,
+    "focal_y": 360.0,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   }
+  ],
+  "from_clip": "walk.mp4"
+ },
+ "walk__f00012.jpg": {
+  "timestamp": "2026-12-30T12:00:00.000000",
+  "focal_x": 640.0,
+  "focal_y": 360.0,
+  "original_width": 1280,
+  "original_height": 720,
+  "auto_center": false,
+  "crop_scale": 1.0,
+  "flip_h": false,
+  "flip_v": false,
+  "hold_frames": 12,
+  "from_clip": "walk.mp4",
+  "from_frame": 12
+ },
+ "walk__run00018.mp4": {
+  "timestamp": "2026-12-30T12:00:00.000000",
+  "focal_x": 640.0,
+  "focal_y": 360.0,
+  "original_width": 1280,
+  "original_height": 720,
+  "auto_center": false,
+  "crop_scale": 1.0,
+  "flip_h": false,
+  "flip_v": false,
+  "media_kind": "video",
+  "fps": 30.0,
+  "frame_count": 10,
+  "in_frame": 0,
+  "out_frame": 9,
+  "work_frame": 0,
+  "keyframes": [
+   {
+    "frame": 0,
+    "focal_x": 700.0,
+    "focal_y": 360.0,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   },
+   {
+    "frame": 9,
+    "focal_x": 640.0,
+    "focal_y": 360.0,
+    "crop_scale": 1.0,
+    "ease": "linear"
+   }
+  ],
+  "from_clip": "walk.mp4",
+  "from_frame": 18
+ },
+ "walk.mp4": {
+  "timestamp": "2026-12-30T12:00:00.000000",
+  "focal_x": 640.0,
+  "focal_y": 360.0,
+  "original_width": 1280,
+  "original_height": 720,
+  "auto_center": false,
+  "crop_scale": 1.0,
+  "flip_h": false,
+  "flip_v": false,
+  "media_kind": "video",
+  "fps": 30.0,
+  "frame_count": 30,
+  "in_frame": 0,
+  "out_frame": 29,
+  "work_frame": 0
+ }
+}

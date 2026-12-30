@@ -78,6 +78,8 @@
     "place_y": {"type": "number", "minimum": 0, "maximum": 1},
     "trim": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
     "hold_frames": {"type": "integer", "minimum": 1},
+    "from_clip": {"type": "string", "description": "The file name of the clip this comes from. On an image: a still made from it (Aligner 0.7.0). On a video: a run, a piece of that clip (the master)."},
+    "from_frame": {"type": "integer", "minimum": 0, "description": "Frame of from_clip, 0-based, the nth decoded frame. On an image: the frame it was taken from. On a video: the clip's frame that is frame 0 of this file; absent = 0, the file holds the clip from its start."},
     "fps": {"type": "number", "exclusiveMinimum": 0},
     "frame_count": {"type": "integer", "minimum": 1},
     "in_frame": {"type": "integer", "minimum": 0},

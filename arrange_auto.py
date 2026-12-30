@@ -230,7 +230,9 @@ def _depth_session():
         import onnxruntime as ort
     except ImportError as e:
         raise RuntimeError(
-            "Depth sort requires onnxruntime. Install with: pip install onnxruntime"
+            "Depth sort could not load ONNX Runtime. "
+            + ("Install Microsoft's Visual C++ runtime (aka.ms/vs/17/release/vc_redist.x64.exe), then open the app again."
+               if os.name == "nt" else "Install it with: pip install onnxruntime")
         ) from e
     model = _ensure_depth_model()
     opts = ort.SessionOptions()

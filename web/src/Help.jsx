@@ -231,6 +231,8 @@ function rewriteDocLinks(html) {
       return `href="#" data-doc="${file}"${frag ? ` data-anchor="${frag}"` : ''}`
     })
     .replace(/href="#([^"]+)"/g, (_m, frag) => `href="#" data-anchor="${frag}"`)
+    // A web page opens in the browser, never in the app's own window (onBodyClick).
+    .replace(/<a href="(https?:[^"]+)"/g, '<a href="$1" target="_blank" rel="noreferrer"')
     .replace(/<img src="(?![a-z]+:|\/)([^"]+)"/g, (_m, src) => (
       `<img loading="lazy" title="Click to enlarge" src="/docs/user/${src}"`
     ))
@@ -324,6 +326,12 @@ export default function Help({ open, page = 'README.md', onClose, onNavigate, on
     const img = ev.target.closest('.help-markdown img')
     if (img) {
       setZoom({ src: img.getAttribute('src'), alt: img.getAttribute('alt') || '' })
+      return
+    }
+    const web = ev.target.closest('a[target="_blank"]')
+    if (web && isTauriApp()) {
+      ev.preventDefault()
+      invoke('plugin:shell|open', { path: web.href }).catch(() => {})
       return
     }
     const a = ev.target.closest('a[data-doc], a[data-anchor]')

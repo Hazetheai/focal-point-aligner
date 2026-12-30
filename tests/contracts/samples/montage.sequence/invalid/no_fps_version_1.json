@@ -10,7 +10,7 @@
   "source": {
    "file": "aligner_beats.edit.tsv",
    "format": "fpa edit list",
-   "made": "folders=frutiger_aero use=folder beats=machine_sections.mp3 cut_on=beats every=1 length=20s order=shuffle seed=3"
+   "made": "folders=shapes use=folder beats=test_beat.mp3 cut_on=beats every=1 length=20s order=shuffle seed=3"
   },
   "bridge": "0.1",
   "created": "2026-12-06T14:27:38",
@@ -18,13 +18,13 @@
   "route": "fpa",
   "assumptions": [],
   "warnings": [
-   "frutiger_aero: 2 file(s) are not in the Aligner's order and are left out"
+   "shapes: 2 file(s) are not in the Aligner's order and are left out"
   ],
   "library": {
    "created": "2026-12-06T04:05:20",
    "roots": [
-    "/Users/jakeriordan/Library/CloudStorage/Dropbox/_projects/read_rite_cannibalize/software/scripts/rrc_v3_images",
-    "/Users/jakeriordan/Library/CloudStorage/Dropbox/_projects/read_rite_cannibalize/software/touchdesigner/image/billionaires_aligned_landscape"
+    "/Users/me/Library/CloudStorage/Dropbox/media/shapes/images",
+    "/Users/me/Library/CloudStorage/Dropbox/media/shapes_aligned"
    ]
   }
  },
@@ -34,13 +34,13 @@
  },
  "audio": {
   "anchor": {
-   "path": "/Users/jakeriordan/Library/CloudStorage/Dropbox/_projects/read_rite_cannibalize/software/touchdesigner/audio/machine_sections.mp3",
+   "path": "/Users/me/Library/CloudStorage/Dropbox/media/sound/test_beat.mp3",
    "at": 0,
    "src_in": 3480,
    "track": "A1",
    "follow": "td_file",
-   "name": "machine_sections.mp3",
-   "path_dropbox": "dropbox://_projects/read_rite_cannibalize/software/touchdesigner/audio/machine_sections.mp3"
+   "name": "test_beat.mp3",
+   "path_dropbox": "dropbox://media/sound/test_beat.mp3"
   },
   "sounds": [],
   "transitions": []
@@ -52,15 +52,15 @@
    "in": 0,
    "out": 18,
    "kind": "media",
-   "name": "0ce8d9e7751a6b2c352b8ab16d16775b-735x413-32.jpg",
+   "name": "circle.jpg",
    "use": "still",
    "asset": {
-    "path": "/Users/jakeriordan/Library/CloudStorage/Dropbox/Visual/frutiger_aero/0ce8d9e7751a6b2c352b8ab16d16775b-735x413-32.jpg",
+    "path": "/Users/me/Library/CloudStorage/Dropbox/media/shapes/circle.jpg",
     "kind": "image",
     "id": "2847e91172ab",
     "variant": "source",
     "tags": [
-     "frutiger_aero"
+     "shapes"
     ],
     "width": 735,
     "height": 413,
@@ -72,7 +72,7 @@
      "flip_v": false
     },
     "aligned_id": "d586d4403842",
-    "path_dropbox": "dropbox://Visual/frutiger_aero/0ce8d9e7751a6b2c352b8ab16d16775b-735x413-32.jpg"
+    "path_dropbox": "dropbox://media/shapes/circle.jpg"
    }
   },
   {
@@ -81,15 +81,15 @@
    "in": 18,
    "out": 45,
    "kind": "media",
-   "name": "1000-f-2118231547-5emgssorblgkhaz6wcd99au1ezpozijo-753x1000-12.jpg",
+   "name": "square.jpg",
    "use": "still",
    "asset": {
-    "path": "/Users/jakeriordan/Library/CloudStorage/Dropbox/Visual/frutiger_aero/1000-f-2118231547-5emgssorblgkhaz6wcd99au1ezpozijo-753x1000-12.jpg",
+    "path": "/Users/me/Library/CloudStorage/Dropbox/media/shapes/square.jpg",
     "kind": "image",
     "id": "d131f3d3592e",
     "variant": "source",
     "tags": [
-     "frutiger_aero"
+     "shapes"
     ],
     "width": 753,
     "height": 1000,
@@ -101,7 +101,7 @@
      "flip_v": false
     },
     "aligned_id": "7f607c6c9424",
-    "path_dropbox": "dropbox://Visual/frutiger_aero/1000-f-2118231547-5emgssorblgkhaz6wcd99au1ezpozijo-753x1000-12.jpg"
+    "path_dropbox": "dropbox://media/shapes/square.jpg"
    }
   },
   {
@@ -110,15 +110,15 @@
    "in": 45,
    "out": 71,
    "kind": "media",
-   "name": "frutiger-aero-seamless-repeating-background-by-lonelycoconut-dj5a3az-fullview-1280x1112-84.jpg",
+   "name": "triangle.jpg",
    "use": "still",
    "asset": {
-    "path": "/Users/jakeriordan/Library/CloudStorage/Dropbox/Visual/frutiger_aero/frutiger-aero-seamless-repeating-background-by-lonelycoconut-dj5a3az-fullview-1280x1112-84.jpg",
+    "path": "/Users/me/Library/CloudStorage/Dropbox/media/shapes/triangle.jpg",
     "kind": "image",
     "id": "1b511ffcb94c",
     "variant": "source",
     "tags": [
-     "frutiger_aero"
+     "shapes"
     ],
     "width": 1280,
     "height": 1112,
@@ -130,7 +130,7 @@
      "flip_v": false
     },
     "aligned_id": "5bb4c641180e",
-    "path_dropbox": "dropbox://Visual/frutiger_aero/frutiger-aero-seamless-repeating-background-by-lonelycoconut-dj5a3az-fullview-1280x1112-84.jpg"
+    "path_dropbox": "dropbox://media/shapes/triangle.jpg"
    }
   }
  ],

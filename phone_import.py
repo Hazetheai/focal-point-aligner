@@ -710,7 +710,7 @@ def add(project: Project, days, zips, *, phone_folder, voice_folder, downloads, 
     """
     voice_folder = Path(voice_folder)
     report = {"added": [], "photos": 0, "clips": 0, "converted": 0, "live": 0, "voice": 0,
-              "voice_folder": str(voice_folder), "zip_media": 0, "skipped": [], "failed": [], "cancelled": False}
+              "voice_folder": str(voice_folder), "zip_media": 0, "runs": 0, "skipped": [], "failed": [], "cancelled": False}
     found, _, notes = ({}, [], {"problems": []}) if not days else _collect(
         phone_folder, project.workdir, voice_folder, None, ledger, everything)
     chosen = [(d, found[d]) for d in sorted(set(days)) if d in found]
@@ -793,6 +793,7 @@ def add(project: Project, days, zips, *, phone_folder, voice_folder, downloads, 
                 failed.append(str(e))
             else:
                 report["zip_media"] += info.get("media", 0)
+                report["runs"] += info.get("runs", 0)
                 report["skipped"] += info.get("skipped", [])
                 if key:
                     remember([], [key])

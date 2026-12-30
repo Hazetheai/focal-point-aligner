@@ -8,6 +8,10 @@ no third-party images and show what alignment does: the balloon ends up in the s
 
 Writes <out-dir>/prefs.json (point FPA_PREFS at it), <out-dir>/work (the working directory)
 and <out-dir>/photos/* (the added folders). Safe to re-run: <out-dir> is replaced.
+
+    ./venv/bin/python scripts/make_help_demo.py --samples <new-dir>
+
+Only a set to try the app with (12 pictures and a clip), free to give away: it goes into the portable Windows zip.
 """
 
 from __future__ import annotations
@@ -157,6 +161,12 @@ def make_video(path: Path, frames=90, size=(1280, 720)) -> list[tuple[int, float
 
 
 def main() -> int:
+    if len(sys.argv) == 3 and sys.argv[1] == "--samples":
+        folder = Path(sys.argv[2])
+        make_photos(folder, 0, 12, "balloon")
+        if not make_video(folder / "drift.mp4"):
+            print("ffmpeg is missing: made without the clip")
+        return 0
     if len(sys.argv) != 2:
         print(__doc__)
         return 2

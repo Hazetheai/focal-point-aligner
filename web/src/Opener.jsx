@@ -23,8 +23,9 @@ import {
 } from './icons.jsx'
 import ExportModeSwitch from './ExportMode.jsx'
 import PhoneAdd from './PhoneAdd.jsx'
-import { plural } from './phoneAdd.js'
+import { plural, runsText } from './phoneAdd.js'
 import { TRASH } from './platform.js'
+import VideoToolsNote from './VideoToolsNote.jsx'
 
 const STATUS_LABEL = { new: 'New', in_progress: 'In progress', exported: 'Exported' }
 const STATUS_LABEL_IN_PLACE = { ...STATUS_LABEL, exported: 'Archived' }
@@ -72,7 +73,7 @@ function phoneImportMessage(results) {
   const r = results[0]
   const kept = [r.focal_points && 'focal points', r.tags && 'tags'].filter(Boolean)
   const skipped = r.skipped || []
-  return `Added ${r.name} from the phone: ${plural(r.media || 0, 'file')}`
+  return `Added ${r.name} from the phone: ${plural(r.media || 0, 'file')}${runsText(r)}`
     + (kept.length ? ` with ${kept.join(' and ')}` : '')
     + (skipped.length ? ` · skipped ${skipped.slice(0, 3).join(', ')}${skipped.length > 3 ? ` and ${skipped.length - 3} more` : ''}` : '')
 }
@@ -730,6 +731,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
             ? <span className="ok" title={info}>{info}</span>
             : <span>{busy ? 'Working…' : workdir ? 'Ready' : 'Choose a working directory to start'}</span>}
         <span className="grow" />
+        <VideoToolsNote onOpenHelp={onOpenHelp} />
         {workdir && (
           <button type="button" className="secondary icon-btn" title="Refresh the set list" aria-label="Refresh the set list" onClick={refresh}>
             <IconRefresh />

@@ -1,0 +1,33 @@
+# What td-interop's public_check.py finds here and is meant to be here:  rule | file | text | why
+dev | * | ~/Dev | where the app looks for Montage by default
+dev | * | C:\Dev | where the app looks for Montage by default on Windows
+dev | * | C:/Dev | where the app looks for Montage by default on Windows
+dev | montage_home.py | home() / "Dev | where the app looks for Montage by default
+dev | tests/test_contracts.py | home() / "Dev | where the test looks for td-interop
+name | interop_registry.py | Jake | shared file, kept the same in every tool
+name | tests/contracts/contract_check.py | Jake | shared file, kept the same in every tool
+name | src-tauri/tauri.conf.json | ceangailte | the app's identifier; another one would lose people's settings
+media | docs/user/img/* | * | screenshots of pictures drawn by scripts/make_help_demo.py
+media | web/public/docs/user/img/* | * | the same screenshots
+media | src-tauri/icons/* | * | the app's own icon
+media | web/src/phone/static/* | * | the app's own icon
+media | web/public/favicon.png | * | the app's own icon
+dropbox | tests/* | dropbox://media/garden_walk | made-up path in a sample
+dropbox | tests/* | Dropbox/media/garden_walk | made-up path in a sample or test
+dropbox | tests/* | Dropbox/media/shapes | made-up path in a sample or test
+dropbox | tests/* | Dropbox/media/shapes_aligned | made-up path in a sample or test
+dropbox | tests/* | Dropbox/media/sound | made-up path in a sample or test
+dropbox | tests/* | dropbox://media/sound | made-up path in a sample or test
+dropbox | tests/* | dropbox://media/shapes | made-up path in a sample or test
+dropbox | tests/* | dropbox://tools/depthseg-studio | made-up path in a sample or test
+dropbox | tests/* | dropbox://tools/DepthSeg | made-up path in a sample or test
+dropbox | tests/* | dropbox://tools/Animations | made-up path in a sample or test
+dropbox | tests/* | dropbox://tools/TD_Ableton | made-up path in a sample or test
+dropbox | tests/* | dropbox://tools/Video | made-up path in a sample or test
+dropbox | tests/* | dropbox://photos/shoot | made-up path in a sample or test
+dropbox | tests/* | dropbox://Fotos | made-up path in a sample or test
+dropbox | tests/contracts/schemas/* | Dropbox/_software/depthseg-studio | where the shared contract says the file is
+dropbox | tests/contracts/schemas/* | Dropbox/_software/interop | where the shared contract says the file is
+dropbox | tests/* | dropbox://media/white_room | made-up path in a sample or test
+dropbox | tests/* | Dropbox\\media\\x | made-up path in a sample or test
+dropbox | interop_registry.py | dropbox://_software/touchdesigner | shared file, kept the same in every tool

@@ -345,6 +345,10 @@ def _rename_keys_in(json_path: Path, renames: dict, folder: Path) -> bool:
             if new != lst:
                 out[list_key] = new
                 changed = True
+    for entry in out.values():
+        if isinstance(entry, dict) and isinstance(entry.get("from_clip"), str) and entry["from_clip"] in renames:
+            entry["from_clip"] = renames[entry["from_clip"]]
+            changed = True
     arrangements = out.get("arrangements")
     if isinstance(arrangements, dict):
         for slot, lst in arrangements.items():

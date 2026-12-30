@@ -48,6 +48,7 @@ from focal_merge import (  # noqa: F401 - OWN_* are part of this module's interf
     describe as describe_merge,
     disk_paths,
     file_stamp,
+    folded,
     is_entry_key,
     match_names,
     merge_focal_data,
@@ -149,6 +150,23 @@ add_mac_program_folders()
 
 def ffmpeg_available() -> bool:
     return shutil.which("ffmpeg") is not None
+
+
+def missing_video_tools() -> list:
+    """Which of the two programs clips need are not on this computer (both come with ffmpeg)."""
+    return [name for name in ("ffmpeg", "ffprobe") if not shutil.which(name)]
+
+
+def ffmpeg_help() -> str:
+    """Where to get ffmpeg, for the person using the app. It is not part of the app."""
+    if sys.platform == "win32":
+        get = ("Get it free: open Terminal (or PowerShell), type  winget install Gyan.FFmpeg  and press Enter, "
+               "or see ffmpeg.org/download.html.")
+    elif sys.platform == "darwin":
+        get = "Get it free with Homebrew (brew.sh): type  brew install ffmpeg  in Terminal."
+    else:
+        get = "Get it with your system's package manager, or see ffmpeg.org/download.html."
+    return f"{get} Then close the app and open it again."
 
 
 def clamp_crop_scale(crop_scale):
@@ -1047,7 +1065,9 @@ _FRAME_TIMES_LOCK = threading.Lock()
 def _file_cache_key(path: Path):
     try:
         st = path.stat()
-        return (str(path.resolve()), st.st_mtime_ns, st.st_size)
+        # A clip's runs are links to it: one file, read once.
+        one = f"{st.st_dev}:{st.st_ino}" if st.st_nlink > 1 and st.st_ino else str(path.resolve())
+        return (one, st.st_mtime_ns, st.st_size)
     except OSError:
         return None
 
@@ -1436,6 +1456,87 @@ def still_origin(data) -> dict:
     return {"from_clip": clip, "from_frame": frame} if frame >= 0 else {}
 
 
+# ---------------------------------------------------------------- runs of a clip
+# A run is a piece of a clip with an entry of its own (the phone's Weave makes them): a video entry whose
+# ``from_clip`` names the whole clip, its master. The phone sends the master once and its runs without files.
+
+def run_origin(data) -> dict:
+    """``from_clip`` (the master) out of a video entry or framing dict; ``from_frame`` too when the file holds only
+    a part of the master: the master's frame that is its frame 0."""
+    if not isinstance(data, dict):
+        return {}
+    clip, frame = data.get("from_clip"), data.get("from_frame")
+    if not isinstance(clip, str) or not clip:
+        return {}
+    part = isinstance(frame, int) and not isinstance(frame, bool) and frame >= 0
+    return {"from_clip": clip, **({"from_frame": frame} if part else {})}
+
+
+def _link_file(src: Path, dest: Path) -> None:
+    """``dest`` as the same file as ``src``: a link where the disk has them (Windows gives symbolic ones only to
+    developers, so a hard link there), else a copy, if there is room."""
+    if dest.is_symlink():   # its file is gone: the working directory moved
+        dest.unlink()
+    try:
+        os.symlink(os.path.relpath(src.resolve(), dest.parent.resolve()), dest)
+        return
+    except (OSError, ValueError):   # ValueError: on another drive
+        pass
+    try:
+        os.link(src, dest)
+        return
+    except OSError:
+        pass
+    if montage_tags.is_online_only(src):
+        raise OSError(f"{src.name} is only online")
+    if src.stat().st_size + (200 << 20) > shutil.disk_usage(dest.parent).free:
+        raise OSError(errno.ENOSPC, "not enough room")
+    tmp = dest.with_name(f".{dest.name}.tmp{os.getpid()}")
+    try:
+        shutil.copy2(src, tmp)
+        os.replace(tmp, dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def link_runs(media_folder, extra_folder, data) -> dict:
+    """Give every run in focal_points.json's ``data`` that has no file yet one in ``extra_folder``: a link to its
+    master in ``media_folder``. Returns ``{linked: [names], missing: [names]}``; missing = no master here, or no
+    room for a copy. The names come from a file someone sent, so only plain file names are used."""
+    report = {"linked": [], "missing": []}
+    if not isinstance(data, dict):
+        return report
+    runs = {name: run_origin(e) for name, e in data.items()
+            if is_entry_key(name) and is_video_path(name) and isinstance(e, dict)}
+    runs = {name: origin for name, origin in runs.items() if origin}
+    if not runs:
+        return report
+    extra = Path(extra_folder)
+    masters = {f.name: f for f in Path(media_folder).iterdir() if f.is_file()}
+    here = {folded(n) for n in masters}
+    if extra.is_dir():
+        here |= {folded(f.name) for f in extra.iterdir() if f.is_file()}
+    fix = spelled_as(masters)
+    for name, origin in runs.items():
+        if folded(name) in here:
+            continue
+        master = masters.get(fix(origin["from_clip"]))
+        plain = not re.search(r'[\x00-\x1f/\\:*?"<>|]', name) and not name.startswith(".")
+        if master is None or not is_video_path(master) or not plain or "from_frame" in origin:
+            report["missing"].append(name)
+            continue
+        try:
+            extra.mkdir(parents=True, exist_ok=True)
+            _link_file(master, extra / name)
+        except OSError as e:
+            logger.warning(f"{name} not linked to {master.name}: {e}")
+            report["missing"].append(name)
+            continue
+        here.add(folded(name))
+        report["linked"].append(name)
+    return report
+
+
 class StillsError(ValueError):
     """Stills could not be made (or undone); the message says why, in plain words."""
 
@@ -1609,6 +1710,7 @@ class FocalPointAlignerCore:
                     logger.info(f"Tags moved from {self.state_folder} into {self.input_folder}/montage.json")
             except (montage_tags.SidecarError, OSError) as e:
                 logger.warning(f"Tags not moved to the media folder: {e}")
+            self._link_runs()
             self._move_stray_tags()
         
         default_output = self.input_folder.parent / f"{self.input_folder.name}_aligned"
@@ -2302,7 +2404,7 @@ class FocalPointAlignerCore:
         if not self.is_video(idx):
             return False, "Not a video"
         if not ffmpeg_available():
-            return False, "ffmpeg not found on PATH — install ffmpeg to split videos"
+            return False, f"ffmpeg is missing, so clips cannot be split. {ffmpeg_help()}"
         src = self.image_files[idx]
         meta = self.video_meta.get(idx) or {}
         n = max(1, int(meta.get("frame_count") or 1))
@@ -2336,11 +2438,15 @@ class FocalPointAlignerCore:
         if not dest.is_file() or dest.stat().st_size <= 0:
             return False, "Split produced an empty file"
 
+        run_end = self.out_frames.get(idx, n - 1)
         # Part A: clamp out/work to at_frame
         self.set_video_range(idx, out_frame=at_frame, work_frame=min(self.work_frame_for(idx), at_frame))
 
         # Part B starts with part A's focal / framing / flips; its range comes from the new file.
         entry = self._copied_entry(idx, with_video=False)
+        origin = run_origin(entry.get("framing"))
+        if origin:   # a run's second half: its file starts later in the master
+            entry["framing"].update(from_frame=origin.get("from_frame", 0) + start_frame)
         self._insert_files(idx + 1, [dest], [entry])
         insert_at = idx + 1
 
@@ -2354,6 +2460,9 @@ class FocalPointAlignerCore:
                 "duration_ms": int(part_meta.get("duration_ms") or 0),
             }
             din, dout, dwork = default_video_range(part_meta["frame_count"])
+            if origin and run_end >= start_frame:   # a run ends where it did, not where the whole clip does
+                dout = min(dout, run_end - start_frame)
+                dwork = min(dwork, dout)
             self.in_frames[insert_at] = din
             self.out_frames[insert_at] = dout
             self.work_frames[insert_at] = dwork
@@ -2617,7 +2726,7 @@ class FocalPointAlignerCore:
             hold = normalize_hold(coords.get("hold_frames"))
             if hold:
                 fr["hold_frames"] = hold
-            fr.update(still_origin(coords))
+            fr.update(run_origin(coords) if is_video_path(img_file) else still_origin(coords))
             if fr:
                 self.framing[idx] = fr
             for key, frames in (("in_frame", self.in_frames), ("out_frame", self.out_frames),
@@ -2987,8 +3096,7 @@ class FocalPointAlignerCore:
         hold = self.hold_of(idx)
         if hold and not is_vid:
             entry["hold_frames"] = hold
-        if not is_vid:
-            entry.update(still_origin(self.framing.get(idx)))
+        entry.update((run_origin if is_vid else still_origin)(self.framing.get(idx)))
         if is_vid:
             n = int(self.video_meta.get(idx, {}).get("frame_count") or 1)
             din, dout, dwork = default_video_range(n)
@@ -4075,6 +4183,20 @@ class FocalPointAlignerCore:
             groups.setdefault(folder, []).append(n)
         return groups
 
+    def _link_runs(self):
+        """Runs without a file: a set from the phone added by 0.8.3 or older, or one whose links did not come along
+        from another computer."""
+        try:
+            data = json.loads(read_when_free(self.state_folder / "focal_points.json").decode("utf-8"))
+            linked = link_runs(self.input_folder, self.extra_media_folder, data)["linked"]
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as e:
+            logger.warning(f"Runs not linked to their clips: {e}")
+            return
+        if linked:
+            logger.info(f"{len(linked)} run(s) linked to their clips in {self.extra_media_folder}")
+
     def _move_stray_tags(self):
         """Up to v0.7 a duplicate's tags were written into the media folder's montage.json
         although the file is in the state folder's media/: move those entries beside it."""
@@ -5017,10 +5139,7 @@ class FocalPointAlignerCore:
         output_path = output_folder / output_name
 
         if not ffmpeg_available():
-            msg = (
-                f"ffmpeg not found on PATH — cannot export {img_file.name}. "
-                "Install ffmpeg (e.g. brew install ffmpeg) and retry."
-            )
+            msg = f"ffmpeg is missing, so {img_file.name} was not exported. {ffmpeg_help()}"
             logger.warning(msg)
             return False, msg
 

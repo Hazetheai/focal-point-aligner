@@ -25,13 +25,16 @@ export function defaultPicks({ days, zips }) {
   }
 }
 
+/** A weave's runs have no files of their own, so they are counted beside them. */
+export const runsText = (r) => (r.runs ? `, ${plural(r.runs, 'run')} from its clips` : '')
+
 /** The status line after adding: `{info}` or, when a file failed, `{error}`. */
 export function phoneAddMessage(r) {
   const failed = r.failed || []
   const parts = []
   if (r.added.length) {
     const files = r.photos + r.clips + (r.zip_media || 0)
-    parts.push(`Added ${r.added.join(', ')} from the phone: ${plural(files, 'file')}`)
+    parts.push(`Added ${r.added.join(', ')} from the phone: ${plural(files, 'file')}${runsText(r)}`)
   }
   if (r.voice) parts.push(`${plural(r.voice, 'voice recording')} in ${r.voice_folder}`)
   if (r.live) parts.push(`${plural(r.live, 'Live Photo movie')} left out`)

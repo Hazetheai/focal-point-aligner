@@ -1,6 +1,6 @@
 """Montage tags: read and edit the ``montage.json`` sidecar beside the media.
 
-Montage (the TouchDesigner player in ``~/Dev/montage``) builds its media library from
+Montage (the TouchDesigner player) builds its media library from
 one ``montage.json`` per media folder. Its scanner and CLI tagger are
 ``bridge/library.py`` there; this module writes the same file so tags added while
 aligning reach Montage (and from there Resolve).

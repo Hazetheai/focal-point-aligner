@@ -61,6 +61,7 @@ Pictures framed in the phone app come to the computer as one `.zip` file: on the
 - Press **Add from phone…** on the start screen. New sets in Downloads and in the phone folder are listed there; press **Add**. For a `.zip` somewhere else, use **Choose a .zip…**. In the desktop app you can also drag the `.zip` onto the window.
 - It becomes a new set in the working directory, named after the set on the phone (a number is added when that name is taken).
 - Your focal points, framing, order, saved arrangements and tags come along, so you can carry on where you left off on the phone.
+- A **weave** arrives whole: its stills, photos and runs, in the weave's order. A run is a link to the clip it was picked from, so it takes no extra room (only on a disk without links, such as a USB stick, is the clip copied for each run). The whole clips are set aside: Arrange lists them under **Discarded**, where Restore brings one back.
 - The `.zip` itself is not changed or removed; delete it from Downloads when you no longer need it.
 - Only pictures, clips and the phone's own settings are taken from it. Anything else is skipped, and the bottom line of the screen says what was skipped.
 

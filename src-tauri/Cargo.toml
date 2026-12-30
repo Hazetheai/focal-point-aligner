@@ -2,7 +2,8 @@
 name = "focal-point-aligner"
 version = "0.8.4"
 description = "Focal Point Aligner"
-authors = ["you"]
+authors = ["Auratyk"]
+license = "MIT"
 edition = "2021"
 
 [lib]

@@ -39,7 +39,7 @@ import file_versions
 import in_place
 import provenance
 import tags as montage_tags
-from aligner_core import JSON_VERSION
+from aligner_core import JSON_VERSION, link_runs
 from data_files import data_file_filter
 from focal_merge import (
     WRITE_LOCK,
@@ -618,7 +618,8 @@ class Project:
         montage.json go to ``<workdir>/<name>/`` (``-2``, ``-3`` on a clash; the folder is
         written under a hidden temporary name first, so a failed import leaves nothing);
         focal_points.json becomes the set's state in ``.fpa/sets/<name>/``. ``report`` (when
-        given) receives ``media``, ``skipped``, ``focal_points`` and ``tags``.
+        given) receives ``media``, ``runs``, ``skipped``, ``focal_points`` and ``tags``. A weave's
+        runs come without files of their own: each becomes a link to its clip (``link_runs``).
         ``step(bytes)`` is called after each piece written; what it raises (Stop) ends the import.
         """
         path = archive_first(Path(zip_path).expanduser())
@@ -646,6 +647,7 @@ class Project:
             tmp.mkdir()
             state_made = False
             renamed = {}
+            runs = {"linked": [], "missing": []}
             try:
                 for info, fname in members:
                     target = tmp / fname
@@ -692,6 +694,12 @@ class Project:
                     tmp_json.write_text(json.dumps(data, indent=2), encoding="utf-8")
                     os.replace(tmp_json, state / "focal_points.json")
                 rename_when_free(tmp, dest)
+                if state_made:
+                    try:
+                        runs = link_runs(dest, state / "media", data)
+                    except OSError as e:     # tried again when the set is opened
+                        logger.warning(f"{name}: runs not linked: {e}")
+                    skipped += runs["missing"]
             except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, OSError, EOFError) as e:
                 shutil.rmtree(tmp, ignore_errors=True)
                 if state_made:
@@ -706,6 +714,7 @@ class Project:
             report.update({
                 "name": name,
                 "media": len(media),
+                "runs": len(runs["linked"]),
                 "skipped": skipped,
                 "focal_points": bool(data),
                 "tags": (dest / "montage.json").is_file(),

@@ -16,16 +16,16 @@ The app runs a small helper program in the background. Close the app completely 
 
 ## Videos do not export, or will not show
 
-Videos need a free program called **ffmpeg**.
+Clips need a free program called **ffmpeg**. It does not come with the app; while it is missing, the bottom line of the start screen says so. Photos work without it.
 
-- Mac: install [Homebrew](https://brew.sh), then run `brew install ffmpeg` in Terminal.
-- Windows: install ffmpeg and add it to the PATH (or ask whoever set up the app).
+- **Windows**: open **Terminal** (or **PowerShell**) from the Start menu, type `winget install Gyan.FFmpeg` and press Enter. Without winget: [ffmpeg's download page](https://ffmpeg.org/download.html) links to ready-made Windows builds. Take a *full* build (it can write HAP), unpack it and add its `bin` folder to the PATH.
+- **Mac**: install [Homebrew](https://brew.sh), then run `brew install ffmpeg` in Terminal.
 
-Restart the app afterwards. **Check setup** shows whether it is found.
+Then close the app and open it again. **Check setup** shows whether it is found.
 
 ## HEIC photos are left out
 
-iPhone photos in the HEIC format need one extra Python package. **Check setup** shows whether it is there, on the line *iPhone photos (HEIC)*, with the command that installs it. `npm run dev` installs it by itself when you are online. Photos left out are offered again by **Add from phone…** afterwards.
+iPhone photos in the HEIC format need one extra Python package. **Check setup** shows whether it is there, on the line *iPhone photos (HEIC)*, with what installs it. In the ready-made Windows folder: close the app and double-click **Add HEIC photos.bat**, once and online. `npm run dev` installs it by itself when you are online. Photos left out are offered again by **Add from phone…** afterwards.
 
 ## Add from phone does not find anything
 

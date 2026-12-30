@@ -6,7 +6,7 @@
 - **Rust / Cargo** (desktop builds only)
 - System **ffmpeg** on your `PATH` for video scrub / export
   - macOS: `brew install ffmpeg` (the app also looks in Homebrew's own folders, so it works from Finder)
-  - Windows: install ffmpeg and add it to PATH
+  - Windows: `winget install Gyan.FFmpeg`
 
 ## Development (browser)
 
@@ -48,7 +48,7 @@ If Gatekeeper blocks the first open: System Settings → **Privacy & Security** 
 
 Output is an unsigned NSIS installer under `src-tauri\target\release\bundle\nsis\`. SmartScreen may warn on first run; that is expected for unsigned builds.
 
-**Standalone zip for someone else (no repo needed):** on a Windows machine with the full toolchain, run `.\scripts\pack_windows_portable.ps1` and send the zip from `releases\`. They unzip and run **Start.bat**. No code-signing license required.
+**Standalone zip for someone else (no repo needed):** on a Windows machine with the full toolchain, run `.\scripts\pack_windows_portable.ps1` and send the zip from `releases\`. They unzip and run **Start.bat**; Python is inside. No code-signing license required.
 
 ## Environment overrides
 

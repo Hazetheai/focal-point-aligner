@@ -4,10 +4,10 @@
  "version": "0.12.3",
  "machine": "pc",
  "release": [
-  "dropbox://_software/depthseg-studio/releases/",
-  "dropbox://_software/touchdesigner/components/DepthSeg/DepthSeg_Loader.tox"
+  "dropbox://tools/depthseg-studio/releases/",
+  "dropbox://tools/DepthSeg/DepthSeg_Loader.tox"
  ],
- "docs": "https://app.notion.com/p/2e470fd91edd809d8b49ef550cf1a7fe",
+ "docs": "https://example.com/docs",
  "produces": {
   "depthseg.manifest": 1,
   "depthseg.status": 1,

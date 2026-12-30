@@ -5172,6 +5172,14 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
                 </ul>
               </div>
             )}
+            {!exportDone && session.ffmpeg_available === false && session.images.some((im) => im.media_kind === 'video') && (
+              <div className="in-place-warning" role="note">
+                <p>
+                  <strong>ffmpeg is missing, so clips are not exported.</strong> It is free and does not come with the app.{' '}
+                  <button type="button" className="secondary" onClick={() => { setExportOpen(false); onOpenHelp('troubleshooting.md') }}>How to get it</button>
+                </p>
+              </div>
+            )}
             {!exportDone && exportSummary && (
               <p className="muted export-summary">{exportSummary}</p>
             )}
