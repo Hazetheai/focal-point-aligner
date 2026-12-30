@@ -159,12 +159,15 @@ if ($LASTEXITCODE -ne 0) { Write-Error "Could not collect the licence texts" }
 if ($LASTEXITCODE -ne 0) { Write-Error "Could not make the samples" }
 
 if (-not $WithHeic) {
+  # The version the app was tried with here, and from pypi.org whatever this person's pip settings say
+  $HeicVersion = & $VenvPython -c "from importlib.metadata import version; print(version('pillow-heif'))"
+  if ($LASTEXITCODE -ne 0) { Write-Error "No pillow-heif in .\venv: .\venv\Scripts\pip install -r requirements.txt" }
   $HeicBat = @"
 @echo off
 cd /d "%~dp0"
 echo This gets the reader for iPhone photos in the HEIC format (pillow-heif) from pypi.org.
 echo.
-"python\python.exe" -m pip install --disable-pip-version-check "pillow-heif>=1.1"
+"python\python.exe" -m pip --isolated install --disable-pip-version-check --index-url https://pypi.org/simple/ --only-binary :all: "pillow-heif==$HeicVersion"
 echo.
 echo Close this window, then close Focal Point Aligner and open it again.
 if not "%1"=="nopause" pause

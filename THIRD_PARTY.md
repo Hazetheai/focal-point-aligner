@@ -40,7 +40,7 @@ Tauri brings about 250 smaller Rust parts. Nearly all are MIT, Apache-2.0, BSD, 
 |---|---|---|
 | Python | PSF-2.0; the parts inside it are listed in `python\LICENSE.txt` | [python.org](https://docs.python.org/3/license.html) |
 
-Each Python package there has its licence text in `python\Lib\site-packages\<name>.dist-info`.
+Each Python package there has its licence text in `python\Lib\site-packages\<name>.dist-info`; ONNX Runtime has it in `python\Lib\site-packages\onnxruntime`.
 
 ## Not included; you or the app get them
 
