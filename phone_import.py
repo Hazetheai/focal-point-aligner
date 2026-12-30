@@ -31,7 +31,8 @@ from pathlib import Path
 
 from aligner_core import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from focal_merge import respell
-from project import (ARCHIVE_STATE_FILES, PROJECT_FILE, Project, _archive_members, _archive_set_name, _UNSAFE_NAME,
+from project import (ARCHIVE_STATE_FILES, PROJECT_FILE, Project, archive_files, archive_first, archive_name,
+                     open_archive, _archive_members, _archive_set_name, _UNSAFE_NAME,
                      rename_when_free)
 from tags import is_online_only
 
@@ -43,6 +44,7 @@ VOICE_EXTENSIONS = {".m4a", ".qta", ".wav", ".aif", ".aiff", ".mp3", ".aac", ".c
 SILENT_EXTENSIONS = {".aae", ".xmp", ".thm", ".lrv", ".ini", ".db", ".json", ".txt", ".ds_store"}
 _HEIC_BRANDS = {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"}
 LEDGER_NAME = "phone_imports.json"
+_SENT_IN_PARTS = re.compile(r" at \d\d\.\d\d\.zip\.001$")   # as the phone app names them
 VOICE_FOLDER_NAME = "Voice for Live"
 MAX_DEPTH = 8                   # how deep the phone folder is searched (some importers make a folder per month)
 DAY_STARTS_AT = timedelta(hours=4)   # a night out counts with the day it began
@@ -338,8 +340,9 @@ def _walk(root: Path, skip: set, depth: int = 0):
 def _phone_zip(path: Path):
     """``{name, media}`` for a zip the phone app made, else None."""
     try:
-        with zipfile.ZipFile(path) as zf:
-            base, members, _ = _archive_members(zf, path.stem, path.name)
+        with open_archive(path) as zf:
+            name = archive_name(path)
+            base, members, _ = _archive_members(zf, Path(name).stem, name)
             focal = next((i for i, n in members if n == "focal_points.json"), None)
             media = sum(1 for _, n in members if n not in ARCHIVE_STATE_FILES)
             if focal is None or not media or focal.file_size > 50 << 20:
@@ -355,8 +358,8 @@ def _phone_zip(path: Path):
         return None
 
 
-def _zip_info(path: Path, st):
-    key = (str(path), st.st_size, st.st_mtime)
+def _zip_info(path: Path, size: int, mtime: float):
+    key = (str(path), size, mtime)
     if key not in _details:
         try:
             _details[key] = _phone_zip(path)
@@ -392,14 +395,27 @@ def zip_key(path) -> str | None:
 def _collect(phone_folder, workdir, voice_folder, downloads, ledger: Ledger, everything: bool):
     """``(items by day, zips, notes)``: what is new (or everything) in both places."""
     items, zips, seen = [], [], set()
+    split = set()       # the first parts of zips in parts, each looked at once
     away = set()        # the same of photos that are only online: their movie waits for them
     photos: dict = {}   # (folder, stem) -> every photo there, new or not: a Live Photo's movie sits beside it
     notes = {"already": 0, "online_only": 0, "unreadable": {}, "problems": []}
 
     def add_zip(path, st):
-        if is_online_only(path, st):
+        first = archive_first(path)
+        files = [(path, st)]
+        if archive_name(path) != path.name:     # one of the parts of a large set: they count as one zip
+            if first in split:
+                return
+            split.add(first)
+            files = [(p, os.stat(p)) for p in archive_files(first)]
+        if any(is_online_only(p, s) for p, s in files):
             return
-        info = _zip_info(path, st)
+        path, size, at = first, sum(s.st_size for _, s in files), max((s.st_mtime for _, s in files), default=0)
+        info = _zip_info(path, size, at) if files else None
+        if info is None and _SENT_IN_PARTS.search(path.name):
+            notes["problems"].append(f"{archive_name(path)} is not complete yet: "
+                                     f"{len(files)} part{'s are' if len(files) != 1 else ' is'} here. "
+                                     "Send the others from the phone too.")
         if info is None or info["key"] in seen:
             return
         key = info["key"]
@@ -407,8 +423,8 @@ def _collect(phone_folder, workdir, voice_folder, downloads, ledger: Ledger, eve
         if key in ledger and not everything:
             notes["already"] += 1
             return
-        day = (_local_time(st.st_mtime) - DAY_STARTS_AT).date().isoformat()
-        zips.append({"path": str(path), "bytes": st.st_size, "day": day, "at": st.st_mtime, **info})
+        day = (_local_time(at) - DAY_STARTS_AT).date().isoformat()
+        zips.append({"path": str(path), "bytes": size, "day": day, "at": at, **info})
 
     if phone_folder:
         try:
@@ -416,7 +432,7 @@ def _collect(phone_folder, workdir, voice_folder, downloads, ledger: Ledger, eve
             skip = {Path(p).resolve() for p in (workdir, voice_folder) if p}
             for path, st in _walk(root, skip):
                 ext = path.suffix.lower()
-                if ext == ".zip":
+                if ext == ".zip" or archive_name(path) != path.name:
                     add_zip(path, st)
                     continue
                 if ext in IMAGE_EXTENSIONS or ext in HEIC_EXTENSIONS:
@@ -443,7 +459,7 @@ def _collect(phone_folder, workdir, voice_folder, downloads, ledger: Ledger, eve
         try:
             with os.scandir(downloads) as entries:
                 for e in entries:
-                    if e.name.lower().endswith(".zip") and not e.name.startswith(".") and e.is_file():
+                    if archive_name(e.path).lower().endswith(".zip") and not e.name.startswith(".") and e.is_file():
                         add_zip(Path(e.path), os.stat(e.path))
         except FileNotFoundError:
             pass
@@ -703,7 +719,7 @@ def add(project: Project, days, zips, *, phone_folder, voice_folder, downloads, 
     if days and not chosen:
         raise PhoneImportError(" ".join(notes["problems"]) or "Those files are no longer in the phone folder.")
     zip_paths = [Path(z) for z in zips]
-    zip_sizes = {z: z.stat().st_size for z in zip_paths if z.is_file()}
+    zip_sizes = {z: sum(p.stat().st_size for p in archive_files(z)) for z in zip_paths if z.is_file()}
     total = sum(i.size for _, items in chosen for i in items if i.kind != "live") + sum(zip_sizes.values())
     # A JPEG at this quality is up to about five times its HEIC.
     need = total + 4 * sum(i.size for _, items in chosen for i in items if i.heic)
@@ -771,7 +787,7 @@ def add(project: Project, days, zips, *, phone_folder, voice_folder, downloads, 
                 run.check()
                 n = min(n, left)    # a compressed zip holds more than its size
                 left -= n
-                run.step(n, path.name)
+                run.step(n, archive_name(path))
 
             try:
                 report["added"].append(project.import_archive(path, report=info, step=step))
@@ -782,7 +798,7 @@ def add(project: Project, days, zips, *, phone_folder, voice_folder, downloads, 
                 report["skipped"] += info.get("skipped", [])
                 if key:
                     remember([], [key])
-            run.step(left, path.name)
+            run.step(left, archive_name(path))
     except Cancelled:
         report["cancelled"] = True
     return report

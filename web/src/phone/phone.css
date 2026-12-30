@@ -362,7 +362,12 @@ img { display: block; -webkit-user-drag: none; }
 .export-block h3 { margin: 0; display: flex; align-items: center; gap: var(--space-2); font-size: 15px; }
 .option-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: 13px; color: var(--dim); }
 .option-row .segmented button { padding: 0 var(--space-2); min-height: 32px; font-size: 13px; }
-.export-job { font-size: 13px; color: var(--dim); display: flex; flex-direction: column; gap: var(--space-1); }
+/* Under the scrolling part of the sheet, so it is in view wherever the sheet is scrolled to. */
+.export-job {
+  flex: none; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--edge); background: var(--bg2); font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.export-job .progress-bar { height: 8px; border-radius: 4px; }
 .size-now { display: flex; align-items: center; justify-content: space-between; font: 18px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .size-custom { display: flex; align-items: flex-end; gap: var(--space-2); }
 .size-custom label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--dim); flex: 1; }

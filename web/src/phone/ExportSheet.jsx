@@ -7,13 +7,13 @@ import { buildFocalPoints, buildMontageSidecar, folderName, jsonText } from '../
 import { canvasBlob, drawFramed, framingOf, renderFramed } from '../engine/render.js'
 import { isVideo, itemAt, rangeOf, trimSeconds } from '../engine/clip.js'
 import { addClipFrames, encodeCanvas, paintFrame, videoSize } from '../engine/video.js'
+import { batchSize, zipParts } from '../engine/parts.js'
 import { makeZip } from '../engine/zip.js'
 import { holdMs, readPace } from '../hold.js'
 import { fullMedia, hasFocal, mediaBitmap, readerFor, shownItem } from './store.js'
 import { shareFiles } from './share.js'
 import { Segmented, Sheet } from './ui.jsx'
 
-const BATCH = 20 // pictures per share sheet
 const COLLAGE_MAX = 4096 // long side of a collage, px
 
 const pad4 = (n) => String(n).padStart(4, '0')
@@ -36,7 +36,9 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
   const [job, setJob] = useState(null) // { label, done, total }
   const [files, setFiles] = useState(null) // prepared pictures, shared in batches
   const [sent, setSent] = useState(0)
-  const [ready, setReady] = useState(null) // { kind: 'collage' | 'mac', file } (share needs a fresh tap)
+  const [ready, setReady] = useState(null) // { kind: 'video' | 'collage', file } (share needs a fresh tap)
+  const [parts, setParts] = useState(null) // the set's zip, in one or more files
+  const [partsSent, setPartsSent] = useState(0)
   const [cols, setCols] = useState('auto')
   const [gap, setGap] = useState('thin')
   const [bg, setBg] = useState('black')
@@ -79,10 +81,18 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
     if (alive.current) { setFiles(out); setSent(0) }
   })
 
+  // Nothing may be awaited before the sheet is asked for: Safari only opens it right after a tap.
+  const share = async (list) => {
+    setJob({ label: 'Opening the share sheet', done: 0, total: 0 })
+    const r = await shareFiles(list, set.name).catch((e) => { showToast(`Could not share: ${e.message}`); return 'error' })
+    if (alive.current) setJob(null)
+    return r
+  }
+
+  const batch = files ? batchSize(files, sent) : 0
   const shareBatch = async () => {
-    const batch = files.slice(sent, sent + BATCH)
-    const r = await shareFiles(batch, set.name).catch((e) => { showToast(`Could not share: ${e.message}`); return 'error' })
-    if (r === 'shared' || r === 'downloaded') setSent((n) => n + batch.length)
+    const r = await share(files.slice(sent, sent + batch))
+    if (r === 'shared' || r === 'downloaded') setSent((n) => n + batch)
   }
 
   // ---------------------------------------------------------------- video
@@ -199,25 +209,38 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
     if (sidecar) entries.push({ name: `${folder}/montage.json`, data: jsonText(sidecar, true) })
     const zip = await makeZip(entries)
     progress(packed.length + 1, packed.length + 1)
-    const file = new File([zip], `${folder}.zip`, { type: 'application/zip' })
-    if (alive.current) setReady({ kind: 'mac', file })
+    if (alive.current) { setParts(zipParts(zip, folder)); setPartsSent(0) }
   })
+
+  const sharePart = async (i) => {
+    const r = await share([parts[i]])
+    if (r !== 'shared' && r !== 'downloaded') return
+    if (i + 1 < parts.length) {
+      setPartsSent(Math.max(partsSent, i + 1))
+      return
+    }
+    setPartsSent(parts.length)
+    showToast(r === 'shared' ? 'Sent. On the Mac: Add from phone…' : 'Zip downloaded')
+  }
 
   const shareReady = async () => {
     const { kind, file } = ready
-    const r = await shareFiles([file], set.name).catch((e) => { showToast(`Could not share: ${e.message}`); return 'error' })
+    const r = await share([file])
     if (r === 'shared' || r === 'downloaded') {
       setReady(null)
-      showToast(kind === 'mac'
-        ? (r === 'shared' ? 'Sent. On the Mac: Add from phone… and pick the zip' : 'Zip downloaded')
-        : kind === 'video' ? (r === 'shared' ? 'Video shared' : 'Video downloaded')
+      showToast(kind === 'video' ? (r === 'shared' ? 'Video shared' : 'Video downloaded')
         : (r === 'shared' ? 'Collage shared' : 'Collage downloaded'))
     }
   }
   const mb = (f) => `${(f.size / 1048576).toFixed(1)} MB`
 
   return (
-    <Sheet title="Save and send" onClose={onClose}>
+    <Sheet title="Save and send" onClose={onClose} footer={job && (
+      <div className="export-job" role="status">
+        {job.label}{job.total ? ` · ${Math.floor(job.done)}/${job.total}` : '…'}
+        <div className="progress-bar"><span style={{ width: `${job.total ? (100 * job.done) / job.total : 20}%` }} /></div>
+      </div>
+    )}>
       <section className="export-block">
         <h3><Icon name="download" /> Pictures to Photos</h3>
         <p className="hint">
@@ -234,8 +257,8 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
         {!files ? (
           <button type="button" className="primary wide" disabled={!!job} onClick={preparePictures}>Make {n} picture{n === 1 ? '' : 's'}</button>
         ) : sent < files.length ? (
-          <button type="button" className="primary wide" onClick={shareBatch}>
-            Share {sent + 1}–{Math.min(files.length, sent + BATCH)} of {files.length}
+          <button type="button" className="primary wide" disabled={!!job} onClick={shareBatch}>
+            Share {sent + 1}{batch > 1 ? `–${sent + batch}` : ''} of {files.length}
           </button>
         ) : (
           <p className="ok">All {files.length} shared.</p>
@@ -256,7 +279,7 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
           </div>
         )}
         {ready?.kind === 'video' && ready.opts === videoBg ? (
-          <button type="button" className="primary wide" onClick={shareReady}>Share the video ({mb(ready.file)})</button>
+          <button type="button" className="primary wide" disabled={!!job} onClick={shareReady}>Share the video ({mb(ready.file)})</button>
         ) : (
           <button type="button" className="secondary wide" disabled={!!job || !n} onClick={() => { setReady(null); makeVideo() }}>Make the video</button>
         )}
@@ -278,7 +301,7 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
             { value: 'clear', text: 'Clear', title: 'Clear background (PNG)' }]} />
         </div>
         {ready?.kind === 'collage' && ready.opts === `${cols}|${gap}|${bg}` ? (
-          <button type="button" className="primary wide" onClick={shareReady}>Share the collage ({mb(ready.file)})</button>
+          <button type="button" className="primary wide" disabled={!!job} onClick={shareReady}>Share the collage ({mb(ready.file)})</button>
         ) : (
           <button type="button" className="secondary wide" disabled={!!job} onClick={() => { setReady(null); makeCollage() }}>Make the collage</button>
         )}
@@ -292,19 +315,31 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
           {masters.length > 0 && ` The ${masters.length} clip${masters.length === 1 ? '' : 's'} the weave picks from go${masters.length === 1 ? 'es' : ''} along once, set aside.`}
           {runs > 0 && ` Its ${runs} run${runs === 1 ? '' : 's'} of frames arrive once the Mac's Aligner can link runs to their clip.`}
         </p>
-        {ready?.kind === 'mac' ? (
-          <button type="button" className="primary wide" onClick={shareReady}>Send {ready.file.name} ({mb(ready.file)})</button>
+        {!parts ? (
+          <button type="button" className="secondary wide" disabled={!!job} onClick={sendToMac}>Pack the set</button>
         ) : (
-          <button type="button" className="secondary wide" disabled={!!job} onClick={() => { setReady(null); sendToMac() }}>Pack the set</button>
+          <>
+            {parts.length > 1 && (
+              <p className="hint">
+                Too large to send at once, so it goes in {parts.length} parts, one after the other. Send them all; the Mac lists the set
+                when the last one is there. Keep this open until then.
+              </p>
+            )}
+            {partsSent < parts.length ? (
+              <button type="button" className="primary wide" disabled={!!job} onClick={() => sharePart(partsSent)}>
+                {parts.length > 1 ? `Send part ${partsSent + 1} of ${parts.length}` : `Send ${parts[0].name}`} ({mb(parts[partsSent])})
+              </button>
+            ) : (
+              <p className="ok">{parts.length > 1 ? `All ${parts.length} parts sent.` : 'Sent.'}</p>
+            )}
+            {partsSent > 0 && (
+              <button type="button" className="secondary wide" disabled={!!job} onClick={() => sharePart(partsSent - 1)}>
+                {parts.length > 1 ? `Send part ${partsSent} again` : 'Send it again'}
+              </button>
+            )}
+          </>
         )}
       </section>
-
-      {job && (
-        <div className="export-job" role="status">
-          {job.label}{job.total ? ` · ${Math.floor(job.done)}/${job.total}` : '…'}
-          <div className="progress-bar"><span style={{ width: `${job.total ? (100 * job.done) / job.total : 20}%` }} /></div>
-        </div>
-      )}
     </Sheet>
   )
 }

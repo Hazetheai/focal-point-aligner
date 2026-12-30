@@ -721,3 +721,60 @@ def test_api_round(place, client, tmp_path):
     assert ev[-1]["phase"] == "error"
     assert client.post("/workdir/phone/cancel").json() == {"ok": True}
     assert "heic" in {c["id"] for c in client.get("/diagnostics").json()["checks"]}
+
+
+# ---------- a large set, sent in parts (X.zip.001, X.zip.002...)
+def in_parts(whole: Path, count: int, name: str) -> list[Path]:
+    data = whole.read_bytes()
+    whole.unlink()
+    size = -(-len(data) // count)
+    out = [whole.with_name(f"{name}.zip.{i + 1:03d}") for i in range(count)]
+    for i, p in enumerate(out):
+        p.write_bytes(data[i * size:(i + 1) * size])
+    return out
+
+
+def test_a_set_in_parts_is_one_set(place):
+    whole = phone_zip(place.downloads / "Kanal.zip")
+    size = whole.stat().st_size
+    parts = in_parts(whole, 5, "Kanal at 13.02")
+    found = place.scan()
+    assert [(z["name"], z["path"], z["bytes"], z["media"]) for z in found["zips"]] == [("Kanal", str(parts[0]), size, 1)]
+    assert found["problems"] == []
+    seen = []
+    r = place.add([], [str(parts[0])], progress=lambda *a: seen.append(a))
+    assert r["added"] == ["Kanal"] and r["zip_media"] == 1 and r["failed"] == []
+    assert (place.project.workdir / "Kanal" / "a.jpg").is_file()
+    assert place.scan()["zips"] == [], "offered once"
+    assert all(p.is_file() for p in parts)
+    # Any part names the set, as when all of them are dropped on the window.
+    assert place.project.import_archive(parts[3]) == "Kanal-2"
+
+
+@pytest.mark.parametrize("missing", [0, 2, 4])
+def test_a_part_that_is_missing_is_said(place, missing):
+    parts = in_parts(phone_zip(place.downloads / "Kanal.zip"), 5, "Kanal at 13.02")
+    kept = parts[missing].read_bytes()
+    parts[missing].unlink()
+    found = place.scan()
+    assert found["zips"] == []
+    assert len(found["problems"]) == 1 and "Kanal at 13.02.zip is not complete yet" in found["problems"][0]
+    if missing:
+        with pytest.raises(ValueError, match="not complete"):
+            place.project.import_archive(parts[0])
+    parts[missing].write_bytes(kept)    # it arrives after all
+    assert [z["name"] for z in place.scan()["zips"]] == ["Kanal"]
+
+
+def test_a_wrong_part_leaves_nothing(place):
+    parts = in_parts(phone_zip(place.downloads / "Kanal.zip"), 5, "Kanal at 13.02")
+    parts[1].write_bytes(bytes(parts[1].stat().st_size))
+    r = place.add([], [str(parts[0])])
+    assert r["added"] == [] and len(r["failed"]) == 1
+    assert not (place.project.workdir / "Kanal").exists()
+
+
+def test_someone_elses_parts_are_not_mentioned(place):
+    (place.downloads / "backup.zip.001").write_bytes(b"PK nope")
+    found = place.scan()
+    assert found["zips"] == [] and found["problems"] == []

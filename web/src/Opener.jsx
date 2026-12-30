@@ -61,7 +61,8 @@ function folderName(path) {
   return String(path || '').replace(/[\\/]$/, '').split(/[\\/]/).pop()
 }
 
-const isZip = (path) => /\.zip$/i.test(String(path || ''))
+const isZip = (path) => /\.zip(\.\d{3})?$/i.test(String(path || '')) // .zip.001…: a large set in parts
+const firstPart = (path) => String(path).replace(/(\.zip)\.\d{3}$/i, '$1.001')
 
 /** Status line for sets imported from the phone app (POST /workdir/import-archive replies). */
 function phoneImportMessage(results) {
@@ -299,7 +300,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
     let list = paths
     if (!list) {
       try {
-        const path = await pickFile('Choose a set sent from the phone (.zip)', ['zip'], 'Zip archive')
+        const path = await pickFile('Choose a set sent from the phone (.zip)', ['zip', '001'], 'Zip archive')
         list = path ? [path] : []
       } catch (e) {
         setError(e.message)
@@ -329,7 +330,7 @@ export default function Opener({ onStart, onBatchSession, theme = 'dark', onTogg
   }
 
   async function addDropped(paths) {
-    const zips = paths.filter(isZip)
+    const zips = [...new Set(paths.filter(isZip).map(firstPart))]
     const folders = paths.filter((p) => !isZip(p))
     if (zips.length) await addFromPhone(zips)
     if (folders.length) await addFolders(folders)

@@ -19,6 +19,9 @@ order, with replaced originals and discards moved to the Trash.
 
 from __future__ import annotations
 
+import bisect
+import errno
+import io
 import json
 import logging
 import os
@@ -164,6 +167,103 @@ def _archive_set_name(raw: str) -> str:
     if name.lower() == "discarded":
         name = f"{name}-set"
     return name[:120].strip() or "phone"
+
+
+# A set too large for one share sheet comes from the phone as one zip cut into parts: X.zip.001, X.zip.002…
+_ZIP_PART = re.compile(r"^(?P<whole>.+\.zip)\.(?P<n>\d{3})$", re.I)
+
+
+def archive_first(path) -> Path:
+    """The first part of a zip that comes in parts (whichever part is given); any other path as it is."""
+    path = Path(path)
+    m = _ZIP_PART.match(path.name)
+    return path.with_name(f"{m['whole']}.001") if m else path
+
+
+def archive_name(path) -> str:
+    """``X.zip``, also for one in parts."""
+    m = _ZIP_PART.match(Path(path).name)
+    return m["whole"] if m else Path(path).name
+
+
+def archive_files(path) -> list[Path]:
+    """The files a zip is made of: itself, or its parts from .001 on, up to the first one missing."""
+    path = archive_first(path)
+    m = _ZIP_PART.match(path.name)
+    if not m:
+        return [path] if path.is_file() else []
+    out = []
+    while (part := path.with_name(f"{m['whole']}.{len(out) + 1:03d}")).is_file():
+        out.append(part)
+    return out
+
+
+class _Joined(io.RawIOBase):
+    """Files read as one, without a copy."""
+
+    def __init__(self, paths):
+        super().__init__()
+        self._files, self._starts, self._size, self._at = [], [], 0, 0
+        try:
+            for p in paths:
+                f = open(p, "rb")
+                self._files.append(f)
+                self._starts.append(self._size)
+                self._size += os.fstat(f.fileno()).st_size
+        except BaseException:
+            self.close()
+            raise
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self._at
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        at = offset + {io.SEEK_SET: 0, io.SEEK_CUR: self._at, io.SEEK_END: self._size}[whence]
+        if at < 0:
+            raise OSError(errno.EINVAL, "Invalid argument")
+        self._at = at
+        return at
+
+    def readinto(self, buffer):
+        if self._at >= self._size:
+            return 0
+        i = bisect.bisect_right(self._starts, self._at) - 1
+        f = self._files[i]
+        f.seek(self._at - self._starts[i])
+        n = f.readinto(buffer)
+        self._at += n
+        return n
+
+    def close(self):
+        for f in self._files:
+            f.close()
+        super().close()
+
+
+class _PartsZip(zipfile.ZipFile):
+    def __init__(self, paths):
+        self._joined = io.BufferedReader(_Joined(paths), 1 << 20)
+        try:
+            super().__init__(self._joined)
+        except BaseException:
+            self._joined.close()
+            raise
+
+    def close(self):
+        super().close()
+        self._joined.close()
+
+
+def open_archive(path) -> zipfile.ZipFile:
+    """A zip, whole or in parts. Parts still missing: BadZipFile, as the list of contents is in the last one."""
+    path = archive_first(path)
+    return _PartsZip(archive_files(path)) if _ZIP_PART.match(path.name) else zipfile.ZipFile(path)
 
 
 def _archive_members(zf: zipfile.ZipFile, stem: str, label: str):
@@ -496,6 +596,8 @@ class Project:
     def import_archive(self, zip_path, report: dict | None = None, step=None) -> str:
         """Import a set sent from the phone app (a zip) as a new in-workdir set. Returns its name.
 
+        A zip in parts (``X.zip.001``…) is read as one; any of its parts may be given.
+
         The archive holds one folder ``<Set name>/`` with the photos, focal_points.json and
         an optional montage.json (files at the root use the archive's name). Media and
         montage.json go to ``<workdir>/<name>/`` (``-2``, ``-3`` on a clash; the folder is
@@ -504,16 +606,20 @@ class Project:
         given) receives ``media``, ``skipped``, ``focal_points`` and ``tags``.
         ``step(bytes)`` is called after each piece written; what it raises (Stop) ends the import.
         """
-        path = Path(zip_path).expanduser()
-        label = path.name
+        path = archive_first(Path(zip_path).expanduser())
+        label = archive_name(path)
         if not path.is_file():
             raise ValueError(f"Not a file: {path}")
         try:
-            zf = zipfile.ZipFile(path)
+            zf = open_archive(path)
         except (zipfile.BadZipFile, OSError) as e:
+            if label != path.name:
+                n = len(archive_files(path))
+                raise ValueError(f"{label} is not complete: {n} part{'s are' if n != 1 else ' is'} here. "
+                                 "Send the others from the phone too") from e
             raise ValueError(f"{label} is not a zip archive") from e
         with zf:
-            base, members, skipped = _archive_members(zf, path.stem, label)
+            base, members, skipped = _archive_members(zf, Path(label).stem, label)
             media = [m for m in members if m[1] not in ARCHIVE_STATE_FILES]
             if not media:
                 raise ValueError(f"No photos or videos in {label}")

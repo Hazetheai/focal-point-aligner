@@ -601,6 +601,67 @@ export const scenarios = {
     assert.deepEqual(await p.js('window.__shared'), [['jpg', true], ['mp4', true], ['jpg', true], ['mp4', true], ['jpg', true], ['zip', true]])
   },
 
+  /** A set too large for one share sheet goes in parts, and the progress is in view however far down the sheet is. */
+  async send_in_parts({ p, newSet }) {
+    await newSet('p1.jpg', 'c1.mp4', 'p2.jpg')
+    // The zip passes for one of 500 MB: its size and where it is cut are multiplied.
+    await p.js(`(() => {
+      const size = Object.getOwnPropertyDescriptor(Blob.prototype, 'size').get
+      const slice = Blob.prototype.slice
+      const times = (b) => (window.__large && b.type === 'application/zip' ? 500 * 1024 * 1024 / size.call(b) : 1)
+      Object.defineProperty(Blob.prototype, 'size', { get() { return Math.round(size.call(this) * times(this)) } })
+      Blob.prototype.slice = function (...a) { const k = times(this); return slice.apply(this, k === 1 ? a : [Math.round(a[0] / k), Math.round(a[1] / k)]) }
+      window.__shared = []
+      navigator.canShare = () => true
+      navigator.share = async ({ files }) => {
+        window.__shared.push(files)
+        if (window.__fails) throw new DOMException(window.__fails, 'AbortError')
+      }
+    })()`)
+    await p.click(byLabel('Save, collage'))
+    await p.has('.sheet')
+    const seen = `window.__bar = []; new MutationObserver(() => {
+      const b = document.querySelector('.export-job')
+      if (b) { const r = b.getBoundingClientRect(); window.__bar.push(r.height > 20 && r.top >= 0 && r.bottom <= innerHeight) }
+    }).observe(document.querySelector('.sheet'), { childList: true, subtree: true }); 0`
+    await p.js(seen)
+    await p.clickText('.sheet button', 'Make 3 pictures') // at the top of the sheet: the bar was below it, out of sight
+    const button = (text) => `[...document.querySelectorAll('.sheet button')].find((b) => b.textContent.trim().startsWith('${text}') && !b.disabled)`
+    await p.until(`!!${button('Share 1')}`, 'the pictures')
+    assert.deepEqual([...new Set(await p.js('window.__bar'))], [true], 'the progress was out of view')
+
+    await p.clickText('.sheet button', 'Pack the set')
+    await p.until(`!!${button('Send ')}`, 'the zip')
+    await p.js(`${button('Send ')}.click()`)
+    await p.until(`window.__shared.length === 1`, 'the zip in one piece')
+    const size = await p.js('window.__shared[0][0].size')
+    assert.match(await p.js('window.__shared[0][0].name'), /[^.]\.zip$/)
+
+    await p.js('window.__large = true; window.__shared = []; 0')
+    await p.click('.sheet ' + byLabel('Close'))
+    await p.click(byLabel('Save, collage'))
+    await p.clickText('.sheet button', 'Pack the set')
+    await p.until(`!!${button('Send part 1 of 3')}`, 'the first of three parts')
+    await p.js(`window.__fails = 'Abort due to error while reading files.'; ${button('Send part 1 of 3')}.click()`)
+    await p.until(`/could not read the files/.test(document.querySelector('.toast')?.textContent || '')`, 'word that it failed')
+    await p.js(`window.__fails = ''; window.__shared = []; 0`)
+    for (const part of [1, 2, 3]) {
+      await p.until(`!!${button(`Send part ${part} of 3`)}`, `part ${part}`)
+      await p.js(`${button(`Send part ${part} of 3`)}.click()`)
+      await p.until(`window.__shared.length === ${part}`, `part ${part} to be shared`)
+    }
+    await p.until(`!!${button('Send part 3 again')}`, 'all parts sent')
+    const whole = await p.js(`(async () => {
+      const files = window.__shared.flat()
+      const b = new Uint8Array(await new Blob(files).arrayBuffer())
+      return { names: files.map((f) => f.name.replace(/at \\d\\d\\.\\d\\d/, 'at T')), size: b.length, start: [...b.slice(0, 4)], end: [...b.slice(-22, -18)] }
+    })()`)
+    assert.ok(whole.names.every((n, i) => n.endsWith(` at T.zip.00${i + 1}`)), whole.names.join())
+    assert.deepEqual([whole.start, whole.end], [[80, 75, 3, 4], [80, 75, 5, 6]])
+    assert.ok(Math.abs(whole.size - size) < 200, 'bytes were lost')
+    assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
+  },
+
   // ---- a picture that cannot be read once
   async photo_fails_once({ p, newSet, reload }) {
     await newSet('p1.jpg', 'p2.jpg')

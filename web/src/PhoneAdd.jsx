@@ -190,7 +190,7 @@ export default function PhoneAdd({ shortPath, onDone, onClose, onPickZip }) {
           </div>
         </div>
         <div className="btnrow">
-          <button className="secondary" type="button" disabled={adding} onClick={onPickZip} title="Choose a set sent from the phone app, anywhere on this computer">
+          <button className="secondary" type="button" disabled={adding} onClick={onPickZip} title="Choose a set sent from the phone app, anywhere on this computer. In parts: choose the first, .zip.001">
             <IconFile /> Choose a .zip…
           </button>
           <span className="grow" />

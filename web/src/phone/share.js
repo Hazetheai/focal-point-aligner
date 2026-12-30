@@ -6,6 +6,8 @@ export async function shareFiles(files, title) {
       return 'shared'
     }
   } catch (e) {
+    // Safari gives a file it could not read the same name as a sheet that was closed.
+    if (e?.name === 'AbortError' && /reading files/i.test(e.message)) throw new Error('the phone could not read the files. Close other apps and try again')
     if (e?.name === 'AbortError') return 'cancelled'
     throw e
   }

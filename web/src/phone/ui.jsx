@@ -39,8 +39,8 @@ export function Progress({ label, done, total, onCancel }) {
   )
 }
 
-/** Bottom sheet over the app; tapping outside closes it. */
-export function Sheet({ title, onClose, children, full = false }) {
+/** Bottom sheet over the app; tapping outside closes it. `footer` stays in view under the scrolling part. */
+export function Sheet({ title, onClose, children, footer = null, full = false }) {
   return (
     <div className={`sheet-scrim${full ? ' full' : ''}`} onClick={onClose}>
       <section className={`sheet${full ? ' full' : ''}`} role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
@@ -49,6 +49,7 @@ export function Sheet({ title, onClose, children, full = false }) {
           <Btn icon="close" label="Close" onClick={onClose} />
         </header>
         <div className="sheet-body">{children}</div>
+        {footer}
       </section>
     </div>
   )
