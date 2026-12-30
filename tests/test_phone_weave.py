@@ -241,6 +241,7 @@ def test_duplicate_and_split_of_a_run(tmp_path):
     dup, part = core.image_files[1].name, core.image_files[5].name
     assert run_origin(data[dup]) == {"from_clip": "walk.mp4"}
     assert run_origin(data[part]) == {"from_clip": "walk.mp4", "from_frame": 5}     # its file starts later
+    assert (data[part]["in_frame"], data[part]["out_frame"]) == (0, 4)     # frames 5-9 of the clip, not up to its end
     assert CC.validate("fpa.focal", data, strict=True) == []
 
 

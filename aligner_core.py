@@ -2438,6 +2438,7 @@ class FocalPointAlignerCore:
         if not dest.is_file() or dest.stat().st_size <= 0:
             return False, "Split produced an empty file"
 
+        run_end = self.out_frames.get(idx, n - 1)
         # Part A: clamp out/work to at_frame
         self.set_video_range(idx, out_frame=at_frame, work_frame=min(self.work_frame_for(idx), at_frame))
 
@@ -2459,6 +2460,9 @@ class FocalPointAlignerCore:
                 "duration_ms": int(part_meta.get("duration_ms") or 0),
             }
             din, dout, dwork = default_video_range(part_meta["frame_count"])
+            if origin and run_end >= start_frame:   # a run ends where it did, not where the whole clip does
+                dout = min(dout, run_end - start_frame)
+                dwork = min(dwork, dout)
             self.in_frames[insert_at] = din
             self.out_frames[insert_at] = dout
             self.work_frames[insert_at] = dwork
