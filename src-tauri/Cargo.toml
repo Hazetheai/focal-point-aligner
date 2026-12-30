@@ -1,6 +1,6 @@
 [package]
 name = "focal-point-aligner"
-version = "0.8.4"
+version = "0.8.5"
 description = "Focal Point Aligner"
 authors = ["Auratyk"]
 license = "MIT"

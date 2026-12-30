@@ -311,7 +311,7 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
           The original photos with their focal points, order and tags, as one zip. AirDrop it to the Mac, then in
           Focal Point Aligner choose <em>Add from phone…</em>
           {masters.length > 0 && ` The ${masters.length} clip${masters.length === 1 ? '' : 's'} the weave picks from go${masters.length === 1 ? 'es' : ''} along once, set aside.`}
-          {runs > 0 && ` Its ${runs} run${runs === 1 ? '' : 's'} of frames arrive${runs === 1 ? 's' : ''} as ${runs === 1 ? 'a link' : 'links'} to those clips (needs Aligner 0.8.4 or newer).`}
+          {runs > 0 && ` Its ${runs} run${runs === 1 ? '' : 's'} of frames arrive${runs === 1 ? 's' : ''} as ${runs === 1 ? 'a link' : 'links'} to those clips (needs Aligner 0.8.5 or newer).`}
         </p>
         {!parts ? (
           <button type="button" className="secondary wide" disabled={!!job} onClick={sendToMac}>Pack the set</button>

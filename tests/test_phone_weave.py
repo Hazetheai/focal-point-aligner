@@ -125,6 +125,33 @@ def test_a_weave_arrives_whole(tmp_path):
     assert [p.name for p in _open(project, "Weave").image_files] == ORDER
 
 
+def test_a_weave_in_parts_waits_for_the_last_one(tmp_path):
+    """0.8.4 sends a large set in parts, 0.8.5 brings a weave's runs: together, whatever order the parts arrive in."""
+    whole = weave_zip(tmp_path)
+    data, name = whole.read_bytes(), "Weave at 2026-12-30 13.02.05.zip"
+    whole.unlink()
+    size = -(-len(data) // 4)
+    downloads = tmp_path / "Downloads"
+    downloads.mkdir()
+    project, ledger = Project(tmp_path / "work"), Ledger(tmp_path / "ledger.json")
+    look = lambda: scan(None, project.workdir, None, downloads, ledger)  # noqa: E731
+    for n, missing in ((4, 1), (1, 2), (3, 2)):
+        (downloads / f"{name}.{n:03d}").write_bytes(data[(n - 1) * size:n * size])
+        found = look()
+        assert found["zips"] == [] and f"part {missing} is missing" in found["problems"][0]
+    (downloads / f"{name}.002").write_bytes(data[size:2 * size])
+    found = look()
+    assert found["problems"] == [] and [z["name"] for z in found["zips"]] == ["Weave"]
+    report = add(project, [], [found["zips"][0]["path"]], phone_folder=None, voice_folder=tmp_path / "voice",
+                 downloads=downloads, ledger=ledger)
+    assert (report["added"], report["zip_media"], report["runs"], report["failed"]) == (["Weave"], 2, 3, [])
+    core = _open(project, "Weave")
+    assert [p.name for p in core.image_files] == ORDER
+    assert [(core.in_frames[i], core.out_frames[i]) for i in (0, 2, 3)] == [(40, 49), (5, 5), (0, 9)]
+    (downloads / f"{name}.003").write_bytes(data[2 * size:3 * size])     # sent once more
+    assert look()["zips"] == [], "offered once"
+
+
 @needs_ffmpeg
 def test_a_weave_exports_the_runs_own_frames(tmp_path):
     project = Project(tmp_path / "work")
