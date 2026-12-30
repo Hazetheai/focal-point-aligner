@@ -92,7 +92,7 @@ Weave several clips into one sequence: frames and short runs from each clip, in 
 - **Full screen** (top right) plays the weave at the set's picture size. Turn the phone and the picture turns with it, so a portrait weave fills the phone held upright.
 - **Done** makes the stills and runs and goes back to the set. Original is the order of the weave: a first suggestion. Done again after changes makes only what changed; nothing is made twice. Until then the set's title says *changes not made yet*. Arrange, sort and reverse it as any set; the numbered arrangements keep your changes. **Weave** in that set opens the weave again.
 
-A run and the clip it came from share one file, so runs take no extra room. The weave keeps each clip whole (out of sight), so a run can carry on past its end later. **Send to Mac** carries the clips whole, the stills and photos; on the computer each run arrives as a link to its clip (an Aligner newer than 0.8.3).
+A run and the clip it came from share one file, so runs take no extra room. The weave keeps each clip whole (out of sight), so a run can carry on past its end later. **Send to Mac** carries the clips whole, the stills and photos; on the computer each run arrives as a link to its clip (Aligner 0.8.4 or newer).
 
 ## Save and send
 

@@ -2,7 +2,7 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
-## Unreleased
+## 0.8.4 (2026-12-30)
 
 - **A weave from the phone arrives whole.** Add from phone brings in its stills, photos and runs, in the weave's order, with
   tags and arrangements. A run is a link to the clip it was picked from, so it takes no extra room (on a disk without
