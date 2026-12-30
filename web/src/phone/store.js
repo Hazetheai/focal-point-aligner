@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import * as db from '../engine/db.js'
 import { canvasBlob, decode, drawFramed } from '../engine/render.js'
-import { uniqueName } from '../engine/focalJson.js'
+import { duplicateName, uniqueName } from '../engine/focalJson.js'
 import { classifyColor } from '../engine/color.js'
 import { arrived } from '../engine/importNote.js'
 import { isVideo, itemAt, rangeOf, withRange } from '../engine/clip.js'
@@ -112,6 +112,17 @@ export async function copySet(id, name) {
     }
   }
   await db.putSet(copy)
+  return copy
+}
+
+/**
+ * A copy of one item with settings of its own that shares the original's file: stored, not yet in
+ * the set. In a weave it is a picture beside the picks, not a pick.
+ */
+export async function duplicateItem(item, taken) {
+  const { weave: _, weave_master: __, ...fields } = structuredClone(item)
+  const copy = { ...fields, id: db.newId(), name: duplicateName(item.name, taken), file_id: db.fileKey(item), added: Date.now() }
+  await db.addItemRef(copy, await db.getThumb(item.id))
   return copy
 }
 

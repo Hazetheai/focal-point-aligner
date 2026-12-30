@@ -38,7 +38,7 @@ function frameRect(item, set) {
   return sourceCropForFlips(computeCropFrame(f.x, f.y, W, H, tw, th, item.crop_scale ?? 1), W, H, item.flip_h, item.flip_v)
 }
 
-export default function FocalTab({ set, items, order, index, current, go, updateItem, onRemove, onStills, onReplaceStills }) {
+export default function FocalTab({ set, items, order, index, current, go, updateItem, onRemove, onDuplicate, onStills, onReplaceStills }) {
   const stage = useRef(null)
   const canvas = useRef(null)
   const size = useElementSize(stage)
@@ -147,6 +147,7 @@ export default function FocalTab({ set, items, order, index, current, go, update
           onClick={() => edit({ focal_x: W / 2, focal_y: H / 2, crop_scale: 1 })} />
         <Btn icon="close" label={video ? 'Clear every keyframe of this clip (and its focal point)' : 'Clear the focal point'} disabled={!hasFocal(current)}
           onClick={() => updateItem(current.id, video ? clearKeyframes() : { focal_x: null, focal_y: null, crop_scale: 1 })} />
+        <Btn icon="duplicate" label="Duplicate: a copy right after this one, with its own focal point" onClick={() => onDuplicate(current.id)} />
         <Btn icon="trash" label="Remove this photo from the set" className="danger-quiet" onClick={() => onRemove(current.id)} />
       </NavRow>
       <Filmstrip order={order} items={items} index={index} go={go} />

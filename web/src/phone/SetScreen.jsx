@@ -13,7 +13,7 @@ import * as db from '../engine/db.js'
 import { failedNote } from '../engine/importNote.js'
 import PhotoInput from './PhotoInput.jsx'
 import { isVideo } from '../engine/clip.js'
-import { emptyWeave, hasFocal, importFiles, makeStills, mediaBitmap, newWeaveSet, stillsStorageProblem, useSet, weavesOf } from './store.js'
+import { duplicateItem, emptyWeave, hasFocal, importFiles, makeStills, mediaBitmap, newWeaveSet, stillsStorageProblem, useSet, weavesOf } from './store.js'
 import { STILLS_MAX, stillPlan, wholeTrim } from '../engine/stills.js'
 import { Btn, Progress, Sheet, Toasts } from './ui.jsx'
 import { useToast } from './useToast.js'
@@ -128,6 +128,22 @@ export default function SetScreen({ setId, onClose, onOpenSet, note }) {
     showToast(`Removed ${it?.name || 'the photo'}`, { action: { label: 'Undo', run: r.undo }, onGone: r.commit })
   }
 
+  /** The copy goes right behind the picture in every arrangement, and is the one shown. */
+  const duplicating = useRef(false)
+  const duplicate = async (id) => {
+    if (duplicating.current) return
+    duplicating.current = true
+    try {
+      const copy = await duplicateItem(items.get(id), [...items.values()].map((it) => it.name))
+      const r = insertStills(id, [copy], [{ names: [copy.id], place: 'after' }], true)
+      if (r) showToast('Duplicated: this is the copy', { action: { label: 'Undo', run: r.undo }, onGone: r.commit })
+    } catch (e) {
+      showToast(`Not duplicated: ${db.whyNotSaved(e)}`)
+    } finally {
+      duplicating.current = false
+    }
+  }
+
   /** Stills from a clip: stored first (progress, Cancel), then put in the set; the toast offers Undo. */
   const runStills = async (clip, sections, keep, clipTiming = false) => {
     setStillsFor(null)
@@ -227,7 +243,7 @@ export default function SetScreen({ setId, onClose, onOpenSet, note }) {
             )}
           </div>
         ) : tab === 'focal' ? (
-          <FocalTab {...props} {...stills} onRemove={remove} />
+          <FocalTab {...props} {...stills} onRemove={remove} onDuplicate={duplicate} />
         ) : tab === 'preview' ? (
           <PreviewTab {...props} {...stills} />
         ) : (

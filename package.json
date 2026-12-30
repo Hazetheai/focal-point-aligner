@@ -2,7 +2,7 @@
   "name": "focal-point-aligner",
   "private": true,
   "license": "MIT",
-  "version": "0.8.6",
+  "version": "0.8.7",
   "scripts": {
     "dev": "node scripts/run-dev.mjs",
     "desktop": "tauri dev",

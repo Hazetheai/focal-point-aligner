@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons.jsx'
 import * as db from '../engine/db.js'
-import { buildFocalPoints, buildMontageSidecar, folderName, jsonText } from '../engine/focalJson.js'
+import { buildFocalPoints, buildMontageSidecar, folderName, jsonText, packPlan } from '../engine/focalJson.js'
 import { canvasBlob, drawFramed, framingOf, renderFramed } from '../engine/render.js'
 import { isVideo, itemAt, rangeOf, trimSeconds } from '../engine/clip.js'
 import { addClipFrames, encodeCanvas, paintFrame, videoSize } from '../engine/video.js'
@@ -27,6 +27,7 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
   const clips = list.filter(isVideo).length
   const masters = [...items.values()].filter((it) => it.weave_master)
   const runs = list.filter((it) => it.weave?.kind === 'run').length
+  const linked = packPlan([...items.values()]).items.filter((it) => isVideo(it) && it.from_clip && it.weave?.kind !== 'run').length // duplicated clips
   const placeClips = list.filter((it) => isVideo(it) && framingOf(it, set) === 'place').length
   const pictureKinds = [
     [n - clips - (places - placeClips), 'JPEG'],
@@ -196,13 +197,12 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
   const packSet = () => run('Packing the set', async (progress) => {
     const folder = folderName(set.name)
     const entries = []
-    // A weave's runs share their master clip's file: the master goes in once, the runs as entries.
-    const packed = [...list.filter((it) => it.weave?.kind !== 'run'), ...masters]
+    // Runs and duplicates share their clip's file: it goes in once, they go as entries.
+    const { files: packed, items: all } = packPlan([...items.values()])
     for (let i = 0; i < packed.length; i += 1) {
       const blob = await db.getFile(packed[i])
       if (blob) entries.push({ name: `${folder}/${packed[i].name}`, data: blob, date: new Date(packed[i].added || Date.now()) })
     }
-    const all = [...items.values()]
     entries.push({ name: `${folder}/focal_points.json`, data: jsonText(buildFocalPoints(set, all)) })
     const sidecar = buildMontageSidecar(all)
     if (sidecar) entries.push({ name: `${folder}/montage.json`, data: jsonText(sidecar, true) })
@@ -316,6 +316,7 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
           Focal Point Aligner choose <em>Add from phone…</em>
           {masters.length > 0 && ` The ${masters.length} clip${masters.length === 1 ? '' : 's'} the weave picks from go${masters.length === 1 ? 'es' : ''} along once, set aside.`}
           {runs > 0 && ` Its ${runs} run${runs === 1 ? '' : 's'} of frames arrive${runs === 1 ? 's' : ''} as ${runs === 1 ? 'a link' : 'links'} to those clips (needs Aligner 0.8.6 or newer).`}
+          {linked > 0 && ` ${linked} duplicated clip${linked === 1 ? ' arrives as a link to its clip' : 's arrive as links to their clips'} (needs Aligner 0.8.6 or newer).`}
         </p>
         {!zip ? (
           <button type="button" className="secondary wide" disabled={!!job} onClick={packSet}>Pack the set</button>

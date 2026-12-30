@@ -59,6 +59,7 @@ const RULES = [
   [/^(Previous|Next) photo$/, 'Goes to the previous or next picture in the order.'],
   [/^Photo \d+ of/, 'Where you are in the order.'],
   [/^Photo: tap the subject/, 'Tap the subject to set the focal point, drag to move it, pinch to make the frame bigger or smaller, double-tap to save and go to the next photo.'],
+  [/^Duplicate: /, 'A copy right after this picture, in every order, with a focal point, frame, trim and tags of its own. It shares the file, so it takes no extra room (Undo in the message).'],
   [/^Remove this photo/, 'Takes it out of the set (Undo in the message). Your Photos library is not touched.'],
   [/^Overlay/, 'Lays the previous (left) or next (right) picture over this one, to line them up by eye. The further out, the stronger.'],
   [/over this one/, 'Shows the previous or next picture over this one, to line them up.'],

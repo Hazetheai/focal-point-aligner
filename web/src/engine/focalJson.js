@@ -155,6 +155,44 @@ export function uniqueName(name, taken) {
   return `${stem}_${n}${ext}`
 }
 
+/** `<stem>__dup.jpg`, then `__dup2`…: a duplicate's name, as the desktop gives it. */
+export function duplicateName(name, taken) {
+  const same = new Set([...taken].map((n) => n.normalize()))
+  const dot = name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const ext = dot > 0 ? name.slice(dot) : ''
+  let out = `${stem}__dup${ext}`
+  for (let n = 2; same.has(out.normalize()); n += 1) out = `${stem}__dup${n}${ext}`
+  return out
+}
+
+/**
+ * What a set is sent as: `{files, items}`. Clips that share one file (a weave's runs, duplicates) send it
+ * once, under the name of the whole clip; the others are entries whose `from_clip` names it, and the
+ * desktop makes them links. Photos are small: each is sent.
+ */
+export function packPlan(items) {
+  const clips = new Map()
+  for (const it of items) {
+    if (it.media_kind !== 'video') continue
+    const key = it.file_id || it.id
+    clips.set(key, [...(clips.get(key) || []), it])
+  }
+  const sent = new Map()
+  for (const [key, list] of clips) {
+    sent.set(key, list.find((it) => it.weave_master) || list.find((it) => it.id === key) || list.find((it) => !it.from_clip) || list[0])
+  }
+  const files = []
+  const out = items.map((it) => {
+    const whole = it.media_kind === 'video' ? sent.get(it.file_id || it.id) : it
+    if (whole === it) files.push(it)
+    if (it.media_kind !== 'video') return it
+    const { from_clip: _, ...rest } = it
+    return whole === it ? rest : { ...rest, from_clip: whole.name }
+  })
+  return { files, items: out }
+}
+
 /** A set name safe as a folder on the Mac (letters, digits, space, _ . -). */
 export function folderName(name) {
   const clean = String(name || '').replace(/[^\p{L}\p{N} _.-]+/gu, '-').replace(/^[ .-]+|[ .]+$/g, '').slice(0, 80)

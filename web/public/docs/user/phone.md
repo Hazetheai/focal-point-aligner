@@ -30,7 +30,8 @@ The whole photo, with the frame the picture will use.
 - **Drag** anywhere to move it a little: the point moves with your finger, so your finger never covers it.
 - **Pinch** to make the frame bigger or smaller.
 - **Double-tap** to keep it and go to the next photo.
-- Under the photo: tags (they go to Montage with the set), **Centre**, **Clear** and **Remove from the set** (with Undo). The strip at the bottom shows every photo; a green square means it has a focal point.
+- Under the photo: tags (they go to Montage with the set), **Centre**, **Clear**, **Duplicate** and **Remove from the set** (the last two with Undo). The strip at the bottom shows every photo; a green square means it has a focal point.
+- **Duplicate** puts a copy right after the picture and shows it. The copy starts the same and has a focal point, frame, trim and tags of its own: one photo in two framings, or two parts of one clip. It takes no extra room on the phone. A duplicated clip goes to the Mac once, and the copy arrives as a link to it (needs Aligner 0.8.6 or newer there).
 
 ## Clips
 

@@ -444,6 +444,60 @@ export const scenarios = {
     assert.ok(z.x - a.x > 80 && a.x > bar.x && z.x < bar.x + bar.w, `In at ${a.x}, Out at ${z.x}`)
     assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
   },
+  /** A duplicate: right behind the picture in every arrangement, its own focal point, one file for both. */
+  async duplicate({ p, newSet, item, order, orderIs, stored, undo, tab }) {
+    await newSet('p1.jpg', 'c1.mp4', 'p2.jpg')
+    await tab('Arrange')
+    await p.click(byLabel('Reverse the order'))
+    await orderIs((o) => o[0] === 'p2.jpg', 'the reversed order')
+    await tab('Focal')
+    await p.click('.film:last-child')
+    await p.still('.stage')
+    await p.mouse('.stage', [0.4, 0.45])
+    await p.until(async () => (await item('p1.jpg')).focal_x, 'the focal point')
+    await p.click(byLabel('Duplicate'))
+    await orderIs((o) => o.join() === 'p2.jpg,c1.mp4,p1.jpg,p1__dup.jpg', 'the copy behind its picture')
+    const slots = async () => {
+      const { sets, items } = await stored()
+      return Object.values(sets[0].arrangements).map((ids) => ids.map((id) => items.find((it) => it.id === id)?.name).join())
+    }
+    assert.deepEqual((await slots()).sort(), ['p1.jpg,p1__dup.jpg,c1.mp4,p2.jpg', 'p2.jpg,c1.mp4,p1.jpg,p1__dup.jpg'])
+    const first = await item('p1.jpg')
+    assert.equal((await item('p1__dup.jpg')).focal_x, first.focal_x, 'the copy starts with the focal point')
+    assert.equal(await p.js("document.querySelector('.navrow-pos').textContent"), '4/4', 'the copy is the one shown')
+    await p.still('.stage')
+    await p.mouse('.stage', [0.6, 0.5])
+    await p.until(async () => (await item('p1__dup.jpg')).focal_x !== first.focal_x, 'a focal point of its own')
+    assert.equal((await item('p1.jpg')).focal_x, first.focal_x, 'the original moved too')
+    // The original goes, for good: the copy keeps the file they share.
+    await p.click('.film:nth-child(3)')
+    await p.timers({ 6000: 50 })
+    await p.click(byLabel('Remove this photo'))
+    await p.until(async () => !(await item('p1.jpg')), 'the original to be deleted')
+    assert.ok((await stored()).files.includes(first.id), 'the file went with the original')
+    // A clip, twice, and Undo.
+    await p.timers({ 6000: 60000 })
+    await p.click('.film:nth-child(2)')
+    await p.still('.clip-track')
+    await p.click(byLabel('Duplicate'))
+    await orderIs((o) => o.join() === 'p2.jpg,c1.mp4,c1__dup.mp4,p1__dup.jpg', 'the copy of the clip')
+    await p.still('.clip-track')
+    await p.click(byLabel('Duplicate'))
+    await orderIs((o) => o.join() === 'p2.jpg,c1.mp4,c1__dup.mp4,c1__dup__dup.mp4,p1__dup.jpg', 'the copy of the copy')
+    assert.equal((await stored()).files.length, 3, 'a copy took room')
+    await undo()
+    assert.deepEqual(await order(), ['p2.jpg', 'c1.mp4', 'c1__dup.mp4', 'p1__dup.jpg'])
+    assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
+  },
+  /** No space left: said, and nothing half made. */
+  async duplicate_full({ p, newSet, stored }) {
+    await newSet('p1.jpg')
+    await p.js('window.__full = true')
+    await p.click(byLabel('Duplicate'))
+    await p.until(`/not duplicated.*no space/i.test(document.querySelector('.toast')?.textContent || '')`, 'a message that there is no space')
+    await p.js('window.__full = false')
+    assert.equal((await stored()).items.length, 1)
+  },
   async stills_from_preview({ p, newSet, tab }) {
     await newSet('c1.mp4')
     await tab('Preview')
