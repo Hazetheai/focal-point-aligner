@@ -16,7 +16,7 @@ What changed for the person who uses the Focal Point Aligner, newest first.
   frames a second with clips from a phone. **Original has Play too** now, under the timeline: the whole clip, with the
   frame moving over it. (On Original, Space still goes to the next picture.)
 - **Popovers stay inside the window.** Composition guides, Image details and the ones at the ends of a clip's timeline could be
-  cut off, most of all in a small window.
+  cut off, most of all in a small window. The buttons of the next row no longer cover an open one.
 - Phone app: **Stills are in Preview too,** behind the **⋯** at the end of the bar, as in Focal.
 - Links to web pages in Help open in your browser, not in the app's window.
 - The app is under the MIT licence. New: a readme for people who use the app, and a list of the parts made by others.

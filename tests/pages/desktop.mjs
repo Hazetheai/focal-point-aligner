@@ -78,7 +78,7 @@ const focals = (s) => Object.fromEntries(s.images.map((im) => [im.filename, im.f
 const byName = (s, name) => s.images.find((im) => im.filename === name)
 const names = (s) => s.images.map((im) => im.filename)
 
-/** What of an open popover cannot be seen: outside the window, or cut by something it sits in. */
+/** What of an open popover cannot be seen: outside the window, cut by something it sits in, or under something. */
 const CUT = `(() => {
   const el = [...document.querySelectorAll('.facts-panel, .menu, .video-kf-popover')].pop()
   if (!el) return 'nothing opened'
@@ -91,7 +91,12 @@ const CUT = `(() => {
     l = Math.max(l, c.left); t = Math.max(t, c.top); w = Math.min(w, c.right); b = Math.min(b, c.bottom)
   }
   const cut = { left: l - r.left, top: t - r.top, right: r.right - w, bottom: r.bottom - b }
-  return Object.entries(cut).filter(([, n]) => n > 1).map(([side, n]) => side + ' ' + Math.round(n)).join(', ')
+  const bad = Object.entries(cut).filter(([, n]) => n > 1).map(([side, n]) => side + ' ' + Math.round(n))
+  for (let i = 1; i < 12 && !bad.length; i += 1) for (let k = 1; k < 12 && !bad.length; k += 1) {
+    const over = document.elementFromPoint(r.left + r.width * i / 12, r.top + r.height * k / 12)
+    if (over && !el.contains(over)) bad.push('covered by ' + (over.title || over.className || over.tagName))
+  }
+  return bad.join(', ')
 })()`
 
 export const scenarios = {

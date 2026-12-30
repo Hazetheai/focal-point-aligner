@@ -400,6 +400,7 @@ h2 { font-size: 13px; font-weight: 600; }
 
 /* ------------------------------------------------------------------ popover triggers and panels */
 .image-facts { position: relative; z-index: var(--layer-overlay); }
+.image-facts:has(> .facts-panel) { z-index: calc(var(--layer-overlay) + 1); } /* an open one covers the buttons of the next row */
 .facts-toggle {
   display: inline-grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
