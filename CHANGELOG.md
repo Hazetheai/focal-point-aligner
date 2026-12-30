@@ -12,6 +12,9 @@ What changed for the person who uses the Focal Point Aligner, newest first.
   playing fell behind: 4K at 60 frames a second ran at about a quarter of its speed when tried on a Mac. Frames are now
   drawn a faster way and in step with the screen. Very short selections loop without a pause, and Pause no longer
   shows an old frame for a moment.
+- Phone app: **choosing a tiny part of a long clip is easy.** The bar under a clip zooms, by pinching or with the
+  magnifier buttons, down to single frames, and moves along with the playhead. Two buttons move the playhead by one
+  frame. The length between In and Out is always shown; tap it to fit that part on the bar.
 
 ## 0.8.2 (2026-12-28)
 

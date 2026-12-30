@@ -51,7 +51,7 @@ def scenarios(kind: str) -> list[str]:
 def needs_clip(kind: str, name: str) -> bool:
     text = (PAGES / f"{kind}.mjs").read_text(encoding="utf-8")
     body = re.search(rf"^  async {name}\(.*?^  }},", text, re.M | re.S).group(0)
-    return "'film'" in body or "c1.mp4" in body
+    return "'film'" in body or "c1.mp4" in body or "long.mp4" in body
 
 
 ALL = [(kind, name) for kind in ("desktop", "phone", "offline") for name in scenarios(kind)]
@@ -81,6 +81,10 @@ def make_media(out: Path):
     if shutil.which("ffmpeg"):
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=30",
                         "-frames:v", "30", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(out / "c1.mp4")], check=True)
+        # Ten minutes, 18000 frames, small and quick to make.
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=160x90:rate=30",
+                        "-frames:v", "18000", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "40",
+                        "-pix_fmt", "yuv420p", str(out / "long.mp4")], check=True)
         for name in ("c1.mp4", "c2.mp4"):
             shutil.copy(out / "c1.mp4", out / "sets" / "film" / name)
 

@@ -18,6 +18,9 @@ const P = {
   commit: <path d="M4 10.5l4 4 8-9" />,
   left: <path d="M12 5l-5 5 5 5" />,
   right: <path d="M8 5l5 5-5 5" />,
+  // One frame back / forward: a frame's edge and a step to it.
+  frameBack: <g><path d="M12.5 5v10L6.5 10z" fill="currentColor" stroke="none" /><path d="M15.5 4.5v11" /></g>,
+  frameForward: <g><path d="M7.5 5v10l6-5z" fill="currentColor" stroke="none" /><path d="M4.5 4.5v11" /></g>,
   zoomIn: <g><circle cx="8.5" cy="8.5" r="4.5" /><path d="M12 12l4.5 4.5M6.5 8.5h4M8.5 6.5v4" /></g>,
   zoomOut: <g><circle cx="8.5" cy="8.5" r="4.5" /><path d="M12 12l4.5 4.5M6.5 8.5h4" /></g>,
   duplicate: <path d="M4 4h8v8H4zM8 8h8v8H8zM12 10v4M10 12h4" />,

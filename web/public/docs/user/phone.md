@@ -37,6 +37,9 @@ The whole photo, with the frame the picture will use.
 A clip shows one frame at a time, the one at the **playhead** (the white line on the bar under the picture). Its square in the strips has a ▶.
 
 - **Drag along the bar** to move the playhead; the picture follows. It snaps to In, Out and keyframes.
+- **Zoom** for a tiny part of a long clip: pinch the bar, or tap the magnifier buttons, down to single frames. The thin line under the bar shows which part you see. Hold your finger at an end of the bar and it moves on.
+- The two **frame** buttons on the right move the playhead by one frame. For three frames: go to the first, tap **In**, step forward twice, tap **Out**.
+- The box in the middle shows how long the part between In and Out is. Tap it to fit that part on the bar.
 - **In** and **Out** (the two bracket buttons) start and end the clip at the playhead. The part outside is dimmed on the bar and is not saved or played.
 - The first time you tap the subject, the clip gets a **keyframe** (a diamond) at In and one at Out, so the whole clip uses that focal point. Move the playhead and tap again (or drag, or pinch) to add a keyframe there: the frame then moves smoothly from one keyframe to the next.
 - On a keyframe, the button beside it removes it, and the chip says how the move to the next keyframe runs (**Ease in-out**, **Linear**, **Ease in**, **Ease out**); tap it to change. In and Out stay: they belong to the trim.

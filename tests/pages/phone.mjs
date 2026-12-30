@@ -338,6 +338,102 @@ export const scenarios = {
     assert.deepEqual(Object.keys((await stored()).sets[0].arrangements).sort(), ['1', '2', 'original'])
   },
 
+  // ---- clips: the timeline and playing
+  async three_frames_of_ten_minutes({ p, newSet, item, reload }) {
+    await newSet('long.mp4')
+    await p.still('.clip-track')
+    const before = await p.box('.clipbar')
+    const bar = await p.box('.clip-track')
+    const y = bar.y + bar.h / 2
+    const head = () => p.js("Number(document.querySelector('.clip-track').getAttribute('aria-valuenow'))")
+    const touch = (type, ...xs) => p.cmd('Input.dispatchTouchEvent', { type, touchPoints: xs.map((x, id) => ({ x: Math.round(bar.x + x), y, id })) })
+    // Halfway through the clip, then in close: the playhead stays on the bar and nothing moves.
+    await touch('touchStart', bar.w * 0.4)
+    await touch('touchMove', bar.w * 0.5)
+    await touch('touchEnd')
+    const there = await head()
+    assert.ok(Math.abs(there - 9000) < 60, `the playhead is at ${there}`)
+    for (let i = 0; i < 12 && !await p.js(`document.querySelector('${byLabel('Zoom in on')}').disabled`); i += 1) await p.click(byLabel('Zoom in on'))
+    assert.equal(await head(), there, 'zooming moved the playhead')
+    assert.deepEqual(await p.box('.clipbar'), before, 'the clip bar changed its size')
+    // A finger's width is a frame now.
+    await touch('touchStart', bar.w / 2)
+    await touch('touchMove', bar.w / 2 + 48)
+    await touch('touchEnd')
+    assert.equal(await head(), there + 1)
+    await p.click(byLabel('Start the clip here'))
+    await p.click(byLabel('One frame forward'))
+    await p.click(byLabel('One frame forward'))
+    await p.click(byLabel('End the clip here'))
+    assert.match(await p.text('.clip-chosen'), /^3 frames0\.10 s$/)
+    await p.until(async () => { const it = await item('long.mp4'); return it.in_frame === there + 1 && it.out_frame === there + 3 }, 'the three frames in storage')
+    await reload()
+    await p.has('.clip-chosen')
+    assert.match(await p.text('.clip-chosen'), /^3 frames/)
+    // Tap the length: the chosen part fills the bar, both ends on it.
+    await p.still('.clip-track')
+    await p.click('.clip-chosen')
+    const [a, z] = [await p.box('.clip-edge.in'), await p.box('.clip-edge.out')]
+    assert.ok(z.x - a.x > 80 && a.x > bar.x && z.x < bar.x + bar.w, `In at ${a.x}, Out at ${z.x}`)
+    assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
+  },
+  async pinch_and_edge_of_the_clip_bar({ p, newSet }) {
+    await newSet('long.mp4')
+    await p.still('.clip-track')
+    const bar = await p.box('.clip-track')
+    const head = () => p.js("Number(document.querySelector('.clip-track').getAttribute('aria-valuenow'))")
+    const touch = (type, ...xs) => p.cmd('Input.dispatchTouchEvent', { type, touchPoints: xs.map((x, id) => ({ x: Math.round(bar.x + x), y: bar.y + 20, id })) })
+    const start = await head()
+    // Two fingers zoom and leave the playhead where it was, also the finger that comes first.
+    await touch('touchStart', bar.w / 2 - 20)
+    await touch('touchStart', bar.w / 2 - 20, bar.w / 2 + 20)
+    for (const d of [40, 80, 120, 160]) await touch('touchMove', bar.w / 2 - d, bar.w / 2 + d)
+    await touch('touchEnd')
+    assert.equal(await head(), start, 'the pinch moved the playhead')
+    const part = await p.box('.clip-part span')
+    assert.ok(part.w < bar.w / 6 && part.w > bar.w / 10, `eight times closer shows ${part.w} of ${bar.w} px`)
+    // Held at the end of the bar, the clip moves on under the finger.
+    const right = await p.js("document.querySelector('.clip-part span').getBoundingClientRect().left")
+    await touch('touchStart', bar.w / 2)
+    await touch('touchMove', bar.w - 6)
+    const there = await head()
+    await p.until(`Number(document.querySelector('.clip-track').getAttribute('aria-valuenow')) > ${there + 300}`, 'the bar to move on')
+    await touch('touchEnd')
+    assert.ok(await p.js("document.querySelector('.clip-part span').getBoundingClientRect().left") > right)
+    const stopped = await head()
+    await p.after(200)
+    assert.equal(await head(), stopped, 'it moves on after the finger is gone')
+    const small = await p.js("[...document.querySelectorAll('.clipbar button, .clip-track')].filter((b) => b.getBoundingClientRect().height < 44 || b.getBoundingClientRect().width < 44).map((b) => b.title)")
+    assert.deepEqual(small, [])
+    assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
+  },
+  async a_clip_plays_from_the_screens_refresh({ p, newSet }) {
+    await p.js(`(() => {
+      window.__bitmaps = 0; window.__frames = []
+      const make = window.createImageBitmap
+      window.createImageBitmap = (...a) => { window.__bitmaps += 1; return make(...a) }
+      const draw = CanvasRenderingContext2D.prototype.drawImage
+      CanvasRenderingContext2D.prototype.drawImage = function (...a) { if (this.canvas.closest?.('.stage')) window.__frames.push(document.querySelector('.clip-track')?.getAttribute('aria-valuenow')); return draw.apply(this, a) }
+    })()`)
+    await newSet('c1.mp4')
+    await p.idle()
+    await p.js('window.__bitmaps = 0; window.__frames = []; 0')
+    await p.click(byLabel('Play the trimmed'))
+    await p.until('window.__frames.length > 45', 'the clip to play round')
+    // Copying each frame into a bitmap first is what made clips stutter on the iPhone.
+    assert.equal(await p.js('window.__bitmaps'), 0)
+    await p.click(byLabel('Pause'))
+    await p.has(byLabel('Play the trimmed'))
+    // Moving the playhead while it plays stops there, not where playing was.
+    await p.click(byLabel('Play the trimmed'))
+    await p.has(byLabel('Pause'))
+    await p.mouse('.clip-track', [0.25, 0.5])
+    await p.has(byLabel('Play the trimmed'))
+    await p.idle()
+    assert.equal(await p.js("document.querySelector('.clip-track').getAttribute('aria-valuenow')"), '7')
+    assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
+  },
+
   // ---- Weave, Save
   async weave_made({ p, page, newSet, tab, stored, reload }) {
     await newSet('c1.mp4', 'p1.jpg')
