@@ -339,6 +339,10 @@ export const scenarios = {
     assert.deepEqual(await p.box('.toast-action'), where, 'Undo moved')
     await choose('p3.jpg')
     await note('Added 1')
+    assert.ok(await p.js(`(() => {
+      const t = [...document.querySelectorAll('.toast')].find((e) => e.textContent.includes('Added 1')), b = t.getBoundingClientRect()
+      return !document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2).closest('.toast')
+    })()`), 'the note takes the taps meant for the controls under it')
     await p.js('window.__full = true; 0')
     await tab('Arrange')
     await p.click(byLabel('Reverse the order'))
@@ -347,6 +351,28 @@ export const scenarios = {
     await undo()
     await orderIs((o) => o.includes('p1.jpg'), 'the picture to come back')
     assert.ok((await stored()).files.length > files, 'the file of the picture was deleted')
+    assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
+  },
+  /** A clip removed for good while its thumbnail is still being made leaves none behind. */
+  async late_thumb({ p, newSet, stored }) {
+    await newSet('c1.mp4', 'p1.jpg', 'p2.jpg')
+    const id = (await stored()).sets[0].order[0]
+    const thumbs = () => p.js("new Promise((ok) => { const r = window.__db.transaction('thumbs').objectStore('thumbs').getAllKeys(); r.onsuccess = () => ok(r.result) })")
+    await p.js(`(() => {
+      const o = HTMLCanvasElement.prototype.toBlob
+      window.__late = 0
+      HTMLCanvasElement.prototype.toBlob = function (f, ...a) { return o.call(this, (b) => setTimeout(() => { f(b); window.__late++ }, 1500), ...a) }
+      return 0
+    })()`)
+    await p.click(byLabel('One frame forward'))
+    await new Promise((ok) => setTimeout(ok, 700)) // the thumbnail is being made by now
+    await p.click(byLabel('Remove this photo'))
+    await p.has('.toast-action')
+    await p.click(byLabel('Remove this photo')) // a second removal carries out the first
+    await p.until(async () => !(await stored()).items.some((it) => it.id === id), 'the clip to be deleted')
+    await p.until('window.__late > 0', 'the late thumbnail')
+    await new Promise((ok) => setTimeout(ok, 300))
+    assert.ok(!(await thumbs()).includes(id), 'the thumbnail of the removed clip stayed')
     assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
   },
   async notes_leave_stills_undo({ p, newSet, stored, order, orderIs, undo }) {

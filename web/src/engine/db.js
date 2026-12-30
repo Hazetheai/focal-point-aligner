@@ -76,7 +76,10 @@ export const fileKey = (item) => (typeof item === 'string' ? item : item.file_id
 /** The original bytes of an item (or of an id). */
 export const getFile = (item) => tx('files', 'readonly', (s) => req(s.get(fileKey(item))))
 export const getThumb = (id) => tx('thumbs', 'readonly', (s) => req(s.get(id)))
-export const putThumb = (id, blob) => tx('thumbs', 'readwrite', (s) => req(s.put(blob, id)))
+/** A new thumbnail for an item. One removed while it was being made gets none: nothing would ever delete it. */
+export const putThumb = (id, blob) => tx(['items', 'thumbs'], 'readwrite', async (items, thumbs) => {
+  if (await req(items.getKey(id)) !== undefined) await req(thumbs.put(blob, id))
+})
 
 /** Add one item with its original file and thumbnail in one transaction. */
 export const addItem = (item, file, thumb) => tx(['items', 'files', 'thumbs'], 'readwrite', (items, files, thumbs) => Promise.all([

@@ -30,7 +30,7 @@ export function useClipHead(item, updateItem) {
       moved.current = item
       // The thumbnail shows the playhead frame (as on the desktop): re-make it once settled, also
       // when another picture is open by then.
-      thumbTimer.current = setTimeout(() => refreshClipThumb(moved.current), 400)
+      thumbTimer.current = setTimeout(() => refreshClipThumb(moved.current).catch(() => {}), 400) // fails when the clip was removed
     }
   }
   return [n, setHead]
