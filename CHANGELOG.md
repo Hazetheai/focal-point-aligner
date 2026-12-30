@@ -2,6 +2,19 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
+## Unreleased
+
+- **A weave from the phone arrives whole.** Add from phone brings in its stills, photos and runs, in the weave's order, with
+  tags and arrangements. A run is a link to the clip it was picked from, so it takes no extra room (on a disk without
+  links, such as a USB stick, the clip is copied for each run while there is room). The whole clips are set aside, under
+  **Discarded** in Arrange. Weaves you added before get their runs the next time you open them.
+- **Windows: the ready-made zip needs no Python, Node or Rust** on the other computer. Before, it only worked where Python was
+  installed in the same place. It has made-up pictures to try. The reader for HEIC photos isn't in it because of its
+  licence: **Add HEIC photos.bat** in the folder gets it.
+- **ffmpeg missing?** The start screen and the export window say so, and Help says where to get it. ffmpeg isn't part of the app.
+- Links to web pages in Help open in your browser, not in the app's window.
+- The app is under the MIT licence. New: a readme for people who use the app, and a list of the parts made by others.
+
 ## 0.8.3 (2026-12-30)
 
 - Phone app: picking photos from the photo library could bring nothing, with no word about it. The likely cause (not

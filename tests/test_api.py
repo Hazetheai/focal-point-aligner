@@ -437,3 +437,18 @@ def test_prefs_survive_requests_side_by_side(client, tmp_path):
     prefs = api_app.load_prefs()
     assert prefs["workdir"] == "/somewhere" and {f"key{i}" for i in range(40)} <= set(prefs)
     assert [p.name for p in tmp_path.iterdir()] == ["config.json"]
+
+
+def test_missing_ffmpeg_is_said_with_where_to_get_it(monkeypatch):
+    from fastapi.testclient import TestClient
+    import aligner_core
+    import api.app as api_app
+
+    client = TestClient(api_app.app)
+    monkeypatch.setenv("PATH", "")
+    assert client.get("/health").json()["missing_video_tools"] == ["ffmpeg", "ffprobe"]
+    checks = {c["id"]: c for c in client.get("/diagnostics").json()["checks"]}
+    assert checks["ffmpeg"]["status"] == "error" and checks["ffmpeg"]["fix"] == aligner_core.ffmpeg_help()
+    for system, where in (("win32", "winget install Gyan.FFmpeg"), ("darwin", "brew install ffmpeg"), ("linux", "ffmpeg.org")):
+        monkeypatch.setattr(aligner_core.sys, "platform", system)
+        assert where in aligner_core.ffmpeg_help()

@@ -5,18 +5,18 @@
  "written_at": "2026-12-11T12:06:28+01:00",
  "job": {
   "id": "j20261020-001058-abd8ab",
-  "name": "Poly Tunnels 3",
-  "collection": "poly_tunnels",
+  "name": "Garden Walk 3",
+  "collection": "garden_walk",
   "tags": [
-   "poly tunnels",
+   "garden walk",
    "overnight batch"
   ],
   "app_version": "0.8.1",
-  "collection_folder": "poly_tunnels"
+  "collection_folder": "garden_walk"
  },
  "source": {
-  "file": "Poly Tunnels 3.mp4",
-  "path": "dropbox://Visual/02_processed/collections/poly_tunnels/Poly Tunnels 3.mp4",
+  "file": "Garden Walk 3.mp4",
+  "path": "dropbox://media/garden_walk/Garden Walk 3.mp4",
   "projection": "equirect",
   "fps": 30.0,
   "duration_s": 38.633333
@@ -27,7 +27,7 @@
   "start_s": 0.0,
   "note": "frame i of every paired video is at start_s + i / fps seconds of the source; exchange times in seconds (Montage and Animator count 1/60 s)"
  },
- "main": "C:\\Users\\me\\Dropbox\\Visual\\x\\touchdesigner\\video.mp4",
+ "main": "C:\\Users\\me\\Dropbox\\media\\x\\touchdesigner\\video.mp4",
  "world": {
   "cameras": "touchdesigner/camera.csv",
   "convention": "touchdesigner_csv: per frame t (s), tx ty tz, rx ry rz in degrees with R = Rz\u00b7Ry\u00b7Rx, fov_h fov_v in degrees; TouchDesigner space (+Y up, the camera looks down -Z)",
@@ -36,7 +36,7 @@
  },
  "assets": [
   {
-   "path": "3_flow/Poly Tunnels 3_flow.mp4",
+   "path": "3_flow/Garden Walk 3_flow.mp4",
    "role": "picture",
    "kind": "video",
    "what": "flow",

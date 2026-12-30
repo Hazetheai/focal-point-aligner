@@ -20,3 +20,4 @@ src-tauri/gen/
 .fpa_cache/
 .fpa_models/
 releases/
+.serverless/

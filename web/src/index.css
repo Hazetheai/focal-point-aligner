@@ -1,7 +1,7 @@
 /* Focal Point Aligner — flat, dense panels in the style of the Animator web editor
    (TDXFrame): square-ish 2px corners, hairline borders, amber for what is selected or
    on, blue for keyboard focus and multi-selection. Spacing, hit targets and overlay
-   layers come from the shared design system (~/Dev/design-system/foundations). */
+   layers come from the shared design system (foundations). */
 
 :root,
 [data-theme="dark"] {
@@ -1204,6 +1204,7 @@ button.hotkey.danger:hover:not(:disabled) { background: var(--red-wash); border-
 /* What to do about an error can take three lines: the bar grows into the list above it, nothing else moves. */
 .statusbar > .error { white-space: normal; overflow-wrap: anywhere; padding: var(--space-2) 0; user-select: text; }
 .statusbar .ok { color: var(--green); }
+button.video-tools-note { flex: none; min-height: 24px; padding: 0 var(--space-2); font-size: 12px; color: var(--red); border-color: var(--red); }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
 .status-dot.ok { background: var(--green); }
 .status-dot.error { background: var(--red); }

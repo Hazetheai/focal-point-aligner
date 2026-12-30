@@ -4,10 +4,10 @@
  "written_at": "2026-12-11T11:42:03+01:00",
  "tags": [
   "depthseg",
-  "poly_tunnels"
+  "garden_walk"
  ],
  "assets": {
-  "Poly Tunnels 3_flow.mp4": {
+  "Garden Walk 3_flow.mp4": {
    "tags": [
     "picture",
     "flow"
@@ -22,11 +22,11 @@
  "_depthseg": {
   "tags": [
    "depthseg",
-   "poly_tunnels"
+   "garden_walk"
   ],
   "skip": [],
   "assets": {
-   "Poly Tunnels 3_flow.mp4": {
+   "Garden Walk 3_flow.mp4": {
     "tags": [
      "picture",
      "flow"

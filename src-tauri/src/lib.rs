@@ -234,6 +234,11 @@ fn python_bin(root: &Path) -> Result<PathBuf, String> {
         }
         return Err(format!("FPA_PYTHON={} is not a file", bin.display()));
     }
+    // The portable Windows folder brings its own Python (scripts/pack_windows_portable.ps1).
+    let bundled = root.join("python/python.exe");
+    if cfg!(windows) && bundled.is_file() {
+        return Ok(bundled);
+    }
     let venv = if cfg!(windows) {
         root.join("venv/Scripts/python.exe")
     } else {

@@ -536,9 +536,8 @@ console.log(JSON.stringify({ carry, clock, loopEnd, stop: stopEnd.out.length, st
     assert out["flat"] == [0, 1, 1, 1, 1, 1, 1, 1, 1]
 
 def test_phone_weave_loads_in_core(tmp_path):
-    """A weave sent to the Mac: stills and photos load in the weave's order, the master clip is
-    set aside (discarded, its entry kept), a run without a file of its own is left out until
-    the desktop can link it to the master."""
+    """A weave sent to the Mac: stills, photos and runs load in the weave's order, the master clip is
+    set aside (discarded, its entry kept), and the run is a link to it."""
     folder = tmp_path / "Weave"
     folder.mkdir()
     _vfr_clip(folder / "walk.mp4")
@@ -563,9 +562,10 @@ console.log(JSON.stringify(f.buildFocalPoints(set, [master, st, run, ph])));
     (state / "focal_points.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
     core = FocalPointAlignerCore({"input_folder": str(folder), "state_folder": str(state),
                                   "output_folder": str(tmp_path / "out"), "target_width": 160, "target_height": 120})
-    assert [p.name for p in core.image_files] == ["walk__f00010.jpg", "door.jpg"]
+    assert [p.name for p in core.image_files] == ["walk__f00010.jpg", "walk__run00020.mp4", "door.jpg"]
+    assert core.image_files[1].samefile(folder / "walk.mp4")
     assert "walk.mp4" in core.discarded
-    assert core.hold_of(1) == 30
+    assert core.hold_of(2) == 30
 
 
 def test_the_save_and_send_sheet_opens(tmp_path):
