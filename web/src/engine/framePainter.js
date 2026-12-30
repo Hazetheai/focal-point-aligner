@@ -50,7 +50,11 @@ function openGl() {
   return shared
 }
 
-/** paint(sample) → a canvas with the frame at width × height, rotation applied; it keeps the frame until the next but one. */
+/** Give a canvas's memory back now: an iPhone has little for canvases, and frees it late. */
+export function emptyCanvas(c) { c.width = 0; c.height = 0 }
+
+/** paint(sample) → a canvas with the frame at width × height, rotation applied; it keeps the frame until the next but one.
+ * paint.release(but): empty both canvases, except `but`. */
 export function framePainter(width, height) {
   const out = [0, 1].map(() => {
     const c = document.createElement('canvas')
@@ -85,7 +89,7 @@ export function framePainter(width, height) {
     return canvas
   }
 
-  return (sample) => {
+  const paint = (sample) => {
     turn = 1 - turn
     const ctx = out[turn]
     let picture = null
@@ -97,4 +101,6 @@ export function framePainter(width, height) {
     else sample.drawWithFit(ctx, { fit: 'fill' })
     return ctx.canvas
   }
+  paint.release = (but) => { for (const { canvas } of out) if (canvas !== but) emptyCanvas(canvas) }
+  return paint
 }

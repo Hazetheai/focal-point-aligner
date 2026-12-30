@@ -103,7 +103,7 @@ export default function Player({ set, items, start, onClose, title = 'Play the s
       await playFrames({
         frames: reader.samples, times: item.frame_times, fps: item.fps, from: inF, inF, outF, signal: ending.signal,
         show: (n, sample) => drawFramed(ctx, paint(sample), itemAt(item, n), set, set.target_width, set.target_height, c.width, c.height),
-      })
+      }).finally(() => paint.release())
       if (!alive) return
       await new Promise((r) => setTimeout(r, 1000 / (item.fps || 30)))
       if (alive && order.length > 1) setPos((p) => (p + 1) % order.length)

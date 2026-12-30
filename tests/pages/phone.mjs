@@ -447,6 +447,62 @@ export const scenarios = {
     assert.deepEqual(small, [])
     assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
   },
+  async pinch_with_the_playhead_outside({ p, newSet, item }) {
+    await newSet('c1.mp4')
+    await p.still('.clip-track')
+    const bar = await p.box('.clip-track')
+    const touch = (type, ...xs) => p.cmd('Input.dispatchTouchEvent', { type, touchPoints: xs.map((x, id) => ({ x: Math.round(bar.x + bar.w * x), y: bar.y + 20, id })) })
+    const tap = async (x) => { await touch('touchStart', x); await touch('touchEnd') }
+    await tap(0.5)
+    await p.click(byLabel('Start the clip here'))
+    await tap(0.75)
+    const { work_frame: work } = await p.until(async () => { const it = await item('c1.mp4'); return it.in_frame > 0 && it.work_frame > it.in_frame && it }, 'In and the playhead in storage')
+    await tap(0.1)
+    await touch('touchStart', 0.6)
+    await touch('touchStart', 0.6, 0.8)
+    await touch('touchMove', 0.5, 0.9)
+    await touch('touchEnd')
+    await p.after(600) // (changes are written after 400 ms)
+    assert.equal(await p.js("document.querySelector('.clip-track').getAttribute('aria-valuenow')"), '3')
+    assert.equal((await item('c1.mp4')).work_frame, work, 'the pinch moved the saved frame')
+  },
+  async photo_right_after_moving_the_playhead({ p, newSet, item }) {
+    await newSet('c1.mp4', 'p1.jpg')
+    const { id } = await item('c1.mp4')
+    const stored = () => p.js(`(async () => { const b = await new Promise((ok) => { window.__db.transaction('thumbs').objectStore('thumbs').get(${JSON.stringify(id)}).onsuccess = (e) => ok(e.target.result) }); return (await (b.blob || b).text()) })()`)
+    const old = await stored()
+    const thumb = () => p.js("document.querySelector('.film img')?.src")
+    const before = await p.until(thumb, 'the thumbnail of the clip')
+    await p.click(byLabel('One frame forward'))
+    await p.click(byLabel('Next photo'))
+    await p.until(async () => (await stored()) !== old, 'the thumbnail of the clip to follow its playhead')
+    await p.click(byLabel('Previous photo'))
+    await p.until(async () => { const now = await thumb(); return now && now !== before }, 'the new thumbnail in the strip')
+    assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
+  },
+  async a_short_loop_gives_its_memory_back({ p, newSet }) {
+    await p.js(`(() => { window.__made = []; const make = document.createElement.bind(document)
+      document.createElement = (k, ...a) => { const el = make(k, ...a); if (k === 'canvas') window.__made.push(el); return el } })()`)
+    await newSet('c1.mp4')
+    const bar = "document.querySelector('.clip-track').getAttribute('aria-valuenow')"
+    await p.click(byLabel('Start the clip here'))
+    for (let i = 0; i < 5; i += 1) await p.click(byLabel('One frame forward'))
+    await p.click(byLabel('End the clip here'))
+    await p.idle()
+    await p.js('window.__made = []; 0')
+    for (let round = 0; round < 3; round += 1) {
+      await p.click(byLabel('Play the trimmed'))
+      await p.js(`new Promise((ok) => { const seen = new Set(); const look = () => { seen.add(${bar}); if (seen.size > 5) ok(1); else requestAnimationFrame(look) }; look() })`)
+      await p.after(300)
+      await p.click(byLabel('Pause'))
+      await p.has(byLabel('Play the trimmed'))
+      await p.after(200)
+    }
+    const held = await p.js("window.__made.filter((c) => !c.isConnected && c.width >= 320 && c.getContext('2d')).length")
+    // The last picture of each play, and the two of the clip's reader; it was 26.
+    assert.ok(held <= 6, `${held} canvases still hold a frame after three plays`)
+    assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
+  },
   async a_clip_plays_from_the_screens_refresh({ p, newSet }) {
     await p.js(`(() => {
       window.__bitmaps = 0; window.__frames = []

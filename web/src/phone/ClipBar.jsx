@@ -36,7 +36,7 @@ export default function ClipBar({ item, head, setHead, updateItem, playing, onPl
   const [shown, setShown] = useState({ id: item.id, view: WHOLE })
   const view = shown.id === item.id ? shown.view : WHOLE
   const fingers = useRef(new Map()) // pointer id -> x on the bar
-  const drag = useRef(null) // one finger: {x0, moved, before, frame}; two: {pinch}
+  const drag = useRef(null) // one finger: {x0, moved, before, work, frame}; two: {pinch}
   const edge = useRef(0)
   const live = useRef(null)
   useLayoutEffect(() => { live.current = { view, w, setHead } })
@@ -86,12 +86,16 @@ export default function ClipBar({ item, head, setHead, updateItem, playing, onPl
     fingers.current.set(e.pointerId, px)
     if (fingers.current.size === 2) {
       // A pinch: the first finger did not mean to move the playhead.
-      if (!drag.current.pinch) setHead(drag.current.before, { final: true })
+      const { pinch, before, work } = drag.current
+      if (!pinch) {
+        setHead(before, { final: true })
+        if (before < inF || before > outF) updateItem(item.id, (it) => withRange(it, { work_frame: work })) // (setHead saves it only inside the trim)
+      }
       const { gap, mid } = two()
       drag.current = { pinch: { gap, zoom: view.zoom, frame: view.start + mid / ppf } }
       return
     }
-    drag.current = { x0: px, moved: false, before: head }
+    drag.current = { x0: px, moved: false, before: head, work: rangeOf(item).work }
     aim(px)
   }
   const move = (e) => {

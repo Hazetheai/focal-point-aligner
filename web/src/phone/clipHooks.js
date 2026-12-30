@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { isVideo, rangeOf, withRange } from '../engine/clip.js'
-import { framePainter } from '../engine/framePainter.js'
+import { emptyCanvas, framePainter } from '../engine/framePainter.js'
 import { playFrames } from '../engine/playback.js'
 import { frameBitmap, holdBitmap, readerFor, refreshClipThumb, workBitmap } from './store.js'
 
@@ -13,8 +13,8 @@ export function useClipHead(item, updateItem) {
   const saved = video ? rangeOf(item).work : 0
   const [head, setHeadState] = useState({ id: item?.id, n: saved })
   const thumbTimer = useRef(null)
-  const latest = useRef(item)
-  useEffect(() => { latest.current = item })
+  const moved = useRef(null) // the clip whose playhead moved, as it is now
+  useEffect(() => { if (item && item.id === moved.current?.id) moved.current = item })
   const n = head.id === item?.id ? head.n : saved
   useEffect(() => () => clearTimeout(thumbTimer.current), [])
   const setHead = (frame, { final = false } = {}) => {
@@ -27,8 +27,10 @@ export function useClipHead(item, updateItem) {
     }
     if (final) {
       clearTimeout(thumbTimer.current)
-      // The thumbnail shows the playhead frame (as on the desktop): re-make it once settled.
-      thumbTimer.current = setTimeout(() => { if (latest.current) refreshClipThumb(latest.current) }, 400)
+      moved.current = item
+      // The thumbnail shows the playhead frame (as on the desktop): re-make it once settled, also
+      // when another picture is open by then.
+      thumbTimer.current = setTimeout(() => refreshClipThumb(moved.current), 400)
     }
   }
   return [n, setHead]
@@ -64,12 +66,13 @@ const KEEP = 12 // a loop of at most this many frames stays in memory: it comes 
 
 /**
  * Play the trim in a loop from `start`: onFrame(n, canvas) at the clip's own timing, from the
- * screen's refresh. The canvas is reused two frames later.
+ * screen's refresh. The canvas is reused two frames later; when it stops only the last one keeps its picture.
  * Returns stop(): resolves to the last frame shown.
  */
 export function playClip(item, start, onFrame, side = 1024) {
   const ending = new AbortController()
   let last = start
+  let shown = null
   const done = (async () => {
     const reader = await readerFor(item, side)
     const { inF, outF } = rangeOf(item)
@@ -90,12 +93,12 @@ export function playClip(item, start, onFrame, side = 1024) {
       kept.set(n, own)
       return own
     }
-    return playFrames({
+    await playFrames({
       frames, times: item.frame_times, fps: item.fps, inF, outF, loop: outF > inF,
       from: start < inF || start >= outF ? inF : start, signal: ending.signal,
       // Drawn within this refresh, not in one of the next.
-      show: (n, sample) => { const picture = pictureOf(n, sample); last = n; flushSync(() => onFrame(n, picture)) },
-    })
+      show: (n, sample) => { const picture = pictureOf(n, sample); last = n; shown = picture; flushSync(() => onFrame(n, picture)) },
+    }).finally(() => { paint.release(shown); for (const c of kept?.values() || []) if (c !== shown) emptyCanvas(c) })
   })()
   return () => { ending.abort(); return done.then(() => last, () => last) }
 }
