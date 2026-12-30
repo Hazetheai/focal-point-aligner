@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+import zlib
 from pathlib import Path
 
 import cv2
@@ -138,32 +139,30 @@ writeFileSync({json.dumps(str(out))}, new Uint8Array(await blob.arrayBuffer()));
         assert all(i.compress_type == zipfile.ZIP_STORED for i in zf.infolist())
 
 
-def test_a_large_zip_goes_in_parts(tmp_path):
-    """The parts, put in a row, are the zip; a small one stays one .zip."""
+def test_the_checksum_is_zlibs():
+    """Any length and start (the fast way takes 16 bytes at a time), and going on from an earlier one."""
+    data = bytes((i * i * 31 + (i >> 3)) & 255 for i in range(5000))
+    cuts = [(a, a + n) for a in range(5) for n in (0, 1, 2, 3, 4, 7, 15, 16, 17, 31, 33, 64, 1000, 4001)]
     got = run_node(f"""
-import {{ writeFileSync }} from 'node:fs';
-const bytes = new Uint8Array(70000).map((_, i) => (i * 31) & 255);
-const zip = await z.makeZip([{{ name: 'Set/IMG_1.jpeg', data: new Blob([bytes]) }}]);
-const now = new Date(2026, 11, 30, 9, 5, 7);
-const files = p.zipParts(zip, '28 Dec', {{ max: 30000, now }});
-for (const f of files) writeFileSync({json.dumps(str(tmp_path))} + '/' + f.name, new Uint8Array(await f.arrayBuffer()));
-const f = (...sizes) => sizes.map((size) => ({{ size }}));
+const all = new Uint8Array(5000).map((_, i) => (i * i * 31 + (i >> 3)) & 255);
+const cuts = {json.dumps(cuts)};
 console.log(JSON.stringify({{
-  names: files.map((f) => f.name), sizes: files.map((f) => f.size), all: zip.size,
-  small: p.zipParts(zip, '28 Dec', {{ max: zip.size, now }}).map((f) => f.name),
-  batches: [
-    p.batchSize(f(...Array(66).fill(1)), 0), p.batchSize(f(...Array(66).fill(1)), 60), p.batchSize(f(5, 5, 5), 0, {{ max: 10 }}),
-    p.batchSize(f(50, 1), 0, {{ max: 10 }}), p.batchSize(f(1, 50, 1), 0, {{ max: 10 }}), p.batchSize([], 0)],
+  whole: cuts.map(([a, b]) => z.crc32(all.subarray(a, b))),
+  on: cuts.map(([a, b]) => z.crc32(all.subarray(a, b), z.crc32(all.subarray(0, a)))),
 }}));
-""", "z=zip.js", "p=parts.js")
-    assert got["names"] == [f"28 Dec at 2026-12-30 09.05.07.zip.00{i}" for i in (1, 2, 3)]
-    assert max(got["sizes"]) == 30000 and sum(got["sizes"]) == got["all"]
-    assert got["small"] == ["28 Dec.zip"]
-    assert got["batches"] == [20, 6, 2, 1, 1, 0]
-    from project import open_archive
-    with open_archive(tmp_path / got["names"][1]) as zf:
-        assert zf.testzip() is None
-        assert zf.read("Set/IMG_1.jpeg") == bytes((i * 31) & 255 for i in range(70000))
+""", "z=zip.js")
+    assert got["whole"] == [zlib.crc32(data[a:b]) for a, b in cuts]
+    assert got["on"] == [zlib.crc32(data[:b]) for _, b in cuts]
+
+
+def test_what_goes_into_one_share_sheet():
+    got = run_node("""
+const f = (...sizes) => sizes.map((size) => ({ size }));
+console.log(JSON.stringify([
+  p.batchSize(f(...Array(66).fill(1)), 0), p.batchSize(f(...Array(66).fill(1)), 60), p.batchSize(f(5, 5, 5), 0, { max: 10 }),
+  p.batchSize(f(50, 1), 0, { max: 10 }), p.batchSize(f(1, 50, 1), 0, { max: 10 }), p.batchSize([], 0)]));
+""", "p=batches.js")
+    assert got == [20, 6, 2, 1, 1, 0]
 
 
 def test_focal_json_loads_in_core(tmp_path):

@@ -2,6 +2,14 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
+## 0.8.5 (2026-12-30)
+
+- Phone app: **a large set goes to the Mac as one file again,** instead of in parts. Over 200 MB, Send shows the set as a file on
+  a screen of its own: tap **More…**, then AirDrop, and ✕ to come back. Tried on an iPhone with made-up files of 1 GB: they
+  arrived whole. The computer still reads sets that were sent in parts.
+- Phone app: **packing a set is faster,** about four times when the iPhone runs the app without its fast compiler (1 GB took
+  a minute and a half there), and the bar now counts the megabytes.
+
 ## 0.8.4 (2026-12-30)
 
 - Phone app: **Send to Mac works for large sets.** With a set of about 1 GB, Send turned the screen white, then black:

@@ -56,7 +56,7 @@ What you added is not offered again. Tick **Show added before** to see it anyway
 
 ## From the phone app
 
-Pictures framed in the phone app come to the computer as one `.zip` file: on the phone, use **Send to Mac** (AirDrop puts it in your Downloads folder). A set over 200 MB comes as several files (`.zip.001`, `.zip.002`…). They count as one set, which is listed once all of them are there.
+Pictures framed in the phone app come to the computer as one `.zip` file: on the phone, use **Send to Mac** (AirDrop puts it in your Downloads folder). The phone app of version 0.8.4 sent large sets as several files (`.zip.001`, `.zip.002`…): they still count as one set, listed once all of them are there.
 
 - Press **Add from phone…** on the start screen. New sets in Downloads and in the phone folder are listed there; press **Add**. For a `.zip` somewhere else, use **Choose a .zip…**. In the desktop app you can also drag the `.zip` onto the window.
 - It becomes a new set in the working directory, named after the set on the phone (a number is added when that name is taken).

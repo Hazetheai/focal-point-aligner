@@ -2,19 +2,39 @@
 // as deflating and much faster on a phone). UTF-8 names; no ZIP64, so < 4 GB in all.
 // Blobs (photos, clips) go in as they are, so a big set is never copied into memory.
 
-const CRC_TABLE = (() => {
-  const t = new Uint32Array(256)
+// The checksum takes 16 bytes at a time. An iPhone can run this without the browser's fast compiler: byte
+// by byte, a set of 1 GB took a minute and a half there. Signed numbers, which stay whole numbers in Safari.
+const TABLES = Array.from({ length: 16 }, () => new Int32Array(256))
+{
   for (let n = 0; n < 256; n += 1) {
     let c = n
     for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
-    t[n] = c >>> 0
+    TABLES[0][n] = c
   }
-  return t
-})()
+  for (let n = 0; n < 256; n += 1) {
+    for (let k = 1; k < 16; k += 1) TABLES[k][n] = (TABLES[k - 1][n] >>> 8) ^ TABLES[0][TABLES[k - 1][n] & 0xff]
+  }
+}
+const [T0, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15] = TABLES
 
 export function crc32(bytes, crc = 0) {
-  let c = ~crc >>> 0
-  for (let i = 0; i < bytes.length; i += 1) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8)
+  let c = ~crc
+  let i = 0
+  const start = Math.min(bytes.length, -bytes.byteOffset & 3) // whole words begin here
+  for (; i < start; i += 1) c = T0[(c ^ bytes[i]) & 0xff] ^ (c >>> 8)
+  const count = ((bytes.length - i) >> 4) << 2
+  const words = count ? new Int32Array(bytes.buffer, bytes.byteOffset + i, count) : []
+  for (let w = 0; w < words.length; w += 4) {
+    const p = words[w] ^ c
+    const q = words[w + 1]
+    const r = words[w + 2]
+    const s = words[w + 3]
+    c = T15[p & 0xff] ^ T14[(p >>> 8) & 0xff] ^ T13[(p >>> 16) & 0xff] ^ T12[p >>> 24]
+      ^ T11[q & 0xff] ^ T10[(q >>> 8) & 0xff] ^ T9[(q >>> 16) & 0xff] ^ T8[q >>> 24]
+      ^ T7[r & 0xff] ^ T6[(r >>> 8) & 0xff] ^ T5[(r >>> 16) & 0xff] ^ T4[r >>> 24]
+      ^ T3[s & 0xff] ^ T2[(s >>> 8) & 0xff] ^ T1[(s >>> 16) & 0xff] ^ T0[s >>> 24]
+  }
+  for (i += words.length * 4; i < bytes.length; i += 1) c = T0[(c ^ bytes[i]) & 0xff] ^ (c >>> 8)
   return ~c >>> 0
 }
 
@@ -28,29 +48,33 @@ function dosDateTime(date) {
 const CHUNK = 8 << 20
 
 /** { part, size, crc }: a Blob stays a Blob (read in chunks for the CRC, never whole: clips are big). */
-async function prepare(data) {
+async function prepare(data, onBytes) {
   if (typeof data === 'string') data = new TextEncoder().encode(data)
   if (data instanceof ArrayBuffer) data = new Uint8Array(data)
   if (data instanceof Uint8Array) return { part: data, size: data.length, crc: crc32(data) }
   let crc = 0
   for (let at = 0; at < data.size; at += CHUNK) {
     crc = crc32(new Uint8Array(await data.slice(at, at + CHUNK).arrayBuffer()), crc)
+    onBytes?.(Math.min(CHUNK, data.size - at))
   }
   return { part: data, size: data.size, crc }
 }
 
 /**
  * entries: [{ name: 'Set/IMG_1.jpeg', data: Blob | Uint8Array | string, date? }]
- * Returns a Blob (application/zip). onProgress(done, total) after each entry.
+ * Returns a Blob (application/zip). onProgress(done, total) in bytes of the Blobs, as they are read.
  */
 export async function makeZip(entries, onProgress) {
   const parts = []
   const central = []
   let offset = 0
   const enc = new TextEncoder()
+  const total = entries.reduce((n, { data }) => n + (data instanceof Blob ? data.size : 0), 0)
+  let done = 0
+  const onBytes = (n) => { done += n; onProgress?.(done, total) }
   for (let i = 0; i < entries.length; i += 1) {
     const { name, data, date } = entries[i]
-    const { part, size, crc } = await prepare(data)
+    const { part, size, crc } = await prepare(data, onBytes)
     if (offset + 30 + size > 0xffffffff) throw new Error('This set is too large for one zip (over 4 GB)')
     const nameBytes = enc.encode(name)
     const [time, day] = dosDateTime(date)
@@ -84,7 +108,6 @@ export async function makeZip(entries, onProgress) {
     central.push(cd.buffer, nameBytes)
 
     offset += 30 + nameBytes.length + size
-    if (onProgress) onProgress(i + 1, entries.length)
   }
   const cdSize = central.reduce((n, p) => n + (p.byteLength ?? p.length), 0)
   const end = new DataView(new ArrayBuffer(22))

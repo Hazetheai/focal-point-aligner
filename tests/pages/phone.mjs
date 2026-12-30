@@ -601,16 +601,15 @@ export const scenarios = {
     assert.deepEqual(await p.js('window.__shared'), [['jpg', true], ['mp4', true], ['jpg', true], ['mp4', true], ['jpg', true], ['zip', true]])
   },
 
-  /** A set too large for one share sheet goes in parts, and the progress is in view however far down the sheet is. */
-  async send_in_parts({ p, newSet }) {
+  /** A set too large for the share sheet is saved as one file, and the progress is in view however far down the sheet is. */
+  async send_large({ p, newSet }) {
     await newSet('p1.jpg', 'c1.mp4', 'p2.jpg')
-    // The zip passes for one of 500 MB: its size and where it is cut are multiplied.
+    // The zip passes for one of 500 MB.
     await p.js(`(() => {
       const size = Object.getOwnPropertyDescriptor(Blob.prototype, 'size').get
-      const slice = Blob.prototype.slice
-      const times = (b) => (window.__large && b.type === 'application/zip' ? 500 * 1024 * 1024 / size.call(b) : 1)
-      Object.defineProperty(Blob.prototype, 'size', { get() { return Math.round(size.call(this) * times(this)) } })
-      Blob.prototype.slice = function (...a) { const k = times(this); return slice.apply(this, k === 1 ? a : [Math.round(a[0] / k), Math.round(a[1] / k)]) }
+      Object.defineProperty(Blob.prototype, 'size', { get() { return window.__large && this.type === 'application/zip' ? 500 * 1024 * 1024 : size.call(this) } })
+      window.__saved = []
+      HTMLAnchorElement.prototype.click = function () { window.__saved.push([this.download, this.href]) }
       window.__shared = []
       navigator.canShare = () => true
       navigator.share = async ({ files }) => {
@@ -637,32 +636,30 @@ export const scenarios = {
     const size = await p.js('window.__shared[0][0].size')
     assert.match(await p.js('window.__shared[0][0].name'), /[^.]\.zip$/)
 
-    await p.js('window.__large = true; window.__shared = []; 0')
+    // A share that failed because the files could not be read is not taken for one that was closed.
+    await p.js(`window.__fails = 'Abort due to error while reading files.'; ${button('Send it again')}.click()`)
+    await p.until(`/could not read the files/.test(document.querySelector('.toast')?.textContent || '')`, 'word that it failed')
+    await p.js(`window.__fails = ''; window.__large = true; window.__shared = []; 0`)
     await p.click('.sheet ' + byLabel('Close'))
     await p.click(byLabel('Save, collage'))
     await p.clickText('.sheet button', 'Pack the set')
-    await p.until(`!!${button('Send part 1 of 3')}`, 'the first of three parts')
-    await p.js(`window.__fails = 'Abort due to error while reading files.'; ${button('Send part 1 of 3')}.click()`)
-    await p.until(`/could not read the files/.test(document.querySelector('.toast')?.textContent || '')`, 'word that it failed')
-    await p.js(`window.__fails = ''; window.__shared = []; 0`)
-    for (const part of [1, 2, 3]) {
-      await p.until(`!!${button(`Send part ${part} of 3`)}`, `part ${part}`)
-      await p.js(`${button(`Send part ${part} of 3`)}.click()`)
-      await p.until(`window.__shared.length === ${part}`, `part ${part} to be shared`)
+    await p.until(`!!${button('Send ')}`, 'the large zip')
+    assert.match(await p.js(`document.querySelector('.sheet .export-block:last-child').textContent`), /The set is large.*500\.0 MB/)
+    for (const time of [1, 2]) { // and again
+      await p.js(`${button('Send ')}.click()`)
+      await p.until(`window.__saved.length === ${time}`, 'the file to be saved')
+      await p.until(`!!${button('Send it again')}`, 'the way to send it again')
     }
-    await p.until(`!!${button('Send part 3 again')}`, 'all parts sent')
-    const whole = await p.js(`(async () => {
-      const files = window.__shared.flat()
-      const b = new Uint8Array(await new Blob(files).arrayBuffer())
-      return { names: files.map((f) => f.name.replace(/at \\d{4}-\\d\\d-\\d\\d \\d\\d\\.\\d\\d\\.\\d\\d/, 'at T')), size: b.length, start: [...b.slice(0, 4)], end: [...b.slice(-22, -18)] }
+    const saved = await p.js(`(async () => {
+      const [name, url] = window.__saved.at(-1)
+      const b = new Uint8Array(await (await fetch(url)).arrayBuffer())
+      const old = await fetch(window.__saved[0][1]).then(() => 'kept', () => 'gone')
+      return { name, old, size: b.length, start: [...b.slice(0, 4)], end: [...b.slice(-22, -18)] }
     })()`)
-    assert.ok(whole.names.every((n, i) => n.endsWith(` at T.zip.00${i + 1}`)), whole.names.join())
-    assert.deepEqual([whole.start, whole.end], [[80, 75, 3, 4], [80, 75, 5, 6]])
-    assert.ok(Math.abs(whole.size - size) < 200, 'bytes were lost')
-    await p.js(`${button('Send part 1 again')}.click()`) // any part, not only the last one
-    await p.until(`window.__shared.length === 4 && window.__shared[3][0].name.endsWith('.001')`, 'part 1 a second time')
-    await p.has(`.sheet p.ok`)
-    assert.match(await p.js(`document.querySelector('.sheet p.ok').textContent`), /All 3 parts sent/)
+    assert.match(saved.name, /[^.]\.zip$/)
+    assert.deepEqual([saved.start, saved.end, saved.old], [[80, 75, 3, 4], [80, 75, 5, 6], 'gone'])
+    assert.ok(Math.abs(saved.size - size) < 200, 'bytes were lost')
+    assert.equal(await p.js('window.__shared.length'), 0, 'the share sheet was asked for a large file')
     assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
   },
 

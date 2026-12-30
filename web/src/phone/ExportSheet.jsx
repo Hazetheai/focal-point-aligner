@@ -7,11 +7,11 @@ import { buildFocalPoints, buildMontageSidecar, folderName, jsonText } from '../
 import { canvasBlob, drawFramed, framingOf, renderFramed } from '../engine/render.js'
 import { isVideo, itemAt, rangeOf, trimSeconds } from '../engine/clip.js'
 import { addClipFrames, encodeCanvas, paintFrame, videoSize } from '../engine/video.js'
-import { batchSize, zipParts } from '../engine/parts.js'
+import { batchSize, LIMITS } from '../engine/batches.js'
 import { makeZip } from '../engine/zip.js'
 import { holdMs, readPace } from '../hold.js'
 import { fullMedia, hasFocal, mediaBitmap, readerFor, shownItem } from './store.js'
-import { shareFiles } from './share.js'
+import { fromHomeScreen, saveFile, shareFiles } from './share.js'
 import { Segmented, Sheet } from './ui.jsx'
 
 const COLLAGE_MAX = 4096 // long side of a collage, px
@@ -37,8 +37,8 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
   const [files, setFiles] = useState(null) // prepared pictures, shared in batches
   const [sent, setSent] = useState(0)
   const [ready, setReady] = useState(null) // { kind: 'video' | 'collage', file } (share needs a fresh tap)
-  const [parts, setParts] = useState(null) // the set's zip, in one or more files
-  const [partsSent, setPartsSent] = useState(0)
+  const [zip, setZip] = useState(null) // the packed set
+  const [zipSent, setZipSent] = useState(false)
   const [cols, setCols] = useState('auto')
   const [gap, setGap] = useState('thin')
   const [bg, setBg] = useState('black')
@@ -50,7 +50,7 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
   const run = async (label, fn) => {
     setJob({ label, done: 0, total: 0 })
     try {
-      await fn((done, total) => alive.current && setJob({ label, done, total }))
+      await fn((done, total, unit = '') => alive.current && setJob({ label, done, total, unit }))
     } catch (e) {
       showToast(`${label} failed: ${e?.message || e}`)
     }
@@ -193,7 +193,7 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
   })
 
   // ---------------------------------------------------------------- Mac
-  const sendToMac = () => run('Packing the set', async (progress) => {
+  const packSet = () => run('Packing the set', async (progress) => {
     const folder = folderName(set.name)
     const entries = []
     // A weave's runs share their master clip's file: the master goes in once, the runs as entries.
@@ -201,23 +201,27 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
     for (let i = 0; i < packed.length; i += 1) {
       const blob = await db.getFile(packed[i])
       if (blob) entries.push({ name: `${folder}/${packed[i].name}`, data: blob, date: new Date(packed[i].added || Date.now()) })
-      progress(i + 1, packed.length + 1)
     }
     const all = [...items.values()]
     entries.push({ name: `${folder}/focal_points.json`, data: jsonText(buildFocalPoints(set, all)) })
     const sidecar = buildMontageSidecar(all)
     if (sidecar) entries.push({ name: `${folder}/montage.json`, data: jsonText(sidecar, true) })
-    const zip = await makeZip(entries)
-    progress(packed.length + 1, packed.length + 1)
-    if (alive.current) { setParts(zipParts(zip, folder)); setPartsSent(0) }
+    const MB = 1048576
+    const blob = await makeZip(entries, (done, total) => total >= MB && progress(done / MB, Math.ceil(total / MB), ' MB'))
+    if (alive.current) { setZip(new File([blob], `${folder}.zip`, { type: 'application/zip' })); setZipSent(false) }
   })
 
-  const sharePart = async (i) => {
-    const r = await share([parts[i]])
+  // Too large for the share sheet: saved as a file instead.
+  const large = !!zip && zip.size > LIMITS.bytes
+  const sendZip = async () => {
+    if (large) {
+      saveFile(zip)
+      setZipSent(true)
+      return
+    }
+    const r = await share([zip])
     if (r !== 'shared' && r !== 'downloaded') return
-    const sent = Math.max(partsSent, i + 1)
-    setPartsSent(sent)
-    if (sent < parts.length) return
+    setZipSent(true)
     showToast(r === 'shared' ? 'Sent. On the Mac: Add from phone…' : 'Zip downloaded')
   }
 
@@ -235,7 +239,7 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
   return (
     <Sheet title="Save and send" onClose={onClose} footer={job && (
       <div className="export-job" role="status">
-        {job.label}{job.total ? ` · ${Math.floor(job.done)}/${job.total}` : '…'}
+        {job.label}{job.total ? ` · ${Math.floor(job.done)}/${job.total}${job.unit || ''}` : '…'}
         <div className="progress-bar"><span style={{ width: `${job.total ? (100 * job.done) / job.total : 20}%` }} /></div>
       </div>
     )}>
@@ -313,28 +317,21 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
           {masters.length > 0 && ` The ${masters.length} clip${masters.length === 1 ? '' : 's'} the weave picks from go${masters.length === 1 ? 'es' : ''} along once, set aside.`}
           {runs > 0 && ` Its ${runs} run${runs === 1 ? '' : 's'} of frames arrive once the Mac's Aligner can link runs to their clip.`}
         </p>
-        {!parts ? (
-          <button type="button" className="secondary wide" disabled={!!job} onClick={sendToMac}>Pack the set</button>
+        {!zip ? (
+          <button type="button" className="secondary wide" disabled={!!job} onClick={packSet}>Pack the set</button>
         ) : (
           <>
-            {parts.length > 1 && (
+            {large && (
               <p className="hint">
-                Too large to send at once, so it goes in {parts.length} parts, one after the other. Send them all; the Mac lists the set
-                when the last one is there. Keep this open until then.
+                {fromHomeScreen()
+                  ? <>The set is large, so the iPhone shows it as a file first: tap <em>More…</em>, then AirDrop. <em>✕</em> brings you back here.</>
+                  : <>The set is large, so it is saved to Downloads first. Open the Files app and AirDrop it from there.</>}
               </p>
             )}
-            {partsSent < parts.length ? (
-              <button type="button" className="primary wide" disabled={!!job} onClick={() => sharePart(partsSent)}>
-                {parts.length > 1 ? `Send part ${partsSent + 1} of ${parts.length}` : `Send ${parts[0].name}`} ({mb(parts[partsSent])})
-              </button>
-            ) : (
-              <p className="ok">{parts.length > 1 ? `All ${parts.length} parts sent.` : 'Sent.'}</p>
-            )}
-            {parts.slice(0, partsSent).map((p, i) => (
-              <button key={p.name} type="button" className="secondary wide" disabled={!!job} onClick={() => sharePart(i)}>
-                {parts.length > 1 ? `Send part ${i + 1} again` : 'Send it again'}
-              </button>
-            ))}
+            {zipSent && <p className="ok">{large ? 'Saved as a file. On the Mac: Add from phone…' : 'Sent.'}</p>}
+            <button type="button" className={`${zipSent ? 'secondary' : 'primary'} wide`} disabled={!!job} onClick={sendZip}>
+              {zipSent ? 'Send it again' : `Send ${zip.name} (${mb(zip)})`}
+            </button>
           </>
         )}
       </section>
