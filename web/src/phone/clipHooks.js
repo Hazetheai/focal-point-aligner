@@ -1,7 +1,10 @@
 // Clip state shared by Focal and Preview: the playhead (which can sit outside the trim while
 // you look for a new In / Out), the frame it shows, and playback of the trim.
 import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { isVideo, rangeOf, withRange } from '../engine/clip.js'
+import { framePainter } from '../engine/framePainter.js'
+import { playFrames } from '../engine/playback.js'
 import { frameBitmap, holdBitmap, readerFor, refreshClipThumb, workBitmap } from './store.js'
 
 /** [head, setHead(n, {final})]: inside the trim the head is saved as the work frame. */
@@ -57,61 +60,71 @@ export function useFrame(item, n) {
   return got && got.id === item?.id && got.b.width ? got.b : null
 }
 
+const KEEP = 12 // a loop of at most this many frames stays in memory: it comes round too fast to decode each time
+
 /**
- * Play the trim in a loop from `start`: onFrame(n, bitmap) at the clip's own timing.
+ * Play the trim in a loop from `start`: onFrame(n, canvas) at the clip's own timing, from the
+ * screen's refresh. The canvas is reused two frames later.
  * Returns stop(): resolves to the last frame shown.
  */
 export function playClip(item, start, onFrame, side = 1024) {
-  let stopped = false
+  const ending = new AbortController()
   let last = start
   const done = (async () => {
     const reader = await readerFor(item, side)
-    const times = item.frame_times
-    let from = start
-    while (!stopped) {
-      const { inF, outF } = rangeOf(item)
-      if (from < inF || from >= outF) from = inF
-      const t0 = performance.now() - times[from] * 1000
-      for await (const [n, canvas] of reader.frames(from, outF)) {
-        if (stopped) break
-        const bmp = await createImageBitmap(canvas)
-        const due = t0 + times[n] * 1000
-        const wait = due - performance.now()
-        if (wait > 1) await new Promise((r) => setTimeout(r, wait))
-        if (stopped) { bmp.close(); break }
-        last = n
-        onFrame(n, bmp)
-      }
-      from = inF
-      if (rangeOf(item).outF === rangeOf(item).inF) break
+    const { inF, outF } = rangeOf(item)
+    const paint = framePainter(reader.width, reader.height)
+    const kept = outF - inF < KEEP ? new Map() : null // frame -> its picture
+    async function* frames(a, b) {
+      if (!kept || kept.size <= outF - inF) { yield* reader.samples(a, b); return }
+      for (let n = a; n <= b; n += 1) yield [n, { picture: kept.get(n), close() {} }]
     }
-    return last
+    const pictureOf = (n, sample) => {
+      if (sample.picture) return sample.picture
+      const picture = paint(sample)
+      if (!kept || kept.has(n)) return picture
+      const own = document.createElement('canvas')
+      own.width = picture.width
+      own.height = picture.height
+      own.getContext('2d', { alpha: false }).drawImage(picture, 0, 0)
+      kept.set(n, own)
+      return own
+    }
+    return playFrames({
+      frames, times: item.frame_times, fps: item.fps, inF, outF, loop: outF > inF,
+      from: start < inF || start >= outF ? inF : start, signal: ending.signal,
+      // Drawn within this refresh, not in one of the next.
+      show: (n, sample) => { const picture = pictureOf(n, sample); last = n; flushSync(() => onFrame(n, picture)) },
+    })
   })()
-  return () => { stopped = true; return done.catch(() => last) }
+  return () => { ending.abort(); return done.then(() => last, () => last) }
 }
+
+const IDLE = { on: false, frame: null, bmp: null }
 
 /** Play the trim on the stage; stopping leaves the playhead where it stopped. */
 export function useClipPlay(item, head, setHead) {
-  const [state, setState] = useState({ on: false, frame: null, bmp: null })
+  const [state, setState] = useState(IDLE)
   const stop = useRef(null)
   const id = item?.id
-  useEffect(() => () => { stop.current?.(); stop.current = null; setState({ on: false, frame: null, bmp: null }) }, [id])
-  const toggle = async () => {
-    if (stop.current) {
-      const s = stop.current
-      stop.current = null
-      const last = await s()
-      setState({ on: false, frame: null, bmp: null })
-      setHead(last, { final: true })
+  useEffect(() => () => { stop.current?.(); stop.current = null; setState(IDLE) }, [id])
+  /** toggle(true): stop because the playhead is being moved, so it does not go to where playing was. */
+  const toggle = async (moving = false) => {
+    if (!stop.current) {
+      setState({ on: true, frame: head, bmp: null })
+      stop.current = playClip(item, head, (n, bmp) => { if (stop.current) setState({ on: true, frame: n, bmp }) })
       return
     }
-    setState({ on: true, frame: head, bmp: null })
-    stop.current = playClip(item, head, (n, bmp) => {
-      setState((old) => {
-        if (old.bmp && old.bmp !== bmp) old.bmp.close?.()
-        return { on: true, frame: n, bmp }
-      })
-    })
+    const s = stop.current
+    stop.current = null
+    if (moving === true) { setState(IDLE); s(); return }
+    const at = await s()
+    // The picture it stopped on stays until that frame is read (not the one from before playing).
+    setState((old) => ({ on: false, frame: null, bmp: old.bmp, at }))
+    setHead(at, { final: true })
+    const read = () => setState((old) => (old.at === at ? IDLE : old))
+    frameBitmap(item, at).catch(() => {}).then(() => requestAnimationFrame(() => requestAnimationFrame(read)))
   }
-  return [{ ...state, toggle }]
+  const bmp = state.on || state.at === head ? state.bmp : null
+  return [{ ...state, bmp, toggle }]
 }

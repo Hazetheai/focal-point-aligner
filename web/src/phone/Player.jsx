@@ -3,6 +3,8 @@
 // Tap pauses / plays; closing goes to the picture shown.
 import { useEffect, useRef, useState } from 'react'
 import { isVideo, itemAt, rangeOf } from '../engine/clip.js'
+import { framePainter } from '../engine/framePainter.js'
+import { playFrames } from '../engine/playback.js'
 import { canvasBlob, drawFramed } from '../engine/render.js'
 import { lookKey, mediaBitmap, readerFor, shownItem } from './store.js'
 import { Btn } from './ui.jsx'
@@ -87,28 +89,26 @@ export default function Player({ set, items, start, onClose, title = 'Play the s
   useEffect(() => {
     if (!clipOn) return undefined
     let alive = true
+    const ending = new AbortController()
     const item = posItem
     ;(async () => {
       const reader = await readerFor(item, 1024)
       const { inF, outF } = rangeOf(item)
-      const times = item.frame_times
       const c = clip.current
       if (!c) return
       c.width = Math.round(rw * dpr)
       c.height = Math.round(rh * dpr)
       const ctx = c.getContext('2d')
-      const t0 = performance.now()
-      for await (const [n, frame] of reader.frames(inF, outF)) {
-        if (!alive) return
-        const wait = t0 + (times[n] - times[inF]) * 1000 - performance.now()
-        if (wait > 1) await new Promise((r) => setTimeout(r, wait))
-        if (!alive) return
-        drawFramed(ctx, frame, itemAt(item, n), set, set.target_width, set.target_height, c.width, c.height)
-      }
+      const paint = framePainter(reader.width, reader.height)
+      await playFrames({
+        frames: reader.samples, times: item.frame_times, fps: item.fps, from: inF, inF, outF, signal: ending.signal,
+        show: (n, sample) => drawFramed(ctx, paint(sample), itemAt(item, n), set, set.target_width, set.target_height, c.width, c.height),
+      })
+      if (!alive) return
       await new Promise((r) => setTimeout(r, 1000 / (item.fps || 30)))
       if (alive && order.length > 1) setPos((p) => (p + 1) % order.length)
     })().catch(() => { if (alive) setPos((p) => (p + 1) % order.length) })
-    return () => { alive = false }
+    return () => { alive = false; ending.abort() }
     // the clip at this position, while playing
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clipOn, pos])

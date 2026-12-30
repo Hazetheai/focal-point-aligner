@@ -8,6 +8,10 @@ What changed for the person who uses the Focal Point Aligner, newest first.
   confirmed on an iPhone yet) is a photo that is still in iCloud: when a single one cannot be loaded, the iPhone hands over
   none of them. The app cannot change that, but now says that nothing was added and what to do. Photos and clips that
   arrive but cannot be read are all named, with what to do.
+- Phone app: **clips play evenly.** The iPhone's browser engine could not draw large frames as fast as the clip runs, so
+  playing fell behind: 4K at 60 frames a second ran at about a quarter of its speed when tried on a Mac. Frames are now
+  drawn a faster way and in step with the screen. Very short selections loop without a pause, and Pause no longer
+  shows an old frame for a moment.
 
 ## 0.8.2 (2026-12-28)
 
