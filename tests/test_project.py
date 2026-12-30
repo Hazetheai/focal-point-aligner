@@ -297,3 +297,37 @@ def test_fix_extensions_leaves_an_added_set_of_the_same_name_alone(tmp_path):
     _with_focal(proj, "cats-2", x=9)
     assert proj.fix_extensions()["renamed"] == 1
     assert (_focal(proj, "cats"), _focal(proj, "cats-2")) == ({0: (5, 5)}, {0: (9, 9)})
+
+
+def test_a_merge_says_what_only_the_app_has_and_it_left_out(tmp_path):
+    """Runs, duplicates and stills are in .fpa/sets/<set>/media: a merge of the originals went without them, silently."""
+    for name in ("Küche", "plain"):
+        for i in range(2):
+            _img(tmp_path / "work" / name / f"{i}.jpg")
+    proj = Project(tmp_path / "work")
+    core = FocalPointAlignerCore(proj.core_config("Küche", 40, 30))
+    for _ in range(7):
+        core.current_idx = 0
+        assert core.duplicate_current() == (True, None)
+    core.current_idx = [f.name for f in core.image_files].index("0__dup7.jpg")
+    core.discard_current()                            # not wanted: nothing to say about it
+
+    report = proj.merge(["plain", "Küche"], "both", use_aligned=False)
+    assert report["merged_count"] == 4 and len(report["warnings"]) == 1
+    said = report["warnings"][0]
+    assert said.startswith("6 files made in the app") and "Küche (6): 0__dup.jpg, 0__dup2.jpg, 0__dup3.jpg, 0__dup4.jpg, 0__dup5.jpg and 1 more" in said
+    assert "plain" not in said
+    assert len(list((proj.state_dir("Küche") / "media").iterdir())) == 7   # nothing is taken from the set
+
+    assert proj.merge(["plain"], "alone", use_aligned=False)["warnings"] == []
+    core.focal_points = {i: (5, 5) for i in range(len(core.image_files))}
+    core.completed = set(core.focal_points)
+    core.save_focal_points()
+    core.export_aligned(proj.output_dir("Küche"))
+    whole = proj.merge(["Küche"], "exports")          # the exports have them all
+    assert whole["merged_count"] == 8 and whole["warnings"] == []
+    core.current_idx = 0
+    assert core.duplicate_current() == (True, None)   # made after the export: not in there
+    late = core.image_files[1].name
+    said = proj.merge(["Küche"], "later")["warnings"]
+    assert len(said) == 1 and said[0].startswith("1 file made") and said[0].endswith(f"Küche (1): {late}")

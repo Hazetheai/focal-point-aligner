@@ -893,7 +893,9 @@ class Project:
     def merge(self, names, dest_name: str, use_aligned: bool = True) -> dict:
         """Copy the chosen sets into a new in-workdir set ``dest_name``. Sources are never deleted.
 
-        With ``use_aligned`` a set's exports are used when it has them all, else its source media.
+        With ``use_aligned`` a set's exports are used when it has them all, else its source media. What only
+        the app has of a set (runs, duplicates, stills in ``.fpa/sets/<set>/media``) and is not in those is not
+        merged; the first of ``warnings`` says how many and which.
         """
         dest_name = (dest_name or "").strip()
         if not dest_name or "/" in dest_name or "\\" in dest_name or dest_name.startswith("."):
@@ -901,15 +903,43 @@ class Project:
         dest = self.workdir / dest_name
         if dest.exists():
             raise ValueError(f"{dest_name} already exists in the working directory")
-        folders, prefixes = [], []
+        folders, prefixes, left_out = [], [], {}
         for name in names:
             s = self.get(name)
             if s is None:
                 raise ValueError(f"No set named {name}")
             out = self.output_dir(name)
-            folders.append(out if use_aligned and _has_export(out) else Path(s["source"]))
+            whole = use_aligned and _has_export(out)
+            folders.append(out if whole else Path(s["source"]))
             prefixes.append(s["name"])
-        return merge_folders(folders, dest, use_aligned=False, delete_sources=False, prefixes=prefixes)
+            only_here = [] if in_place.unfinished(folders[-1]) else self._only_in_app(s["name"], out if whole else None)
+            if only_here:
+                left_out[s["name"]] = only_here
+        report = merge_folders(folders, dest, use_aligned=False, delete_sources=False, prefixes=prefixes)
+        if left_out:
+            n = sum(map(len, left_out.values()))
+            which = "; ".join(
+                f"{name} ({len(files)}): {', '.join(files[:5])}" + (f" and {len(files) - 5} more" if len(files) > 5 else "")
+                for name, files in left_out.items())
+            report["warnings"].insert(0, (
+                f"{n} file{'s' if n != 1 else ''} made in the app (runs, duplicates, stills) "
+                f"{'are' if n != 1 else 'is'} not in the merged set. {which}"))
+        return report
+
+    def _only_in_app(self, name: str, export=None) -> list:
+        """The names in a set's list whose files are in its state folder only, not in its source; with ``export``
+        (its export folder) those that are not in there either: made since, or without a focal point."""
+        state = self.state_dir(name)
+        names = sorted(f.name for f in _media_files(state / "media"))
+        data = match_names(_read_json(state / "focal_points.json"), names)
+        discarded = set(data.get("discarded") or [])
+        if export is not None:
+            try:
+                files = _read_json(export / "fpa_export.json")["files"]
+                discarded |= set(map(spelled_as(names), [f["source"] for f in files]))
+            except (KeyError, TypeError):   # no record (an old export): nothing to tell by
+                return []
+        return [n for n in names if n not in discarded]
 
     def fix_extensions(self, dry_run: bool = False) -> dict:
         """Fix image extensions in the in-workdir sets. External folders are only renamed

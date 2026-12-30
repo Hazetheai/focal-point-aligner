@@ -919,6 +919,26 @@ export const scenarios = {
     await p.clickText('button', 'Merge 2')
     await p.until(`/^Merged 10 file.*Could not copy a2\\.jpg from one/.test(document.querySelector('.statusbar').textContent)`, 'what was left out of the merged set')
   },
+  /** Merge sets: runs, duplicates and stills are only in the app's own folder. That they are left out is said. */
+  async opener_merge_left_out({ p, url, call }) {
+    await call('/workdir/open-set', { name: 'one' })
+    for (let i = 0; i < 2; i++) await call('/duplicate', {})
+    await p.go(url)
+    await p.has('.set-row')
+    await p.idle()
+    await p.click('[title="Folder tools"]')
+    await p.until(`[...document.querySelectorAll('[role=menuitem]')].some((e) => e.textContent.includes('Merge sets'))`, 'Merge sets')
+    await p.clickText('[role=menuitem]', 'Merge sets')
+    await p.has('[aria-label="Merge sets"]')
+    await p.js(`[...document.querySelectorAll('label')].filter((l) => /^(one|two)/.test(l.textContent)).forEach((l) => l.querySelector('input').click())`)
+    await p.clickText('button', 'Merge 2')
+    await p.until(`/^Merged 10 file.*2 files made in the app.*one [(]2[)]: a1__dup.*jpg, a1__dup.*jpg$/.test(document.querySelector('.statusbar .error:not(.status-dot)')?.textContent)`, 'what was left out of the merged set')
+    const clipped = await p.js(`(() => {
+      const line = document.querySelector('.statusbar .error:not(.status-dot)')
+      return line.scrollWidth > line.clientWidth + 1 || line.scrollHeight > line.clientHeight + 1 || line.getBoundingClientRect().bottom > innerHeight + 1
+    })()`)
+    assert.ok(!clipped, 'part of the warning does not show')
+  },
   /** The app's window works with the engine the app started, on the port it was given, and with no other: another
    *  copy's (an old one does not even say whose it is) was used silently, with its settings. */
   async app_own_engine_only({ p, engine, appWindow }) {
