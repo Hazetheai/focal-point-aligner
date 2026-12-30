@@ -1955,7 +1955,7 @@ function FocalStage({
 
   const pointerHandlers = {
     onDoubleClick: (e) => {
-      if (e.button !== 0) return
+      if (e.button !== 0 || !photoLayout()) return
       const pt = toOrig(e)
       setPending(pt)
       onConfirm(pt)
@@ -1982,7 +1982,7 @@ function FocalStage({
         }
         return
       }
-      if (e.button !== 0) return
+      if (e.button !== 0 || !photoLayout()) return // no picture there yet (just after a pause): no place to take
       e.preventDefault()
       const pt = toOrig(e)
       setPending(pt)
@@ -2258,6 +2258,7 @@ function PreviewStage({
         playFrame: playAt.current ?? playFrame, workFrame: img.work_frame, selected: selectedKfFrame, unsaved: dirty,
       })
       setSelectedKfFrame(selected)
+      setPlayFrame(frame)
       try {
         const next = await api.videoRange({ index: img.id, work_frame: frame })
         onSession?.(next)
@@ -3429,6 +3430,7 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
   const [exportMode, setExportMode] = useState(session.export_mode || 'copy')
   async function openExport() {
     try {
+      await stopPlaying()
       await flushPending() // the picture being worked on exports as it looks now
     } catch (err) {
       setError(err.message)
@@ -3722,6 +3724,14 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
     }
   }
 
+  const clipPlayingRef = useRef(false)
+  clipPlayingRef.current = clipPlaying
+  /** Pause whatever plays: before an edit that has no frame of its own, and before the clip's file may be moved. */
+  const stopPlaying = async () => {
+    if (clipPlayingRef.current) await pauseOriginal()
+    if (previewCompareRef.current?.playing) await previewCompareRef.current.togglePlay()
+  }
+
   const flushPending = async () => {
     const p = pendingRef.current || previewDraftRef.current // read first: a drag may drop it while waiting
     await holdFlushRef.current?.()
@@ -3869,6 +3879,7 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
   }
 
   const homeFocal = async () => {
+    await stopPlaying()
     const im = session.images[session.current_idx]
     if (!im) return
     const pt = {
@@ -4052,6 +4063,7 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
     if (discarding.current) return
     discarding.current = true
     try {
+      await stopPlaying()
       await holdFlushRef.current?.().catch(() => {}) // it goes by position: not after another picture took this one's
       const next = await drop(() => api.discard(session.current_idx))
       if (next.empty) await leave({ save: false })
@@ -4068,6 +4080,7 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
     setStillsUndo(null)
     setStillsRun({ done: 0, total: 0 })
     try {
+      await stopPlaying()
       await flushPending()
       const res = await api.videoStills({ index: session.current_idx, sections, keep_clip: keepClip, clip_timing: clipTiming })
       const last = await readSse(res, (ev) => {
@@ -4140,6 +4153,10 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
           return
         }
         e.preventDefault()
+        if (clipPlayingRef.current) {
+          await stopPlaying() // first see the frame it is for
+          return
+        }
         const img = session.images[session.current_idx]
         await confirmPt(focalFromImage(img, pending))
       } else if (k === ' ') {

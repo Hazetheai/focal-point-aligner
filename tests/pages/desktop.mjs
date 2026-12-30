@@ -133,6 +133,45 @@ export const scenarios = {
     }
     assert.deepEqual(cut, [])
   },
+  // ---- edits around a clip that plays
+  async clip_pause_then_click({ p, open, saved }) {
+    await open('film')
+    await p.mouse(STAGE, [0.5, 0.5])
+    await p.idle()
+    const before = JSON.stringify(byName(await saved('film'), 'c1.mp4').keyframes.map((k) => [k.focal_x, k.focal_y]))
+    await p.go(await p.js('location.href'))
+    await p.has('.set-row')
+    await open('film')
+    // The paused frame's own picture comes late, as with a real clip.
+    await p.js(`(() => { const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete')
+      Object.defineProperty(HTMLImageElement.prototype, 'complete', { get() { return window.__late && this.classList.contains('full') ? false : d.get.call(this) } }) })()`)
+    await p.click('.video-scrubber-row button')
+    await p.until(`!!document.querySelector('.video-scrubber-row [aria-pressed="true"]')`, 'playing')
+    await p.after(300)
+    await p.js('window.__late = true')
+    await p.mouse(STAGE, [0.5, 0.5]) // pauses
+    await p.until(`!document.querySelector('.video-scrubber-row [aria-pressed="true"]')`, 'the pause')
+    await p.mouse(STAGE, [0.6, 0.6])
+    await p.idle()
+    await p.js('window.__late = false')
+    const after = JSON.stringify(byName(await saved('film'), 'c1.mp4').keyframes.map((k) => [k.focal_x, k.focal_y]))
+    assert.equal(after, before, 'a click with no picture there was saved')
+  },
+  async clip_home_while_playing({ p, open, saved }) {
+    await open('film')
+    await p.mouse(STAGE, [0.3, 0.3])
+    await p.idle()
+    await p.click('.video-scrubber-row button')
+    await p.after(400)
+    await p.keys('h')
+    await p.until(`!document.querySelector('.video-scrubber-row [aria-pressed="true"]')`, 'the pause')
+    await p.idle()
+    await p.after(100)
+    await p.keys('Escape')
+    await p.has('.set-row')
+    const kfs = byName(await saved('film'), 'c1.mp4').keyframes
+    assert.ok(kfs.some((k) => Math.abs(k.focal_x - 160) < 2), `Home was lost: ${JSON.stringify(kfs.map((k) => [k.frame, k.focal_x]))}`)
+  },
   // ---- a clip plays at its own speed, in Original and in Preview, and stays where it is paused
   async clip_plays({ p, open, tab, saved }) {
     await p.js(`(() => { const draw = CanvasRenderingContext2D.prototype.drawImage; window.__frames = []

@@ -5615,7 +5615,7 @@ class FocalPointAlignerCore:
             discard_folder = self.input_folder / "discarded"
             discard_folder.mkdir(exist_ok=True)
             dest = discard_folder / current_file.name
-            shutil.move(str(current_file), str(dest))
+            when_free(lambda: shutil.move(str(current_file), str(dest)))   # Windows: a clip just played is let go a moment later
         self.discarded.add(current_file.name)
         entry = self._entry_for(discarded_idx)
         extra = self.foreign_entry.get(current_file.name)   # another tool's keys stay with it
