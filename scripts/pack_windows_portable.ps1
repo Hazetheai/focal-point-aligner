@@ -7,16 +7,20 @@
 #     Start.bat                 (double-click this)
 #     README.txt
 #     aligner_core.py, api/, ...  (Python app)
-#     venv\                     (fresh Windows venv with requirements.txt)
+#     python\                   (this computer's Python, copied, with requirements.txt installed)
+#     Samples\                  (made-up pictures and a clip to try it with)
+#     LICENSE, THIRD_PARTY.md, THIRD_PARTY_LICENSES.txt
 #
 # Usage:
 #   .\scripts\pack_windows_portable.ps1
 #   .\scripts\pack_windows_portable.ps1 -SkipBuild   # reuse existing Tauri release exe
-#   .\scripts\pack_windows_portable.ps1 -SkipVenv    # copy existing .\venv (faster; less relocatable)
+#   .\scripts\pack_windows_portable.ps1 -WithHeic    # also the HEIC reader: its Windows build is GPLv2 (THIRD_PARTY.md)
 #
+# The Python is copied, not a venv: a venv only works on a computer that has Python in the same place.
+# It has to come from python.org (the Store's Python cannot be copied).
 param(
   [switch]$SkipBuild,
-  [switch]$SkipVenv
+  [switch]$WithHeic
 )
 
 $ErrorActionPreference = "Stop"
@@ -37,6 +41,12 @@ $ExeName = "Focal Point Aligner.exe"
 $ExePath = Join-Path $ReleaseDir "focal-point-aligner.exe"   # what cargo calls it (the name in Cargo.toml)
 if (-not (Test-Path $ExePath)) {
   Write-Error "Missing $ExePath - build first with .\scripts\build_windows.ps1"
+}
+
+# A program built without scripts\build_windows.ps1 holds this computer's user name
+$Inside = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($ExePath))
+if ($Inside.Contains($env:USERPROFILE)) {
+  Write-Error "$ExePath holds paths of this computer ($env:USERPROFILE). Build it with .\scripts\build_windows.ps1"
 }
 
 $PortableName = "FocalPointAligner-portable-v$Version"
@@ -82,6 +92,8 @@ $PyFiles = @(
   "cli.py",
   "__init__.py",
   "requirements.txt",
+  "LICENSE",
+  "THIRD_PARTY.md",
   "package.json"   # the version (Check setup, written_by in the files the app writes)
 )
 foreach ($f in $PyFiles) {
@@ -97,32 +109,70 @@ $DocsDest = Join-Path $Dest "docs\user"
 New-Item -ItemType Directory -Force -Path $DocsDest | Out-Null
 Copy-Item -Force (Join-Path $Root "docs\user\*.md") $DocsDest
 
-# Fresh venv inside the portable folder (recommended) OR copy existing
-$DestVenv = Join-Path $Dest "venv"
-$DestPython = Join-Path $DestVenv "Scripts\python.exe"
-
-if ($SkipVenv) {
-  $SrcVenv = Join-Path $Root "venv"
-  if (-not (Test-Path (Join-Path $SrcVenv "Scripts\python.exe"))) {
-    Write-Error "No .\venv to copy. Omit -SkipVenv to create one inside the portable folder."
-  }
-  Write-Host "Copying existing venv (may keep absolute paths in pyvenv.cfg)..."
-  Copy-Item -Recurse -Force $SrcVenv $DestVenv
-} else {
-  Write-Host "Creating portable venv and installing requirements (this can take a few minutes)..."
-  $PyCmd = $null
-  if (Get-Command python -ErrorAction SilentlyContinue) { $PyCmd = "python" }
-  elseif (Get-Command py -ErrorAction SilentlyContinue) { $PyCmd = "py" }
-  if (-not $PyCmd) {
-    Write-Error "Python not on PATH - needed to create the portable venv."
-  }
-  & $PyCmd -m venv $DestVenv
-  & (Join-Path $DestVenv "Scripts\pip.exe") install -U pip
-  & (Join-Path $DestVenv "Scripts\pip.exe") install -r (Join-Path $Dest "requirements.txt")
+# Python itself: copied from the one .\venv was made with, without what the app never uses
+$VenvPython = Join-Path $Root "venv\Scripts\python.exe"
+if (-not (Test-Path $VenvPython)) {
+  Write-Error "No .\venv. Create it first: python -m venv venv, then .\venv\Scripts\pip install -r requirements.txt"
 }
+$Base = & $VenvPython -c "import sys; print(sys.base_prefix)"
+$PyTag = & $VenvPython -c "import sys; print('python%d%d' % sys.version_info[:2])"
+foreach ($need in @("python.exe", "$PyTag.dll", "LICENSE.txt", "Lib\os.py", "DLLs")) {
+  if (-not (Test-Path (Join-Path $Base $need))) {
+    Write-Error "The Python in $Base cannot be copied ($need is missing). Make .\venv with Python from python.org."
+  }
+}
+$DestPy = Join-Path $Dest "python"
+$DestPython = Join-Path $DestPy "python.exe"
+New-Item -ItemType Directory -Force -Path $DestPy | Out-Null
+Write-Host "Copying Python from $Base..."
+foreach ($f in @("python.exe", "python3.dll", "$PyTag.dll", "vcruntime140.dll", "vcruntime140_1.dll", "LICENSE.txt")) {
+  Copy-Item -Force (Join-Path $Base $f) $DestPy
+}
+robocopy (Join-Path $Base "DLLs") (Join-Path $DestPy "DLLs") /E /NFL /NDL /NJH /NJS /NP `
+  /XF "_test*" "_ctypes_test*" "_tkinter*" "tcl*" "tk*" "*.ico" "*.cat" | Out-Null
+if ($LASTEXITCODE -ge 8) { Write-Error "Could not copy Python's DLLs" }
+robocopy (Join-Path $Base "Lib") (Join-Path $DestPy "Lib") /E /NFL /NDL /NJH /NJS /NP `
+  /XD "site-packages" "test" "idlelib" "tkinter" "turtledemo" "ensurepip" "__pycache__" | Out-Null
+if ($LASTEXITCODE -ge 8) { Write-Error "Could not copy Python's Lib" }
+# With this file Python looks nowhere else: not in the registry, PYTHONPATH or the user's own packages.
+Set-Content -Path (Join-Path $DestPy "$PyTag._pth") -Encoding ASCII -Value @("Lib", "DLLs", "Lib\site-packages", "..")
 
-if (-not (Test-Path $DestPython)) {
-  Write-Error "Portable venv python missing at $DestPython"
+Write-Host "Installing requirements (this can take a few minutes)..."
+$Req = Join-Path $Dest "requirements.txt"
+if (-not $WithHeic) {
+  Set-Content -Path $Req -Encoding ASCII -Value (Get-Content $Req | Where-Object { $_ -notmatch "^pillow-heif" })
+}
+$Site = Join-Path $DestPy "Lib\site-packages"
+& $VenvPython -m pip install --disable-pip-version-check --no-warn-conflicts --target $Site -r $Req pip
+if ($LASTEXITCODE -ne 0) { Write-Error "pip could not install the requirements" }
+if (Test-Path (Join-Path $Site "bin")) { Remove-Item -Recurse -Force (Join-Path $Site "bin") }
+& $DestPython -c "import api.app"
+if ($LASTEXITCODE -ne 0) { Write-Error "The copied Python cannot load the app" }
+Get-ChildItem -Path $Dest -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
+
+# Licence texts of what is inside the .exe (Python's packages carry theirs in python\Lib\site-packages)
+& $VenvPython (Join-Path $Root "scripts\license_texts.py") (Join-Path $Dest "THIRD_PARTY_LICENSES.txt")
+if ($LASTEXITCODE -ne 0) { Write-Error "Could not collect the licence texts" }
+
+# Made-up pictures to try it with
+& $VenvPython (Join-Path $Root "scripts\make_help_demo.py") --samples (Join-Path $Dest "Samples\Balloons")
+if ($LASTEXITCODE -ne 0) { Write-Error "Could not make the samples" }
+
+if (-not $WithHeic) {
+  # The version the app was tried with here, and from pypi.org whatever this person's pip settings say
+  $HeicVersion = & $VenvPython -c "from importlib.metadata import version; print(version('pillow-heif'))"
+  if ($LASTEXITCODE -ne 0) { Write-Error "No pillow-heif in .\venv: .\venv\Scripts\pip install -r requirements.txt" }
+  $HeicBat = @"
+@echo off
+cd /d "%~dp0"
+echo This gets the reader for iPhone photos in the HEIC format (pillow-heif) from pypi.org.
+echo.
+"python\python.exe" -m pip --isolated install --disable-pip-version-check --index-url https://pypi.org/simple/ --only-binary :all: "pillow-heif==$HeicVersion"
+echo.
+echo Close this window, then close Focal Point Aligner and open it again.
+if not "%1"=="nopause" pause
+"@
+  Set-Content -Path (Join-Path $Dest "Add HEIC photos.bat") -Value $HeicBat -Encoding ASCII
 }
 
 # Double-click launcher (sets working directory so discovery finds aligner_core.py + venv)
@@ -133,25 +183,39 @@ start "" "%~dp0$ExeName"
 "@
 Set-Content -Path (Join-Path $Dest "Start.bat") -Value $StartBat -Encoding ASCII
 
+$HeicNote = if ($WithHeic) { "" } else { @"
+
+iPhone photos in the HEIC format
+  Double-click "Add HEIC photos.bat" once (needs the internet), then open the app again.
+  The reader isn't in this folder because it has another licence (see THIRD_PARTY.md).
+
+"@ }
 $Readme = @"
-Focal Point Aligner - portable Windows build v$Version
-=====================================================
+Focal Point Aligner $Version for Windows (beta)
+================================================
 
-1. Unzip this folder anywhere (keep the folder together; do not move only the .exe).
-2. Double-click Start.bat  (or "Focal Point Aligner.exe").
-3. First launch may show SmartScreen ("Windows protected your PC"):
-   More info -> Run anyway. No code-signing certificate is required.
-4. Video scrub / export needs ffmpeg on your PATH
-   (https://ffmpeg.org/download.html or winget install ffmpeg).
+1. Unzip the whole folder to a place of your own, such as Documents. Not "Program Files": the app
+   writes its settings into this folder.
+2. Double-click Start.bat (or "Focal Point Aligner.exe").
+3. Windows may say "Windows protected your PC", because the app isn't signed:
+   More info -> Run anyway.
+4. Choose an empty folder as working directory, press Add folders and choose Samples\Balloons.
+   Click the balloon in each picture, then Export.
 
-This package includes the desktop UI, the Python API, and a local venv.
-You do NOT need to clone the git repo or run npm.
+You don't need Python or anything else to start.
 
-Optional: install ffmpeg, then reopen the app.
+Clips need ffmpeg (free, not in this folder)
+  Open Terminal, type   winget install Gyan.FFmpeg   and press Enter. Then open the app again.
+  Without winget: https://ffmpeg.org/download.html (a full build, its bin folder in the PATH).
+$HeicNote
+If something doesn't work
+  Help -> Something not working? -> Check setup says what is missing.
+  An empty window: install Microsoft's WebView2 Runtime (https://aka.ms/webview2).
+  Depth sorting needs Microsoft's Visual C++ runtime (https://aka.ms/vs/17/release/vc_redist.x64.exe).
+  Depth and Faces sorting download their models on first use.
 
-Troubleshooting
-- If the window opens but nothing loads, check that venv\Scripts\python.exe exists.
-- Depth / Faces AutoArrange may download models into .fpa_models\ on first use.
+This is a beta. It comes as it is, with no promise of support.
+Licence: MIT (LICENSE). Parts made by others: THIRD_PARTY.md.
 "@
 Set-Content -Path (Join-Path $Dest "README.txt") -Value $Readme -Encoding UTF8
 
@@ -160,7 +224,8 @@ if (Test-Path $ZipPath) {
   Remove-Item -Force $ZipPath
 }
 Write-Host "Zipping -> $ZipPath"
-Compress-Archive -Path $Dest -DestinationPath $ZipPath -CompressionLevel Optimal
+& $VenvPython -c "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', sys.argv[2], sys.argv[3])" (Join-Path $OutRoot $PortableName) $OutRoot $PortableName
+if ($LASTEXITCODE -ne 0) { Write-Error "Could not make the zip" }
 
 $LatestDir = Join-Path $OutRoot "latest-portable"
 if (Test-Path $LatestDir) {
@@ -172,4 +237,4 @@ Copy-Item -Force $ZipPath (Join-Path $LatestDir "$PortableName.zip")
 Write-Host ""
 Write-Host "Portable folder: $Dest"
 Write-Host "Zip to share:    $ZipPath"
-Write-Host "Give your collaborator the zip. They unzip and run Start.bat."
+Write-Host "Whoever gets the zip unzips it and runs Start.bat. No Python, Node or Rust needed."

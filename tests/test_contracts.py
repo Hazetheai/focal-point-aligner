@@ -48,7 +48,9 @@ OTHER_TOP = ("arrangements", "arrangement_reversed", "arrangement_methods", "arr
 
 
 def sample(cid, name) -> Path:
-    return Path(CC.SAMPLES) / cid / name
+    """``name`` may hold a * : td-interop's own copy names some samples after other media."""
+    folder = Path(CC.SAMPLES) / cid
+    return next(iter(sorted(folder.glob(name)))) if "*" in name else folder / name
 
 
 def load(p):
@@ -119,7 +121,7 @@ def test_focal_points_export_and_tags_are_valid(tmp_path):
     core.write_export_record(out, "landscape", {i: "%04d%s" % (i, ".mp4" if core.is_video(i) else ".jpg")
                                                 for i in range(len(core.image_files))})
     assert CC.validate("fpa.export", str(out / "fpa_export.json"), strict=True) == []
-    montage_tags.edit_tags(d, ["a.jpg", "walk.mp4"], add=["poly tunnels", "dawn"])
+    montage_tags.edit_tags(d, ["a.jpg", "walk.mp4"], add=["garden walk", "dawn"])
     assert CC.validate("montage.sidecar", str(d / "montage.json"), strict=True) == []
 
 
@@ -164,7 +166,7 @@ def test_tags_do_not_write_over_an_unknown_sidecar_version(tmp_path):
     data["_meta"]["version"] = 1
     (tmp_path / "montage.json").write_text(json.dumps(data))
     try:
-        montage_tags.edit_tags(tmp_path, ["tunnel_dawn.jpg"], add=["new"])
+        montage_tags.edit_tags(tmp_path, ["garden_dawn.jpg"], add=["new"])
     except montage_tags.SidecarError:
         pass
     assert json.loads((tmp_path / "montage.json").read_text()) == data
@@ -195,12 +197,12 @@ def test_reads_every_sidecar(tmp_path, name):
 def test_leaves_depthseg_data_files_out(tmp_path):
     td = tmp_path / "touchdesigner"
     td.mkdir()
-    shutil.copy(sample("depthseg.manifest", "video_poly_tunnels_3.depthseg_manifest.json"), tmp_path / "depthseg_manifest.json")
+    shutil.copy(sample("depthseg.manifest", "video_*.depthseg_manifest.json"), tmp_path / "depthseg_manifest.json")
     is_data = data_file_filter(td)
     assert is_data("distance.mp4") and not is_data("video.mp4") and not is_data("depth.mp4")
     masks = tmp_path / "photos_set" / "touchdesigner" / "masks"
     masks.mkdir(parents=True)
-    shutil.copy(sample("depthseg.manifest", "photo_set_lubecker.depthseg_manifest.json"),
+    shutil.copy(sample("depthseg.manifest", "photo_set_*.depthseg_manifest.json"),
                 tmp_path / "photos_set" / "depthseg_manifest.json")
     assert not data_file_filter(masks)("mask_000001.png")          # a matte is media to the Aligner
 
@@ -208,4 +210,4 @@ def test_leaves_depthseg_data_files_out(tmp_path):
 def test_export_paths_resolve(tmp_path):
     rec = load(sample("fpa.export", "aligner.fpa_export.json"))
     assert str(provenance.resolve_stored(rec, "focal_points", tmp_path)).endswith("focal_points.json")
-    assert str(provenance.resolve_stored(rec["files"][0], "source_path", tmp_path)).endswith("tunnel_dawn.jpg")
+    assert str(provenance.resolve_stored(rec["files"][0], "source_path", tmp_path)).endswith("_dawn.jpg")

@@ -4,9 +4,9 @@
  "version": "0.2.2",
  "machine": "mac",
  "release": [
-  "dropbox://_software/touchdesigner/components/Animations/Animator.tox"
+  "dropbox://tools/Animations/Animator.tox"
  ],
- "docs": "https://app.notion.com/p/2c370fd91edd80ab9b2ef4dc2d373da0",
+ "docs": "https://example.com/docs",
  "produces": {
   "animator.clips": "1"
  },

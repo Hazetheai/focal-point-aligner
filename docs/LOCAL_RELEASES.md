@@ -68,14 +68,14 @@ checkout + `.\venv`, or `FPA_ROOT` / `FPA_PYTHON`.
 
 ### Portable zip for a collaborator (recommended for sharing)
 
-No signing license. Includes exe + Python modules + a local `venv`:
+No signing license. Includes the exe, the Python modules and Python itself:
 
 ```powershell
 .\scripts\pack_windows_portable.ps1
 ```
 
 Send `releases\FocalPointAligner-portable-vX.Y.Z.zip`. Recipient unzips and runs
-**Start.bat**. They do not need git or npm. Video still needs ffmpeg on PATH.
+**Start.bat**. They need no git, npm, Python or Rust. Clips still need ffmpeg.
 
 ## Later (optional)
 

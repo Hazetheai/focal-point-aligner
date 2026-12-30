@@ -5,16 +5,16 @@
  "written_at": "2026-12-11T12:07:11+01:00",
  "job": {
   "id": "j20261102-214719-0aebbb",
-  "name": "lubecker_str_studio \u00b7 photos test 7",
-  "collection": "Lubecker Str studio",
+  "name": "white_room \u00b7 photos test 7",
+  "collection": "White room",
   "tags": [
    "photos-test"
   ],
   "app_version": "0.9.4",
-  "collection_folder": "lubecker_str_studio"
+  "collection_folder": "white_room"
  },
  "source": {
-  "file": "lubecker_str_studio",
+  "file": "white_room",
   "path": null,
   "projection": "equirect",
   "fps": 1.0,

@@ -8,12 +8,12 @@
  },
  "current_idx": 3,
  "order": [
-  "tunnel_dawn.jpg",
-  "tunnel_mist.jpg",
+  "garden_dawn.jpg",
+  "garden_mist.jpg",
   "tunnel_wide.jpg",
   "walk.mp4"
  ],
- "tunnel_dawn.jpg": {
+ "garden_dawn.jpg": {
   "timestamp": "2026-12-11T13:49:19.091754",
   "focal_x": 1210.5,
   "focal_y": 488.0,
@@ -25,7 +25,7 @@
   "flip_v": false,
   "hold_frames": 48
  },
- "tunnel_mist.jpg": {
+ "garden_mist.jpg": {
   "timestamp": "2026-12-11T13:49:19.091834",
   "focal_x": 540.0,
   "focal_y": 600.0,
@@ -84,8 +84,8 @@
  ],
  "arrangements": {
   "original": [
-   "tunnel_dawn.jpg",
-   "tunnel_mist.jpg",
+   "garden_dawn.jpg",
+   "garden_mist.jpg",
    "tunnel_wide.jpg",
    "walk.mp4"
   ]

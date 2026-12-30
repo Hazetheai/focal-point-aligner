@@ -23,7 +23,7 @@ import montage_link
 import phone_import
 import provenance
 import tags as montage_tags
-from aligner_core import DEFAULT_MAX_ZOOM, FocalPointAlignerCore, StillsError
+from aligner_core import DEFAULT_MAX_ZOOM, FocalPointAlignerCore, StillsError, ffmpeg_help, missing_video_tools
 from batch import (
     BatchManager,
     fix_media_extensions,
@@ -40,6 +40,8 @@ from api import win_dialogs
 ROOT = Path(__file__).resolve().parent.parent
 # FPA_PREFS points a second copy (tests, previews) at its own prefs file.
 PREFS_PATH = Path(os.environ["FPA_PREFS"]) if os.environ.get("FPA_PREFS") else ROOT / "config.json"
+
+HEIC_BAT = "Add HEIC photos.bat"     # in the portable Windows folder, which comes without the HEIC reader
 
 _session: Optional[FocalPointAlignerCore] = None
 _batch: Optional[BatchManager] = None
@@ -464,6 +466,8 @@ def health():
         "pid": os.getpid(),
         "root": str(ROOT.resolve()),
         "parent": int(parent) if parent.isdigit() else None,
+        # Clips need ffmpeg, which does not come with the app: the start screen says when it is missing.
+        "missing_video_tools": missing_video_tools(),
     }
 
 
@@ -507,12 +511,12 @@ def diagnostics():
     add("heic", "iPhone photos (HEIC)", "ok" if heic else "warn",
         "Converted to JPEG when added from the phone" if heic
         else "Not available. HEIC photos are left out of Add from phone; JPEG photos and clips still work.",
-        "" if heic else f"Install the app's Python packages: {sys.executable} -m pip install -r requirements.txt")
+        "" if heic else "Close the app and run \"Add HEIC photos.bat\" in its folder." if (ROOT / HEIC_BAT).is_file()
+        else f"Install the app's Python packages: {sys.executable} -m pip install -r requirements.txt")
 
     ffmpeg = shutil.which("ffmpeg")
     ffprobe = shutil.which("ffprobe")
-    install_ffmpeg = ("Install ffmpeg (Mac: brew install ffmpeg; Windows: install ffmpeg and add it to PATH), "
-                      "then restart the app.")
+    install_ffmpeg = ffmpeg_help()
     if not ffmpeg:
         add("ffmpeg", "Video tools (ffmpeg)", "error",
             "Not found. Videos cannot be shown accurately or exported.", install_ffmpeg)
@@ -531,11 +535,11 @@ def diagnostics():
         if encoders:
             add("libx264", "MP4 video export (H.264)", "ok" if " libx264 " in encoders else "error",
                 "Available" if " libx264 " in encoders else "This ffmpeg cannot write H.264 MP4.",
-                "" if " libx264 " in encoders else "Install a full ffmpeg build (Mac: brew install ffmpeg).")
+                "" if " libx264 " in encoders else f"Install a full ffmpeg build. {install_ffmpeg}")
             has_hap = " hap " in encoders
             add("hap", "Transparent video export (HAP Alpha)", "ok" if has_hap else "warn",
                 "Available" if has_hap else "This ffmpeg cannot write HAP, so Place videos will not export.",
-                "" if has_hap else "Install an ffmpeg build with the HAP encoder (Mac: brew install ffmpeg).")
+                "" if has_hap else f"Install an ffmpeg build with the HAP encoder. {install_ffmpeg}")
     if not ffprobe:
         add("ffprobe", "Video frame index (ffprobe)", "warn" if ffmpeg else "error",
             "Not found. Frames of phone videos may be off by a few.", install_ffmpeg)
@@ -1693,6 +1697,7 @@ def workdir_import_archive(body: WorkdirArchiveBody):
         "added": [name],
         "name": name,
         "media": report.get("media", 0),
+        "runs": report.get("runs", 0),
         "skipped": report.get("skipped", []),
         "focal_points": report.get("focal_points", False),
         "tags": report.get("tags", False),

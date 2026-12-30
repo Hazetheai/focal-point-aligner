@@ -33,6 +33,10 @@ if (Test-Path $DocsDst) { Remove-Item -Recurse -Force $DocsDst }
 New-Item -ItemType Directory -Force -Path (Split-Path $DocsDst) | Out-Null
 Copy-Item -Recurse -Force $DocsSrc $DocsDst
 
+# Rust writes where its parts lay on this computer into the program: leave the user name out
+$CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+$env:CARGO_ENCODED_RUSTFLAGS = @("--remap-path-prefix=$CargoHome=cargo", "--remap-path-prefix=$Root=app") -join [char]0x1f
+
 npm run build
 
 $NsisDir = Join-Path $Root "src-tauri\target\release\bundle\nsis"

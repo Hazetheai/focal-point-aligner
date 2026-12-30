@@ -4,7 +4,7 @@
  "written_by": "DepthSeg Studio 0.12.1",
  "interp": "linear()",
  "source": {
-  "clip": "Poly_Tunnels_3",
+  "clip": "Garden_Walk_3",
   "duration_s": 38.63333333333333
  },
  "expose": {
@@ -291,5 +291,5 @@
   }
  ],
  "written_at": "2026-12-11T12:23:41+01:00",
- "prefix": "Poly_Tunnels_3_"
+ "prefix": "Garden_Walk_3_"
 }

@@ -6,16 +6,16 @@
   "written_by": "Focal Point Aligner 0.6.2"
  },
  "assets": {
-  "tunnel_dawn.jpg": {
+  "garden_dawn.jpg": {
    "tags": [
     "dawn",
-    "poly_tunnels"
+    "garden_walk"
    ]
   },
   "walk.mp4": {
    "tags": [
     "dawn",
-    "poly_tunnels"
+    "garden_walk"
    ]
   }
  },

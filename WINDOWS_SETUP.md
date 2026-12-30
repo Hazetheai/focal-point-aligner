@@ -1,6 +1,6 @@
 # Windows / cross-platform setup
 
-Use **native Windows PowerShell** (not WSL) for both `npm run dev` and the Tauri NSIS / portable builds. Full details: **[README.md](README.md)**.
+Use **native Windows PowerShell** (not WSL) for both `npm run dev` and the Tauri NSIS / portable builds. Full details: **[docs/DEVELOPING.md](docs/DEVELOPING.md)**.
 
 ## Quick start (dev UI)
 
@@ -19,12 +19,12 @@ Also need **Rust**, **MSVC Build Tools** (C++ workload), and **WebView2** (usual
 
 ## Standalone zip for a collaborator
 
-No signing license required. The pack includes the exe + Python sources + a local `venv`, so they do **not** need git/npm.
+No signing license required. The pack includes the exe, the Python sources and Python itself, so they need no git, npm, Python or Rust.
 
 ```powershell
 .\scripts\pack_windows_portable.ps1
 ```
 
-Send them `releases\FocalPointAligner-portable-v*.zip`. They unzip → **Start.bat**. SmartScreen: More info → Run anyway. Optional: `winget install ffmpeg` for video.
+Send them `releases\FocalPointAligner-portable-v*.zip`. They unzip → **Start.bat**. SmartScreen: More info → Run anyway. For video: `winget install Gyan.FFmpeg`.
 
 End-user Help: [`docs/user/`](docs/user/).

@@ -1,209 +1,53 @@
 # Focal Point Aligner
 
-Align a folder of photos (and videos) around a focal point, then export them to a shared frame size.
+**Beta.** Line up a folder of photos and video clips around the spot that matters in each one, then export them all at the same size.
 
-The GUI is a **React + FastAPI** app with light/dark theme. An unsigned **Tauri** desktop shell (macOS `.app` / Windows NSIS) embeds the web UI and starts the Python API from this project’s `./venv`.
+You click one point per picture: a face, a window, the horizon. The app crops and scales every picture so that point lands in the same place. Good for image sequences, slideshows, projections and anything where pictures follow each other quickly.
 
-End-user docs ship with the app (**Help** menu / in-app Help button). Source: [`docs/user/`](docs/user/).
+![The Arrange screen: thirteen pictures of a balloon, the balloon in the middle of each](docs/user/img/arrange.webp)
 
-## Prerequisites
+## What it does
 
-| | Dev (`npm run dev`) | Desktop build |
-|-|---------------------|---------------|
-| Node.js 20.19+ or 22.12+ | yes | yes |
-| Python 3.10+ | yes | yes |
-| Rust / Cargo | — | yes |
-| ffmpeg on `PATH` | for video | for video |
-| macOS | Xcode CLT recommended | same |
-| Windows | — | MSVC Build Tools + WebView2 |
+- **Focal points** on photos, and on clips with keyframes that follow a movement.
+- **Fill** the frame, or **Place** the whole picture anywhere on a clear background.
+- **Arrange** by hand, or sorted by colour, depth, likeness or faces.
+- **Export** numbered JPEG, PNG, MP4 or HAP files. Your originals stay as they are, unless you switch on *Work in place*.
+- **On an iPhone** too: [hazetheai.github.io/focal-point-aligner](https://hazetheai.github.io/focal-point-aligner/). It works offline. Nothing is uploaded: your pictures stay on the phone until you send the set to your computer.
 
-Video: `brew install ffmpeg` (macOS) or install ffmpeg and add it to PATH (Windows).
+## Get it
 
-## Run (development)
+**Windows 10 or 11**
+1. Download `FocalPointAligner-portable-v….zip` from [Releases](https://github.com/Hazetheai/focal-point-aligner/releases). If there is none yet, build the app ([how](docs/DEVELOPING.md)).
+2. Unzip the whole folder to a place of your own, such as Documents, and double-click **Start.bat**. You don't need Python or anything else.
+3. If Windows says *Windows protected your PC*, choose **More info**, then **Run anyway**. The app isn't signed.
 
-From the repo root (macOS, Linux, or Windows):
+**Mac**
+There is no ready download yet. You can build the app yourself: [docs/DEVELOPING.md](docs/DEVELOPING.md).
 
-```bash
-npm run dev
-```
+**For clips** you also need [ffmpeg](https://ffmpeg.org/download.html), which is free and doesn't come with the app. Photos work without it.
+- Windows: type `winget install Gyan.FFmpeg` in Terminal.
+- Mac: type `brew install ffmpeg` in Terminal, with [Homebrew](https://brew.sh).
 
-Creates `./venv` if needed, installs deps, starts the API on **8765**, Vite on **5173**, and opens the browser. Stop with Ctrl+C.
+Then open the app again. While ffmpeg is missing, the start screen says so.
 
-`npm run dev` is cross-platform: Unix uses `scripts/dev.sh`, **native Windows PowerShell** uses `scripts/dev.ps1` (no WSL required).
+## First steps
 
-**Windows (PowerShell)** — after installing Node 22.12+ and Python 3.10+ with “Add to PATH”:
+1. Choose an empty folder as **working directory**. Everything you make goes there.
+2. **Add folders**. In the Windows download, `Samples\Balloons` has made-up pictures to try.
+3. Open the set. Click the focal point in each picture and press **Enter** for the next one.
+4. Look at **Preview**, put the pictures in order in **Arrange**, and press **E** to export.
 
-```powershell
-cd focal-point-aligner
-npm install
-npm --prefix web install
-npm run dev
-# or: .\scripts\dev.ps1
-```
+**Help** in the app explains every screen, and **Take the tour** walks you through it. The same pages are in [docs/user](docs/user/README.md).
 
-## Desktop app (unsigned Tauri)
+## Good to know
 
-The desktop shell still needs **this checkout + `./venv`**. Set `FPA_ROOT` (and optionally `FPA_PYTHON`) if you move the app away from the repo. Use the open helpers below — they set `FPA_ROOT` for you.
+- This is a beta (0.x). Keep copies of pictures you can't replace, above all before you use *Work in place*.
+- Depth and faces sorting download a small model the first time. After that they work offline.
+- There is no promise of support. You can write an [issue](https://github.com/Hazetheai/focal-point-aligner/issues); it may take a while, or stay unanswered.
+- What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
-### macOS
+## Licence
 
-```bash
-./build_macos.sh          # or: npm run build
-./scripts/open-app.sh     # sets FPA_ROOT and opens the .app
-```
+[MIT](LICENSE), © 2026 Auratyk. You may use and change it, also in paid work, if you keep the licence text with it. Parts made by others have their own licences: [THIRD_PARTY.md](THIRD_PARTY.md).
 
-Output: `src-tauri/target/release/bundle/macos/Focal Point Aligner.app`
-
-- **Unsigned:** if macOS blocks the first launch, allow it in System Settings → **Privacy & Security** → **Open Anyway** (Gatekeeper).
-- Dev window without a full release build: `npm run desktop`.
-
-### Windows
-
-```powershell
-.\scripts\build_windows.ps1
-.\scripts\open-app.ps1
-```
-
-Output: NSIS installer under `src-tauri\target\release\bundle\nsis\`.
-
-- **Unsigned:** SmartScreen may warn on first run.
-- Requires [MSVC Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/), WebView2 (usually preinstalled on Windows 10/11), and Rust.
-- Stage NSIS into `releases\`: `.\scripts\release.ps1`
-- Desktop / Start-menu shortcuts that launch this checkout: `.\scripts\create-shortcuts.ps1` (re-run after moving the repo).
-- Same features as on the Mac: **Add folders** uses Explorer's folder picker (several folders at once), *Work in place* sends originals to the **Recycle Bin**, Dropbox *online-only* files are detected, and Montage is found in `~/Dev/montage` or `C:\Dev\montage`. JSON files are read and written as UTF-8, so names like `Café.jpg` match between the Mac, the PC and the phone.
-
-#### Share a standalone zip (no git / npm for the recipient)
-
-For handing the app to someone on Windows (no paid signing cert needed — SmartScreen may still warn once):
-
-```powershell
-.\scripts\pack_windows_portable.ps1
-```
-
-Creates `releases\FocalPointAligner-portable-vX.Y.Z\` and a matching `.zip` that includes:
-
-- the Tauri `.exe`
-- the Python API + core modules
-- a Windows `venv` with dependencies
-
-They unzip, double-click **Start.bat**, and run. Video still needs **ffmpeg** on their PATH. Build this pack **on Windows** (native PowerShell), not under WSL.
-
-There is no PyQt / PyInstaller app path anymore.
-
-## How it works
-
-1. **Sets** (start screen) — choose a **working directory**; it holds every export and all focal data (`<workdir>/.fpa/sets/<set>/`), and **originals are never changed** (unless you switch the working directory to **Work in place**, below). **Add folders** from anywhere (multi-select, "Subfolders as sets", drag-drop in the desktop app), **Add from URLs** (downloads into the working directory), **Tools** (Merge sets, Fix extensions). Open a set, or **Work through** the unfinished ones.
-2. **Original** — click/drag the focal point; wheel resizes the crop; **Enter** saves+advances; **X** / **Shift+middle-click** discards; **D** duplicates; **T** tags (Montage `montage.json`). Videos: timeline with work / in / out; **Shift+click** adds a keyframe; click a marker for its ease; **Del** clears all keyframes.
-3. **Preview** — the exported result: pan/zoom fine-tune; Flip X / Flip Y; overlay the previous/next picture; Compare (**C**) + Commit (**Enter**). Videos: **Play** / **Space**, Keyframes popover.
-4. **Arrange** — Original/Aligned thumbnails; Reverse; slots **0–6**; AutoArrange Color / Depth / Lead / Faces; drag to reorder; restore discarded pictures.
-5. **Framing** per picture (set default too; **F** toggles): **Fill** covers the frame (JPEG / MP4); **Place** keeps the whole picture anywhere on a transparent canvas, with Fit / Fill size / 1:1 / Center, snapping and **Trim** (**K**) (PNG / HAP Alpha `.mov`).
-6. **E** / Export writes `{idx:04d}.jpg|png|mp4|mov` into `<workdir>/<set>_aligned` in Arrange order (ffmpeg for video); pictures without a focal point are left out. With **Work in place** it replaces the files in the set's own folder instead, renamed `0000_name.ext` in order (see below); the export window can switch for one export. **Esc** / Done returns to the sets (or the next set when working through).
-
-**Help** (header button / Help menu): plain-language guide with annotated screenshots, **Check setup** (`GET /diagnostics`) on the troubleshooting page, help levels (High explains every button on hover, Medium = normal tooltips, Low = name only after a pause) and an on-screen tour of each screen.
-
-Supported stills: `.jpg` `.jpeg` `.png` `.bmp` `.webp` `.tiff`. Videos: `.mp4` `.mov` `.m4v` `.webm` `.hap`.
-
-## Keyboard
-
-| Key | Action |
-|-----|--------|
-| Enter | Original: save+next · Preview: commit draft |
-| Space | Original: skip · Preview video: play/pause |
-| ← → | Navigate (Preview can Wrap) |
-| X / Shift+middle click | Discard |
-| D | Duplicate (Original) |
-| T | Tag input (Original) / Tags popover (Arrange) |
-| F | Fill ↔ Place (Original, Preview) |
-| K | Trim tool (Original, Place) |
-| Del | Clear focal (images) / clear all keyframes (videos) |
-| H / G / I | Home / Grid / Mask |
-| C | Compare (Preview) |
-| `<` `>` | Overlay neighbor (Preview) |
-| 0–6 | Arrange slots |
-| P / O / A | Preview / Orient / Arrange |
-| R / E / Esc | Reset / Export / Opener |
-
-Hotkeys are tab-scoped. Discard / Del / Reset are marked as destructive in the hotkey bar.
-
-## Working directory, downloads, tools
-
-- **Working directory** — sets are its media subfolders plus folders added from elsewhere (`fpa_project.json`); state in `.fpa/sets/<set>/`, exports in `<set>_aligned/`. A set is done when its `_aligned` folder holds a whole export.
-- **Separate copies / Work in place** — a switch per working directory (`fpa_project.json` `mode`). *Work in place* is for tidying an archive: export replaces each set's media in its own folder with the aligned version, renamed `{i:04d}_{original name}` in Arrange order (items without a focal keep their pixels and are only renamed); replaced originals and discarded files go to the Trash (`send2trash`). Renders are staged in `.fpa_in_place/` first, tags follow the new names, a re-export renumbers instead of stacking prefixes. In place, **Fix extensions** covers every set.
-- **Add from URLs** downloads pasted URLs, a `.txt` list, or a folder of lists into the working directory as new sets. List file names follow a pattern (default `image_urls--{name}` → set `name`); the folder template takes `{name}`, `{n}`, `{nn}`, `{stem}`. Saved file types come from the file contents.
-- **Merge sets** copies sets into one new set (nothing deleted). **Fix extensions** renames mismatched files in sets inside the working directory and keeps their focal points and tags.
-- The legacy `/batch*` API and the CLI still work on plain folders.
-
-## CLI
-
-```bash
-./focalpoint init --input /path/to/images --output /path/to/output
-# or: ./venv/bin/python cli.py …
-```
-
-Windows: `venv\Scripts\python cli.py init --input C:\path\to\images --output C:\path\to\output`
-
-## Tests
-
-```bash
-./venv/bin/python -m pytest tests/ -v
-```
-
-## Layout
-
-| Path | Role |
-|------|------|
-| `scripts/dev.sh` | Dev launcher (`npm run dev`) |
-| `scripts/open-app.sh` | Open latest local macOS release `.app` with `FPA_ROOT` |
-| `scripts/open-app.ps1` | Open latest Windows release exe with `FPA_ROOT` |
-| `scripts/release.sh` | Local unsigned macOS release into `releases/` |
-| `scripts/release.ps1` | Local unsigned Windows NSIS copy into `releases/` |
-| `build_macos.sh` | Unsigned Tauri macOS build |
-| `scripts/build_windows.ps1` | Unsigned Tauri Windows NSIS build |
-| `docs/user/` | End-user Help guides + screenshots in `img/` (bundled with the app) |
-| `scripts/make_help_demo.py` / `scripts/capture_help_screens.mjs` | Demo working directory + Help screenshots |
-| `api/app.py` | FastAPI |
-| `web/` | React UI |
-| `web/src/Help.jsx` | In-app Help viewer (Guide / Developer, Check setup) |
-| `web/src/HelpTips.jsx` / `web/src/Tour.jsx` | Help-level tooltips / on-screen tour |
-| `web/src/Opener.jsx` / `web/src/Aligner.jsx` | Sets screen / Original · Preview · Arrange |
-| `web/src/theme.js` | Light / dark / system theme preference |
-| `aligner_core.py` | Crop / state / export / video keyframes |
-| `arrange_auto.py` | AutoArrange |
-| `import_download.py` | URL download + list naming patterns |
-| `batch.py` | Batch / merge / move |
-| `project.py` | Working directory and sets |
-| `tags.py` | Montage tags (`montage.json`) |
-| `provenance.py` | `written_by` / `written_at`, relative + `dropbox://` paths, the tools' registry in Check setup |
-| `focal_merge.py` | Merge a `focal_points.json` another program changed (DepthSeg, a second window) |
-| `file_versions.py` | Format versions of shared files: a newer minor is kept, another major version is read but never written over (the set shows **Read-only**) |
-| `interop_registry.py` | Vendored copy of the shared tools' registry (`Dropbox/_software/interop`; keep unchanged) |
-| `cli.py` | CLI |
-| `src-tauri/` | Tauri 2 shell (macOS + Windows) |
-
-## Local desktop releases
-
-Unsigned builds stay on this machine (no GitHub/Apple/Microsoft publish):
-
-**macOS**
-
-```bash
-./scripts/install-git-hooks.sh   # once
-git checkout release && git merge main   # builds into releases/
-# or: ./scripts/release.sh --bump patch
-./scripts/open-app.sh
-```
-
-**Windows**
-
-```powershell
-.\scripts\release.ps1
-.\scripts\open-app.ps1
-```
-
-Details: [`docs/LOCAL_RELEASES.md`](docs/LOCAL_RELEASES.md).
-
-Agent notes: [`AGENTS.md`](AGENTS.md). Legacy Windows notes redirected from [`WINDOWS_SETUP.md`](WINDOWS_SETUP.md).
-
-## License
-
-Internal use — Ceangailte Software
+Building or changing the app: [docs/DEVELOPING.md](docs/DEVELOPING.md).

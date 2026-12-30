@@ -4,7 +4,7 @@
  "written_at": "2026-12-11T11:42:03+01:00",
  "tags": [
   "depthseg",
-  "poly_tunnels"
+  "garden_walk"
  ],
  "skip": [
   "vel_*.exr"
@@ -13,7 +13,7 @@
  "_depthseg": {
   "tags": [
    "depthseg",
-   "poly_tunnels"
+   "garden_walk"
   ],
   "skip": [
    "vel_*.exr"
