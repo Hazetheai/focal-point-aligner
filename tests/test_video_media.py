@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -533,3 +534,45 @@ def test_check_setup_finds_ffmpeg_with_finders_path(tmp_path):
     checks, found = out.stdout.splitlines()
     assert found == "True" and {k: json.loads(checks)[k] for k in ("ffmpeg", "ffprobe", "libx264")} == dict.fromkeys(
         ("ffmpeg", "ffprobe", "libx264"), "ok")
+
+
+def test_clip_pictures_of_older_versions_are_not_shown_again(mixed_folder, tmp_path):
+    """0.8.2 left frames, thumbnails and previews of clips that are slightly too dark in the set's cache."""
+    def make():
+        return FocalPointAlignerCore({"input_folder": str(mixed_folder), "output_folder": str(tmp_path / "out"),
+                                      "target_width": 64, "target_height": 48})
+
+    core = make()
+    clip = next(i for i in range(core.total_images) if core.is_video(i))
+    name, work = core._cache_name(core.image_files[clip]), core.work_frame_for(clip)
+    old = [core.cache_root / "frames" / f"{name}_d{n}.jpg" for n in range(3)]
+    old += [core.thumb_folder / f"{name}_vd{work}.jpg"]
+    old_preview = core.preview_cache_folder / f"{name}_landscape_0123456789ab.jpg"
+    photo_thumb = Path(core.ensure_thumbnail(next(i for i in range(core.total_images) if not core.is_video(i))))
+    for path in [*old, old_preview]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"dark")
+    core = make()
+    assert not [p.name for p in old if p.exists()]
+    assert photo_thumb.is_file()
+    shown = [Path(core.ensure_frame_jpeg(clip, 1)), Path(core.ensure_thumbnail(clip))]
+    assert core.ensure_preview(clip)
+    shown.append(core.preview_path(core.image_files[clip]))
+    assert all(cv2.imread(str(p)) is not None for p in shown)
+    assert not old_preview.exists()
+    make()
+    assert all(p.is_file() for p in shown), "the new ones are kept"
+
+
+def test_the_names_of_clip_pictures_changed_with_their_colours(mixed_folder, tmp_path):
+    """The names 0.8.2 gave them, worked out as it did: none may be used for the new colours."""
+    core = FocalPointAlignerCore({"input_folder": str(mixed_folder), "output_folder": str(tmp_path / "out"),
+                                  "target_width": 64, "target_height": 48})
+    clip = next(i for i in range(core.total_images) if core.is_video(i))
+    path, frame = core.image_files[clip], core.work_frame_for(clip)
+    made_from = [64, 48, None, core.crop_scales.get(clip, aligner_core.DEFAULT_CROP_SCALE), False, False,
+                 core.framing_for(clip), frame, core.place_at(clip, frame)]
+    key = hashlib.sha256(json.dumps(made_from, default=str).encode("utf-8")).hexdigest()[:12]
+    assert core.preview_path(path).name != f"{core._cache_name(path)}_landscape_{key}.jpg"
+    assert core.frame_cache_path(path, 3).name != f"{core._cache_name(path)}_d3.jpg"
+    assert core.thumb_path(path).name != f"{core._cache_name(path)}_vd{frame}.jpg"

@@ -1626,6 +1626,7 @@ class FocalPointAlignerCore:
         # Legacy sibling preview folders (kept as aliases; new writes go to cache).
         self.preview_landscape_folder = self.preview_cache_folder
         self.preview_portrait_folder = self.preview_cache_folder
+        self._drop_dark_clip_pictures()
         
         self.json_path = self.state_folder / "focal_points.json"
         legacy_json = self.output_folder / "focal_points.json"
@@ -1814,8 +1815,23 @@ class FocalPointAlignerCore:
 
     def frame_cache_path(self, img_file, frame_idx) -> Path:
         frames_dir = self.cache_root / "frames"
-        # `_d` = decode-index frame numbering (older caches used OpenCV's seek guess).
-        return frames_dir / f"{self._cache_name(img_file)}_d{int(frame_idx)}.jpg"
+        # `_e` = exact colours; up to 0.8.2 `_d`, slightly too dark (see `_drop_dark_clip_pictures`).
+        return frames_dir / f"{self._cache_name(img_file)}_e{int(frame_idx)}.jpg"
+
+    def _drop_dark_clip_pictures(self):
+        """Delete the clip frames and thumbnails that versions up to 0.8.2 left in the cache: they are
+        too dark and no longer used. (An old preview goes when the new one is drawn.)"""
+        for folder, old in ((self.cache_root / "frames", r"_d\d+\.jpg"), (self.thumb_folder, r"_vd\d+\.jpg")):
+            try:
+                names = os.listdir(folder)
+            except OSError:
+                continue
+            for name in names:
+                if re.search(old + "$", name):
+                    try:
+                        (folder / name).unlink()
+                    except OSError:
+                        pass   # being shown on Windows: the next time
 
     def ensure_frame_jpeg(self, idx, frame_idx=None):
         """Return a cached JPEG path for a video frame (or image itself)."""
@@ -3568,7 +3584,7 @@ class FocalPointAlignerCore:
                     idx = i
                     break
             wf = self.work_frame_for(idx) if idx is not None else 0
-            return self.thumb_folder / f"{stem}_vd{wf}.jpg"
+            return self.thumb_folder / f"{stem}_ve{wf}.jpg"
         return self.thumb_folder / f"{stem}.jpg"
 
     def preview_path(self, img_file, orientation="landscape"):
@@ -3584,7 +3600,7 @@ class FocalPointAlignerCore:
                               bool(self.flip_h.get(i)), bool(self.flip_v.get(i)), self.framing_for(i)]
                 if is_video_path(f):
                     frame = self.work_frame_for(i)
-                    made_from += [frame, self.place_at(i, frame)]
+                    made_from += [frame, self.place_at(i, frame), "exact colours"]   # (from 0.8.3)
                 break
         key = hashlib.sha256(json.dumps(made_from, default=str).encode("utf-8")).hexdigest()[:12]
         # Place previews keep transparency.
