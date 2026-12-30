@@ -7,6 +7,7 @@ What changed for the person who uses the Focal Point Aligner, newest first.
 - Phone app: **Duplicate** in Focal, next to Remove. The copy goes right after the picture, in every order, with a focal point,
   frame, trim and tags of its own. It takes no extra room: a duplicated clip is sent to the computer once, and the copy
   arrives as a link to it (the computer needs Aligner 0.8.6 or newer).
+- Phone app: photos and stills added to a weave you left without **Done** are no longer dropped, and deleted, by the next Done.
 
 ## 0.8.6 (2026-12-30)
 
