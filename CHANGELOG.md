@@ -12,6 +12,12 @@ What changed for the person who uses the Focal Point Aligner, newest first.
   installed in the same place. It has made-up pictures to try. The reader for HEIC photos isn't in it because of its
   licence: **Add HEIC photos.bat** in the folder gets it.
 - **ffmpeg missing?** The start screen and the export window say so, and Help says where to get it. ffmpeg isn't part of the app.
+- **Clips play at their own speed** on the computer. Before, the app looked up every frame in the clip again, which gave 2 to 9
+  frames a second with clips from a phone. **Original has Play too** now, under the timeline: the whole clip, with the
+  frame moving over it. (On Original, Space still goes to the next picture.)
+- **Popovers stay inside the window.** Composition guides, Image details and the ones at the ends of a clip's timeline could be
+  cut off, most of all in a small window.
+- Phone app: **Stills are in Preview too,** behind the **⋯** at the end of the bar, as in Focal.
 - Links to web pages in Help open in your browser, not in the app's window.
 - The app is under the MIT licence. New: a readme for people who use the app, and a list of the parts made by others.
 

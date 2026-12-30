@@ -10,7 +10,7 @@ Under the picture there is a timeline.
 
 1. **In**: where the exported part starts. Drag it to trim the start.
 2. A **keyframe** (diamond): a moment where you set the focal point.
-3. The **playhead**: the frame you see and work on. Click the timeline or drag it.
+3. The **playhead**: the frame you see and work on. Click the timeline to move it.
 4. **Out**: where the exported part ends.
 5. Reminder: **Shift+click** the timeline adds a keyframe.
 
@@ -30,7 +30,7 @@ In **Place** framing, keyframes also remember where the picture sits, so a clip 
 
 ## Playing it back
 
-On **Preview**, **Play** (or **Space**) plays the trimmed part with the movement. **Keyframes** in the action bar jumps between them.
+**Play** plays the part between In and Out over and over, at the clip's own speed: on **Original** (the button under the timeline) you see the whole clip with the frame moving over it, on **Preview** (or **Space** there) the result. **Pause** leaves the playhead where the clip stopped. There is no sound. **Keyframes** in the action bar jumps between them.
 
 ## Stills from a clip
 

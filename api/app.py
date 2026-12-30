@@ -7,12 +7,14 @@ import os
 import platform
 import re
 import shutil
+import struct
 import subprocess
 import threading
 from pathlib import Path
 from typing import Optional
 from urllib.parse import unquote
 
+import cv2
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -23,7 +25,15 @@ import montage_link
 import phone_import
 import provenance
 import tags as montage_tags
-from aligner_core import DEFAULT_MAX_ZOOM, FocalPointAlignerCore, StillsError, ffmpeg_help, missing_video_tools
+from aligner_core import (
+    DEFAULT_MAX_ZOOM,
+    FocalPointAlignerCore,
+    StillsError,
+    ffmpeg_help,
+    iter_video_frames,
+    missing_video_tools,
+    video_frame_times,
+)
 from batch import (
     BatchManager,
     fix_media_extensions,
@@ -1278,6 +1288,48 @@ def media_frame(idx: int, frame: Optional[int] = None):
     if frame_path is None:
         raise HTTPException(404, "Could not extract video frame")
     return _media_file(frame_path, "image/jpeg", cache=False)
+
+
+class _FrameStream(StreamingResponse):
+    """Ends its generator, and with it ffmpeg, as soon as the page stops listening (Pause)."""
+
+    def __init__(self, frames, **kw):
+        super().__init__(frames, **kw)
+        self.frames = frames
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.frames.close()
+
+
+@app.get("/media/play/{idx}")
+def media_play(idx: int, start: int = 0, end: Optional[int] = None):
+    """A clip's frames start..end for playing, decoded in one go: for each its time in seconds
+    (float64), the length (uint32, both big-endian) and a JPEG of at most 1280 pixels a side."""
+    core = _core()
+    if not (0 <= idx < core.total_images) or not core.is_video(idx):
+        raise HTTPException(404, "Not a clip")
+    path = core.image_files[idx]
+    if not path.exists():
+        raise HTTPException(404, f"Missing: {path.name}")
+    meta = core.video_meta.get(idx, {})
+    last = max(0, int(meta.get("frame_count") or 1) - 1)
+    end = last if end is None else min(end, last)
+    fps = float(meta.get("fps") or 30)
+
+    def frames():
+        times = video_frame_times(path) or []
+        for n, frame in iter_video_frames(path, max(0, start), end, fit=1280):
+            if frame is None:
+                return
+            ok, jpeg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+            if not ok:
+                return
+            yield struct.pack(">dI", times[n] if n < len(times) else n / fps, len(jpeg)) + jpeg.tobytes()
+
+    return _FrameStream(frames(), media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/media/thumb/{idx}")

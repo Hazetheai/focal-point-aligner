@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { keepInView } from './keepInView.js'
 import { api, isTauriApp, pickFile, pickFolder, pickFolders, readSse } from './api.js'
 import {
   IconChevron,
@@ -108,7 +109,7 @@ function Menu({ label, title, icon, children, align = 'right', disabled }) {
         {icon}{label && <span>{label}</span>}<IconChevron />
       </button>
       {open && (
-        <div className={`menu ${align}`} role="menu" onClick={() => setOpen(false)}>
+        <div ref={keepInView} className={`menu ${align}`} role="menu" onClick={() => setOpen(false)}>
           {children}
         </div>
       )}

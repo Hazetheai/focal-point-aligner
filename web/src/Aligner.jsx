@@ -9,6 +9,7 @@ import {
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { api, mediaUrl, onClosing, onSet, readSse } from './api.js'
+import { blit, playClip } from './clipPlay.js'
 import {
   computeCrop,
   computeCropFrame,
@@ -38,6 +39,7 @@ import ExportModeSwitch from './ExportMode.jsx'
 import { IconBtn } from './IconBtn.jsx'
 import SequencePlayer from './SequencePlayer.jsx'
 import HoldControl from './HoldControl.jsx'
+import { keepInView } from './keepInView.js'
 import StillsPanel from './StillsPanel.jsx'
 import { wholeTrim } from './engine/stills.js'
 import { holdLabel } from './hold.js'
@@ -200,7 +202,7 @@ function drawPlaced(ctx, image, view, target, dw, dh, trim) {
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = 'high'
   if (L.box.w > 0 && L.box.h > 0) {
-    ctx.drawImage(image, L.vis.x, L.vis.y, L.vis.w, L.vis.h, L.box.x, L.box.y, L.box.w, L.box.h)
+    blit(ctx, image, L.vis.x, L.vis.y, L.vis.w, L.vis.h, L.box.x, L.box.y, L.box.w, L.box.h)
   }
   ctx.restore()
   return L
@@ -594,7 +596,7 @@ function KeyframesPanel({ img, apiRef }) {
         <span className="facts-caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
       </button>
       {open && (
-        <div className="facts-panel keyframes-facts-panel">
+        <div ref={keepInView} className="facts-panel keyframes-facts-panel">
           <div>
             <div className="panel-section-label">Select</div>
             <div className="row wrap preview-kf-select" role="group" aria-label="Keyframes">
@@ -660,7 +662,7 @@ function FramingPanel({ img, defaultFraming, onItem, onDefault }) {
         <span className="facts-caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
       </button>
       {open && (
-        <div className="facts-panel framing-facts-panel">
+        <div ref={keepInView} className="facts-panel framing-facts-panel">
           <div>
             <div className="panel-section-label">This item (F)</div>
             <div className="row" role="group" aria-label="Framing of this item">
@@ -708,7 +710,7 @@ function SizePanel({ width, height, onApply }) {
         <span className="facts-caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
       </button>
       {open && (
-        <div className="facts-panel size-facts-panel">
+        <div ref={keepInView} className="facts-panel size-facts-panel">
           <div>
             <div className="panel-section-label">Ratio</div>
             <div className="row wrap">
@@ -792,7 +794,7 @@ function OverlayPanel({
         <span className="facts-caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
       </button>
       {open && (
-        <div className="facts-panel overlay-facts-panel">
+        <div ref={keepInView} className="facts-panel overlay-facts-panel">
           {maskImage ? (
             <div className="mask-thumb-wrap">
               <img className="mask-thumb" src={maskImage.src} alt="Composition mask" />
@@ -918,7 +920,7 @@ function ImageFacts({ img, pending }) {
         <span className="facts-caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
       </button>
       {open && (
-        <dl className="facts-panel">
+        <dl ref={keepInView} className="facts-panel">
           <div><dt>File</dt><dd className="facts-filename">{img.filename}</dd></div>
           <div><dt>Pixels</dt><dd>{img.width.toLocaleString()} × {img.height.toLocaleString()} ({Number(mp).toFixed(2)} MP)</dd></div>
           <div><dt>DPI</dt><dd>{dpi || 'not tagged'}</dd></div>
@@ -1095,7 +1097,7 @@ function NeighborsPanel({ tab, value, onChange }) {
         <span className="facts-caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
       </button>
       {open && (
-        <div className="facts-panel neighbors-facts-panel">
+        <div ref={keepInView} className="facts-panel neighbors-facts-panel">
           <div>
             <div className="panel-section-label">{tab === 'preview' ? 'On Preview (N)' : 'On Original (N)'}</div>
             <div className="row" role="group" aria-label="Where the neighbours sit">
@@ -1158,7 +1160,7 @@ function originalStageSrc(img) {
 }
 
 function VideoScrubber({
-  img, onSession, onLocalWork, onError, pending, onSelectKeyframe, onLeaveFrame,
+  img, onSession, onLocalWork, onError, pending, onSelectKeyframe, onLeaveFrame, playing = false, playFrame = null, onPlay,
 }) {
   const trackRef = useRef(null)
   const leavingFrame = useRef(null)
@@ -1177,7 +1179,7 @@ function VideoScrubber({
   const [draggingKf, setDraggingKf] = useState(null)
 
   const keyframes = img?.keyframes || []
-  const workFrame = img?.work_frame ?? localIn
+  const workFrame = (playing ? playFrame : null) ?? img?.work_frame ?? localIn
 
   useEffect(() => {
     const max = Math.max(0, (img?.frame_count || 1) - 1)
@@ -1532,6 +1534,8 @@ function VideoScrubber({
         />
         {kfMenu && activeKf && (
           <div
+            key={kfMenu.frame}
+            ref={keepInView}
             className="video-kf-popover"
             style={{ left: `${kfMenu.leftPct}%` }}
             onClick={(e) => e.stopPropagation()}
@@ -1565,6 +1569,15 @@ function VideoScrubber({
         )}
       </div>
       <div className="video-scrubber-row">
+        <IconBtn
+          icon={playing ? <IconPause /> : <IconPlay />}
+          className="secondary"
+          title={playing ? 'Pause: the playhead stays at this frame' : 'Play from In to Out, over and over'}
+          label={playing ? 'Pause' : 'Play'}
+          pressed={playing}
+          disabled={busy}
+          onClick={onPlay}
+        />
         <span className="muted video-scrubber-meta">
           {activeHandle === 'in' ? 'start' : 'end'} {activeHandle === 'in' ? inF : outF}
           {' · '}
@@ -1581,7 +1594,7 @@ function VideoScrubber({
 function FocalStage({
   session, pending, setPending, onConfirm, onSaveKeyframe, onDiscard, showGrid,
   maskImage, showMask, maskInvert, maskHalfOpacity, maskFit,
-  trimMode = false, onTrim,
+  trimMode = false, onTrim, playing = false, playFrom, onPlayFrame, onStop,
 }) {
   const [trimDraft, setTrimDraft] = useState(null)
   const canvasRef = useRef(null)
@@ -1596,6 +1609,21 @@ function FocalStage({
   const img = session.images[session.current_idx]
   const focal = img ? focalFromImage(img, pending) : { x: 0, y: 0, cropScale: 1 }
   const stageSrc = originalStageSrc(img)
+  const playingRef = useRef(playing)
+  playingRef.current = playing
+  const held = useRef(false) // the last frame played stays until its own picture is there
+
+  // Playing: every frame is painted over the picture, with its own framing.
+  useEffect(() => {
+    if (!playing) return undefined
+    const stop = new AbortController()
+    playClip({
+      img, from: playFrom, signal: stop.signal,
+      show: (n, image) => { drawLatest.current({ n, image }); held.current = true; onPlayFrame(n) },
+    }).catch((err) => onStop(err))
+    return () => stop.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, img?.id])
 
   function sourceSize() {
     const image = imgRef.current
@@ -1632,9 +1660,14 @@ function FocalStage({
     }
   }
 
-  function draw() {
+  /** `live`: the frame being played, {n, image}. */
+  function draw(live = null) {
+    if (!live) {
+      if (playingRef.current || (held.current && !imgRef.current?.complete)) return
+      held.current = false
+    }
     const canvas = canvasRef.current
-    const image = imgRef.current
+    const image = live?.image || imgRef.current
     const stage = stageRef.current
     if (!img || !canvas || !image || !stage) return
     const layout = photoLayout()
@@ -1647,6 +1680,8 @@ function FocalStage({
     const showOverlay = Boolean(pending || img.focal)
     if (!layout) return
     const { left, top, dw, dh } = layout
+    const at = (live && interpolateFromKeyframes(img.keyframes || [], live.n, { x: clampPlace(img.place_x), y: clampPlace(img.place_y) })) || focal
+    if (live) blit(ctx, image, 0, 0, image.naturalWidth, image.naturalHeight, left, top, dw, dh)
     if (!showOverlay) {
       if (showMask && maskImage) {
         drawCompositionMask(ctx, maskImage, left, top, dw, dh, {
@@ -1666,12 +1701,12 @@ function FocalStage({
     const { origW, origH } = sourceSize()
     const target = targetForMode(session)
     if (isPlace(img)) {
-      drawPlaceOverlay(ctx, image, layout, origW, origH, target)
-      drawFocalMark(ctx, left + (focal.x / origW) * dw, top + (focal.y / origH) * dh)
+      drawPlaceOverlay(ctx, image, layout, origW, origH, target, at, live?.n ?? img.work_frame ?? 0)
+      drawFocalMark(ctx, left + (at.x / origW) * dw, top + (at.y / origH) * dh)
       return
     }
-    const frame = computeCropFrame(focal.x, focal.y, origW, origH, target.w, target.h, focal.cropScale)
-    const sample = computeCrop(focal.x, focal.y, origW, origH, target.w, target.h, focal.cropScale)
+    const frame = computeCropFrame(at.x, at.y, origW, origH, target.w, target.h, at.cropScale)
+    const sample = computeCrop(at.x, at.y, origW, origH, target.w, target.h, at.cropScale)
     const box = cropToWidget(frame.x, frame.y, frame.w, frame.h, dw, dh, origW, origH)
     const boxStage = { x: left + box.x, y: top + box.y, w: box.w, h: box.h }
     // Dim the photo; the crop box is filled with the Preview-equivalent sample.
@@ -1681,8 +1716,8 @@ function FocalStage({
       ctx.save()
       ctx.imageSmoothingEnabled = true
       ctx.imageSmoothingQuality = 'high'
-      ctx.drawImage(
-        image,
+      blit(
+        ctx, image,
         sample.x, sample.y, sample.w, sample.h,
         boxStage.x, boxStage.y, boxStage.w, boxStage.h,
       )
@@ -1707,7 +1742,7 @@ function FocalStage({
       drawRuleOfThirds(ctx, boxStage.w, boxStage.h)
       ctx.restore()
     }
-    drawFocalMark(ctx, left + (focal.x / origW) * dw, top + (focal.y / origH) * dh)
+    drawFocalMark(ctx, left + (at.x / origW) * dw, top + (at.y / origH) * dh)
   }
 
   function drawFocalMark(ctx, fx, fy) {
@@ -1726,16 +1761,16 @@ function FocalStage({
 
   /** Place: the canvas frame sits where the focal lands; inside it the visible picture
    *  (trim ∩ photo) shows undimmed over a checkerboard (transparent in the export). */
-  function drawPlaceOverlay(ctx, image, layout, origW, origH, target) {
+  function drawPlaceOverlay(ctx, image, layout, origW, origH, target, at, frameN) {
     const { left, top, dw, dh } = layout
     let place = { x: clampPlace(img.place_x), y: clampPlace(img.place_y) }
     if (img.media_kind === 'video' && img.keyframes?.length) {
-      const interp = interpolateFromKeyframes(img.keyframes, img.work_frame ?? 0, place)
+      const interp = interpolateFromKeyframes(img.keyframes, frameN, place)
       if (interp) place = { x: interp.placeX, y: interp.placeY }
     }
     const px = img.flip_h ? 1 - place.x : place.x
     const py = img.flip_v ? 1 - place.y : place.y
-    const rect = computePlaceRect(focal.x, focal.y, origW, origH, target.w, target.h, focal.cropScale, px, py)
+    const rect = computePlaceRect(at.x, at.y, origW, origH, target.w, target.h, at.cropScale, px, py)
     const fb = cropToWidget(rect.x, rect.y, rect.w, rect.h, dw, dh, origW, origH)
     const frame = { x: left + fb.x, y: top + fb.y, w: fb.w, h: fb.h }
     const trim = trimDraft || img.trim
@@ -1755,7 +1790,7 @@ function FocalStage({
       if (visStage.w > 0 && visStage.h > 0) {
         ctx.imageSmoothingEnabled = true
         ctx.imageSmoothingQuality = 'high'
-        ctx.drawImage(image, vis[0], vis[1], vis[2], vis[3], visStage.x, visStage.y, visStage.w, visStage.h)
+        blit(ctx, image, vis[0], vis[1], vis[2], vis[3], visStage.x, visStage.y, visStage.w, visStage.h)
       }
       if (showMask && maskImage) {
         drawCompositionMask(ctx, maskImage, frame.x, frame.y, frame.w, frame.h, {
@@ -1801,7 +1836,7 @@ function FocalStage({
     const onWheel = (e) => {
       e.preventDefault()
       e.stopPropagation()
-      if (!img) return
+      if (!img || playingRef.current) return
       const base = focalFromImage(img, pendingRef.current)
       const next = {
         ...base,
@@ -1999,12 +2034,13 @@ function FocalStage({
       <canvas
         ref={canvasRef}
         className={`stage-overlay${trimMode ? ' trim-mode' : ''}`}
-        {...(trimMode ? trimHandlers : pointerHandlers)}
+        {...(playing ? { onPointerDown: () => onStop(), onContextMenu: (e) => e.preventDefault() } : trimMode ? trimHandlers : pointerHandlers)}
       />
     </div>
   )
 }
 
+const TELL_MS = 100 // while a clip plays: how often the page around the picture follows
 let previewSize = null // the frame's last size: the next picture starts with it, so nothing jumps while it loads
 function sizePreview(canvas, stage, w, h) {
   previewSize = [w, h]
@@ -2041,6 +2077,7 @@ function PreviewStage({
   const displayFrame = isVideo
     ? (playFrame != null ? playFrame : (img.work_frame ?? 0))
     : 0
+  const playAt = useRef(null) // the frame shown right now; `playFrame` follows a few times a second
   // Freeze the <img> URL while playing — frames are painted from a prefetch
   // loop so thrashing src would only race the canvas.
   const sourceSrc = img
@@ -2170,7 +2207,7 @@ function PreviewStage({
       ctx.translate(flipH ? dw : 0, flipV ? dh : 0)
       ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1)
     }
-    ctx.drawImage(image, crop.x, crop.y, crop.w, crop.h, 0, 0, dw, dh)
+    blit(ctx, image, crop.x, crop.y, crop.w, crop.h, 0, 0, dw, dh)
     ctx.restore()
     if (showMask && maskImage) {
       drawCompositionMask(ctx, maskImage, 0, 0, dw, dh, {
@@ -2185,65 +2222,31 @@ function PreviewStage({
     return true
   }
 
+  const drawFrame = useRef(drawDecoded)
+  drawFrame.current = drawDecoded
+
   useEffect(() => {
     if (!playing || !isVideo || !img) return undefined
-    let cancelled = false
-    const inF = img.in_frame ?? 0
-    const outF = img.out_frame ?? Math.max(0, (img.frame_count || 1) - 1)
-    const fps = Math.max(1, Math.min(30, Number(img.fps) || 24))
-    let frame = Math.max(inF, Math.min(outF, playFrame != null ? playFrame : (img.work_frame ?? inF)))
-    setPlayFrame(frame)
+    const stop = new AbortController()
+    playAt.current = null
     setSourceReady(true)
-
-    const urlFor = (f) => mediaUrl(
-      'frame',
-      img.id,
-      `?frame=${f}&n=${encodeURIComponent(img.filename)}&wf=${f}`,
-    )
-
-    function loadFrame(f) {
-      return new Promise((resolve, reject) => {
-        const im = new Image()
-        im.onload = () => resolve(im)
-        im.onerror = () => reject(new Error(`frame ${f}`))
-        im.crossOrigin = 'anonymous'
-        im.src = urlFor(f)
-      })
-    }
-
-    ;(async () => {
-      const cache = new Map()
-      const ensure = async (f) => {
-        if (cache.has(f)) return cache.get(f)
-        const p = loadFrame(f)
-        cache.set(f, p)
-        if (cache.size > 12) {
-          const first = cache.keys().next().value
-          cache.delete(first)
-        }
-        return p
-      }
-      while (!cancelled) {
-        const t0 = performance.now()
-        try {
-          const im = await ensure(frame)
-          if (cancelled) break
-          drawDecoded(im, frame)
-          setPlayFrame(frame)
-          const next = frame >= outF ? inF : frame + 1
-          ensure(next).catch(() => {})
-        } catch {
-          // Keep last painted frame rather than blanking.
-        }
-        frame = frame >= outF ? inF : frame + 1
-        const wait = Math.max(0, (1000 / fps) - (performance.now() - t0))
-        await new Promise((r) => setTimeout(r, wait))
-      }
-    })()
-
-    return () => {
-      cancelled = true
-    }
+    let told = 0
+    playClip({
+      img, from: playFrame ?? img.work_frame, signal: stop.signal,
+      show: (n, image) => {
+        drawFrame.current(image, n)
+        playAt.current = n
+        const now = performance.now()
+        if (now - told < TELL_MS) return
+        told = now
+        setPlayFrame(n)
+      },
+    }).catch((err) => {
+      setPlaying(false)
+      setPlayFrame(null)
+      onError?.(err.message || String(err))
+    })
+    return () => stop.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, isVideo, img?.id, img?.in_frame, img?.out_frame, img?.fps])
 
@@ -2252,7 +2255,7 @@ function PreviewStage({
     if (playing) {
       setPlaying(false)
       const { frame, selected } = pauseAt({
-        playFrame, workFrame: img.work_frame, selected: selectedKfFrame, unsaved: dirty,
+        playFrame: playAt.current ?? playFrame, workFrame: img.work_frame, selected: selectedKfFrame, unsaved: dirty,
       })
       setSelectedKfFrame(selected)
       try {
@@ -2517,7 +2520,7 @@ function PreviewStage({
       ctx.translate(view.flipH ? dw : 0, view.flipV ? dh : 0)
       ctx.scale(view.flipH ? -1 : 1, view.flipV ? -1 : 1)
     }
-    ctx.drawImage(image, crop.x, crop.y, crop.w, crop.h, 0, 0, dw, dh)
+    blit(ctx, image, crop.x, crop.y, crop.w, crop.h, 0, 0, dw, dh)
     ctx.restore()
     if (showMask && maskImage) {
       drawCompositionMask(ctx, maskImage, 0, 0, dw, dh, {
@@ -3365,7 +3368,7 @@ function ArrangeTagsPanel({ tagState, files, open, setOpen, rootRef }) {
         <span className="facts-caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
       </button>
       {open && (
-        <div className="facts-panel tags-facts-panel">
+        <div ref={keepInView} className="facts-panel tags-facts-panel">
           <div>
             <div className="panel-section-label">On the {what}</div>
             <div className="tag-chips wrap">
@@ -3478,6 +3481,9 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
   const tagInputRef = useRef(null)
   const tagState = useMontageTags(session, setError)
   const [trimMode, setTrimMode] = useState(false)
+  const [clipPlaying, setClipPlaying] = useState(false) // a clip plays in Original (Preview has its own)
+  const [clipFrame, setClipFrame] = useState(null)
+  const clipAt = useRef({ frame: null, told: 0 })
   const [discardedOpen, setDiscardedOpen, discardedMenuRef] = useDismissableOpen(false)
   const workspaceRef = useRef(null)
   const colsRef = useRef(cols)
@@ -3670,6 +3676,52 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
   useEffect(() => onClosing(() => beforeClosing.current()), [])
 
   /** Persist pending Original / Preview crop changes for the current image before leaving it. */
+  useEffect(() => setClipPlaying(false), [tab, session.input_folder, session.images[session.current_idx]?.filename])
+
+  /** Original: the clip's playhead goes to a frame; a draft for another frame is dropped. */
+  const showClipFrame = (id, wf) => {
+    setPending((prev) => {
+      if (!prev || prev.index !== id) return prev
+      if (prev.keyframeFrame != null && Number(prev.keyframeFrame) === Number(wf)) return prev
+      return null
+    })
+    setSession((s) => ({ ...s, images: s.images.map((im) => (im.id === id ? { ...im, work_frame: wf } : im)) }))
+  }
+
+  const playInOriginal = async () => {
+    try {
+      await flushPending()
+      clipAt.current = { frame: null, told: 0 }
+      setClipFrame(null)
+      setClipPlaying(true)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const onClipFrame = (n) => {
+    const now = performance.now()
+    clipAt.current.frame = n
+    if (now - clipAt.current.told < TELL_MS) return
+    clipAt.current.told = now
+    setClipFrame(n)
+  }
+
+  /** Pause: the playhead stays where the clip stopped. */
+  const pauseOriginal = async (err) => {
+    setClipPlaying(false)
+    if (err) setError(err.message)
+    const now = sessionRef.current.images[sessionRef.current.current_idx]
+    const { frame } = clipAt.current
+    if (frame == null || now?.media_kind !== 'video') return
+    showClipFrame(now.id, frame)
+    try {
+      setSession(await api.videoRange({ index: now.id, work_frame: frame }))
+    } catch (e) {
+      setError(e.message)
+    }
+  }
+
   const flushPending = async () => {
     const p = pendingRef.current || previewDraftRef.current // read first: a drag may drop it while waiting
     await holdFlushRef.current?.()
@@ -4643,7 +4695,7 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
                 <span className="facts-caret" aria-hidden="true">{discardedOpen ? '▴' : '▾'}</span>
               </button>
               {discardedOpen && session.discarded?.length > 0 && (
-                <div className="facts-panel discarded-facts-panel">
+                <div ref={keepInView} className="facts-panel discarded-facts-panel">
                   <div className="panel-section-label">Discarded</div>
                   <ul className="discarded-list">
                     {session.discarded.map((name) => (
@@ -4680,7 +4732,7 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
                 <span className="facts-caret" aria-hidden="true">{arrangeMenuOpen ? '▴' : '▾'}</span>
               </button>
               {arrangeMenuOpen && (
-                <div className="facts-panel arrange-menu-panel">
+                <div ref={keepInView} className="facts-panel arrange-menu-panel">
                   <div className="arrange-menu-info" role="note">
                     <p><strong>Color</strong> — groups by HSV buckets (white / gray / black / hue).</p>
                     <p><strong>Depth</strong> — Depth-Anything near→far; use Reverse for far→near.</p>
@@ -4733,6 +4785,10 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
               maskInvert={maskInvert}
               maskHalfOpacity={maskHalfOpacity}
               maskFit={maskFit}
+              playing={clipPlaying && img?.media_kind === 'video'}
+              playFrom={img?.work_frame}
+              onPlayFrame={onClipFrame}
+              onStop={pauseOriginal}
             />
             {neighbors.original !== 'off' && (
               <SplitHandle
@@ -4762,20 +4818,14 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
                 })
               }}
               onSession={(next) => setSession(next)}
-              onLeaveFrame={() => flushPending().catch((err) => setError(err.message))}
-              onLocalWork={(wf) => {
-                setPending((prev) => {
-                  if (!prev || prev.index !== img.id) return prev
-                  if (prev.keyframeFrame != null && Number(prev.keyframeFrame) === Number(wf)) return prev
-                  return null
-                })
-                setSession((s) => ({
-                  ...s,
-                  images: s.images.map((im) => (
-                    im.id === img.id ? { ...im, work_frame: wf } : im
-                  )),
-                }))
+              onLeaveFrame={() => {
+                setClipPlaying(false)
+                return flushPending().catch((err) => setError(err.message))
               }}
+              onLocalWork={(wf) => showClipFrame(img.id, wf)}
+              playing={clipPlaying}
+              playFrame={clipFrame}
+              onPlay={() => (clipPlaying ? pauseOriginal() : playInOriginal())}
               onError={(msg) => setError(msg)}
             />
           )}

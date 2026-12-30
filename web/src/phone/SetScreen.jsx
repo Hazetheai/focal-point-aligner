@@ -176,6 +176,10 @@ export default function SetScreen({ setId, onClose, onOpenSet, note }) {
   }
 
   const focalCount = order.filter((id) => hasFocal(items.get(id))).length
+  const stills = { // for the bar under a clip, in Focal and in Preview
+    onStills: (clip, head) => setStillsFor({ clip, head }),
+    onReplaceStills: (clip) => runStills(clip, [wholeTrim(clip, 'in_place')], false),
+  }
   const props = { set, items, order, index, current, go, updateSet, updateItem, showToast }
   const helpNow = setNow({ set, order, current, index, focalCount, tab, weaves })
 
@@ -223,11 +227,9 @@ export default function SetScreen({ setId, onClose, onOpenSet, note }) {
             )}
           </div>
         ) : tab === 'focal' ? (
-          <FocalTab {...props} onRemove={remove}
-            onStills={(clip, head) => setStillsFor({ clip, head })}
-            onReplaceStills={(clip) => runStills(clip, [wholeTrim(clip, 'in_place')], false)} />
+          <FocalTab {...props} {...stills} onRemove={remove} />
         ) : tab === 'preview' ? (
-          <PreviewTab {...props} />
+          <PreviewTab {...props} {...stills} />
         ) : (
           <ArrangeTab {...props} onAdd={() => pick.current.click()} onPlay={() => setPlaying(true)}
             onWeave={set.weave || order.some((id) => isVideo(items.get(id))) ? startWeave : null} weaveCount={weaves.length}

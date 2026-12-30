@@ -444,6 +444,15 @@ export const scenarios = {
     assert.ok(z.x - a.x > 80 && a.x > bar.x && z.x < bar.x + bar.w, `In at ${a.x}, Out at ${z.x}`)
     assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
   },
+  async stills_from_preview({ p, newSet, tab }) {
+    await newSet('c1.mp4')
+    await tab('Preview')
+    await p.still('.clip-track')
+    await p.clickText('.clipbar button', 'More for this clip')
+    await p.clickText('button', 'Replace with stills')
+    await p.until("!document.querySelector('.clipbar')", 'stills in the place of the clip')
+    assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
+  },
   async pinch_and_edge_of_the_clip_bar({ p, newSet }) {
     await newSet('long.mp4')
     await p.still('.clip-track')

@@ -1198,12 +1198,12 @@ def _yuv_matrix(width, height) -> str:
 _EXACT = "flags=accurate_rnd+full_chroma_int+bicubic"
 
 
-def iter_video_frames_ffmpeg(path, start, end):
+def iter_video_frames_ffmpeg(path, start, end, fit=None):
     """Yield BGR frames start..end inclusive (decode index) from one ffmpeg pipe.
 
     Frames are PPM so the size comes from ffmpeg itself (rotation metadata can
     swap width and height). HAP-safe. Yields fewer frames if the clip ends early
-    or ffmpeg fails.
+    or ffmpeg fails. ``fit``: no side longer than this.
     """
     path = Path(path)
     if not ffmpeg_available():
@@ -1224,7 +1224,8 @@ def iter_video_frames_ffmpeg(path, start, end):
     untagged_hd = facts and facts.get("color_space") in (None, "unknown") \
         and _yuv_matrix(facts.get("width") or 0, facts.get("height") or 0) == "bt709"
     # ffmpeg itself would take an HD clip that does not say for SD
-    filters.append(f"scale={'in_color_matrix=bt709:' if untagged_hd else ''}{_EXACT}")
+    smaller = f"w='min({int(fit)},iw)':h='min({int(fit)},ih)':force_original_aspect_ratio=decrease:" if fit else ""
+    filters.append(f"scale={smaller}{'in_color_matrix=bt709:' if untagged_hd else ''}{_EXACT}")
     cmd += [
         "-vf", ",".join(filters),
         "-fps_mode", "passthrough",
@@ -1256,7 +1257,7 @@ def iter_video_frames_ffmpeg(path, start, end):
         proc.wait()
 
 
-def iter_video_frames_opencv(path, start, end):
+def iter_video_frames_opencv(path, start, end, fit=None):
     """Yield BGR frames start..end inclusive by decoding in order from frame 0."""
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
@@ -1269,12 +1270,15 @@ def iter_video_frames_opencv(path, start, end):
             ok, frame = cap.read()
             if not ok or frame is None or frame.size == 0:
                 return
+            small = min(1.0, fit / max(frame.shape[:2])) if fit else 1.0
+            if small < 1.0:
+                frame = cv2.resize(frame, None, fx=small, fy=small, interpolation=cv2.INTER_AREA)
             yield _to_uint8_bgr(frame)
     finally:
         cap.release()
 
 
-def iter_video_frames(path, start, end):
+def iter_video_frames(path, start, end, fit=None):
     """Yield (index, BGR frame or None) for frames start..end inclusive, decoded in order.
 
     One decoder and at most one seek, so frame k is decoded frame start + k even on
@@ -1285,11 +1289,11 @@ def iter_video_frames(path, start, end):
     start = max(0, int(start))
     end = max(start, int(end))
     i = start
-    for frame in iter_video_frames_ffmpeg(path, start, end):
+    for frame in iter_video_frames_ffmpeg(path, start, end, fit):
         yield i, frame
         i += 1
     if i == start:
-        for frame in iter_video_frames_opencv(path, start, end):
+        for frame in iter_video_frames_opencv(path, start, end, fit):
             yield i, frame
             i += 1
     while i <= end:

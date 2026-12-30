@@ -30,7 +30,7 @@ const SNAP_PX = 8
 
 const OVERLAY_KEY = 'fpa-phone-overlay'
 
-export default function PreviewTab({ set, items, order, index, current: item, go, updateItem }) {
+export default function PreviewTab({ set, items, order, index, current: item, go, updateItem, onStills, onReplaceStills }) {
   const stage = useRef(null)
   const canvas = useRef(null)
   const over = useRef(null)
@@ -184,7 +184,8 @@ export default function PreviewTab({ set, items, order, index, current: item, go
           : !hasFocal(current) ? <div className="stage-hint">No focal point yet: showing the centre</div>
           : overlay !== 0 && !nbId ? <div className="stage-hint">No {overlay < 0 ? 'previous' : 'next'} photo</div> : null}
       </div>
-      {video && <ClipBar item={item} head={frameN} setHead={setHead} updateItem={updateItem} playing={play.on} onPlay={play.toggle} />}
+      {video && <ClipBar item={item} head={frameN} setHead={setHead} updateItem={updateItem} playing={play.on} onPlay={play.toggle}
+        onStills={(h) => onStills?.(item, h)} onReplaceStills={() => onReplaceStills?.(item)} />}
       <OverlaySlider value={overlay} onChange={setOverlay} hasPrev={index > 0} hasNext={index < order.length - 1} />
       {!video && (
         <HoldSlider key={current.id} frames={current.hold_frames}

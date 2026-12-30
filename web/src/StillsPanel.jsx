@@ -1,6 +1,7 @@
 // Stills from a clip (desktop, Original action bar): a popover with sections (From / To
 // frames, every N frames or N stills, where they go), Keep the clip, a preview line and
 // Make stills. The rules live in engine/stills.js (ported from aligner_core).
+import { keepInView } from './keepInView.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { IconBtn } from './IconBtn.jsx'
 import { IconAdd, IconClose, IconStills } from './icons.jsx'
@@ -105,7 +106,7 @@ export default function StillsPanel({ img, order, busy, useDismissableOpen, onMa
         onClick={() => setOpen((v) => !v)}
       />
       {open && (
-        <div className="facts-panel stills-facts-panel">
+        <div ref={keepInView} className="facts-panel stills-facts-panel">
           <div className="panel-section-label">Stills from {img.filename}</div>
           <div className="stills-sections">
             {sections.map((sec, i) => (

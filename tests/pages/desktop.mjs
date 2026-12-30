@@ -78,7 +78,87 @@ const focals = (s) => Object.fromEntries(s.images.map((im) => [im.filename, im.f
 const byName = (s, name) => s.images.find((im) => im.filename === name)
 const names = (s) => s.images.map((im) => im.filename)
 
+/** What of an open popover cannot be seen: outside the window, or cut by something it sits in. */
+const CUT = `(() => {
+  const el = [...document.querySelectorAll('.facts-panel, .menu, .video-kf-popover')].pop()
+  if (!el) return 'nothing opened'
+  const r = el.getBoundingClientRect()
+  let [l, t, w, b] = [0, 0, innerWidth, innerHeight]
+  for (let e = el.parentElement; e && getComputedStyle(el).position !== 'fixed'; e = e.parentElement) {
+    const { overflowX: x, overflowY: y } = getComputedStyle(e)
+    if (x === 'visible' && y === 'visible') continue
+    const c = e.getBoundingClientRect()
+    l = Math.max(l, c.left); t = Math.max(t, c.top); w = Math.min(w, c.right); b = Math.min(b, c.bottom)
+  }
+  const cut = { left: l - r.left, top: t - r.top, right: r.right - w, bottom: r.bottom - b }
+  return Object.entries(cut).filter(([, n]) => n > 1).map(([side, n]) => side + ' ' + Math.round(n)).join(', ')
+})()`
+
 export const scenarios = {
+  // ---- popovers stay inside the window
+  async popovers_in_view({ p, open, tab }) {
+    const cut = []
+    const look = async (where) => {
+      const n = await p.js(`(window.__pop = [...document.querySelectorAll('button[aria-expanded="false"]:not(:disabled)')].filter((b) => b.offsetWidth)).length`)
+      for (let i = 0; i < n; i += 1) {
+        const name = await p.js(`(() => { const b = window.__pop[${i}]; b.click(); return b.title || b.textContent })()`)
+        await p.after(30)
+        const bad = await p.js(CUT)
+        if (bad) cut.push(`${where}, ${name}: ${bad}`)
+        await p.keys('Escape')
+        await p.after(30)
+      }
+    }
+    for (const [width, height] of [[1440, 900], [1024, 700], [800, 560]]) {
+      await p.cmd('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+      await look(`${width}, sets`)
+      await open('film')
+      for (const view of ['Original', 'Preview', 'Arrange']) {
+        await tab(view)
+        await p.idle()
+        await look(`${width}, ${view}`)
+      }
+      await tab('Original')
+      await p.mouse(STAGE, [0.5, 0.5])
+      await p.idle()
+      for (const end of ['in', 'out']) { // the clip's first and last keyframe, at the ends of the bar
+        await p.mouse(`.video-scrubber-handle.${end}`, [0.5, 0.5])
+        await p.has('.video-kf-popover')
+        await p.idle()
+        const bad = await p.js(CUT)
+        if (bad) cut.push(`${width}, keyframe at ${end}: ${bad}`)
+      }
+      await p.keys('Escape')
+      await p.has('.set-row')
+    }
+    assert.deepEqual(cut, [])
+  },
+  // ---- a clip plays at its own speed, in Original and in Preview, and stays where it is paused
+  async clip_plays({ p, open, tab, saved }) {
+    await p.js(`(() => { const draw = CanvasRenderingContext2D.prototype.drawImage; window.__frames = []
+      CanvasRenderingContext2D.prototype.drawImage = function (image, ...a) { if (image instanceof ImageBitmap && image !== window.__last) { window.__last = image; window.__frames.push(performance.now()) } return draw.call(this, image, ...a) } })()`)
+    const plays = async (button) => {
+      await p.js('window.__frames = []')
+      await p.click(`${button}[aria-label="Play"], ${button}[title^="Play"]`)
+      await p.until('window.__frames.length > 45', 'more than one round of the clip') // it has 30 frames
+      const fps = await p.js('(() => { const f = window.__frames; return (f.length - 1) * 1000 / (f[f.length - 1] - f[0]) })()')
+      assert.ok(fps > 20 && fps < 40, `${fps} frames a second, not 30`)
+      await p.click(`${button}[title^="Pause"]`)
+      await p.idle()
+      const n = await p.js('window.__frames.length')
+      await p.after(150)
+      assert.equal(await p.js('window.__frames.length'), n, 'it went on after Pause')
+    }
+    await open('film')
+    await p.mouse(STAGE, [0.3, 0.5])
+    await p.idle()
+    await plays('.video-scrubber-row button')
+    await tab('Preview')
+    await p.has('.preview-frame.interactive:not(.is-loading)')
+    await plays('.preview-toolbar-right button')
+    const { work_frame: at } = byName(await saved('film'), 'c1.mp4')
+    assert.ok(at >= 0 && at < 30)
+  },
   // ---- leaving with an edit not saved yet
   async leave_original({ p, open, saved }) {
     await open('one')
