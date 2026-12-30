@@ -699,6 +699,22 @@ export const scenarios = {
     await p.has('.set-row', 8000)
     await p.cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier })
   },
+  /** The note about ffmpeg also comes when the window was there before its engine (every start of the app). */
+  async opener_ffmpeg_missing({ p, url }) {
+    const { identifier } = await p.cmd('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+      const real = window.fetch
+      window.fetch = async (u, o) => {
+        const r = await real(u, o)
+        return String(u).endsWith('/health') ? new Response(JSON.stringify({ ...await r.json(), missing_video_tools: ['ffmpeg', 'ffprobe'] }), { headers: { 'Content-Type': 'application/json' } }) : r
+      }
+      window.__net.fail = '/'
+      setTimeout(() => { window.__net.fail = '' }, 1500)
+    })()` })
+    await p.go(url)
+    await p.has('.set-row', 8000)
+    await p.has('.video-tools-note', 5000)
+    await p.cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+  },
   /** What to do about an error can be long: all of it shows, and nothing above it moves. */
   async opener_long_error({ p, url }) {
     await p.go(url)
