@@ -54,12 +54,17 @@ export function Sheet({ title, onClose, children, full = false }) {
   )
 }
 
-export function Toast({ toast }) {
-  if (!toast) return null
+/** The messages of useToast, the one with Undo lowest: it stays where it is when a note comes or goes. */
+export function Toasts({ toasts }) {
+  if (!toasts.length) return null
   return (
-    <div className={`toast${toast.quiet ? ' quiet' : ''}`} role="status">
-      <span>{toast.text}</span>
-      {toast.action && <button type="button" className="toast-action" onClick={toast.act}>{toast.action.label}</button>}
+    <div className="toasts">
+      {toasts.map((toast) => (
+        <div key={toast.action ? 'undo' : 'note'} className={`toast${toast.quiet ? ' quiet' : ''}`} role="status">
+          <span>{toast.text}</span>
+          {toast.action && <button type="button" className="toast-action" onClick={toast.act}>{toast.action.label}</button>}
+        </div>
+      ))}
     </div>
   )
 }

@@ -15,6 +15,8 @@ What changed for the person who uses the Focal Point Aligner, newest first.
 - Phone app: **choosing a tiny part of a long clip is easy.** The bar under a clip zooms, by pinching or with the
   magnifier buttons, down to single frames, and moves along with the playhead. Two buttons move the playhead by one
   frame. The length between In and Out is always shown; tap it to fit that part on the bar.
+- Phone app: **Undo** after removing a picture or replacing a clip with stills stays for its whole time. Before, another
+  message (such as "Added 3 items") ended it early, and the picture's file was deleted.
 - **A second copy of the app** (another folder or version) no longer works with the engine of the one already open, and so
   with its settings. Each copy now has its own engine, and on Windows the shortcut no longer stops the other copy's.
 - **A web page open in your browser** could still show the picture open in the app, and learn its size. Now it cannot.

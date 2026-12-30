@@ -7,7 +7,7 @@ import { failedNote } from '../engine/importNote.js'
 import PhotoInput from './PhotoInput.jsx'
 import SetScreen from './SetScreen.jsx'
 import { copyName, copySet, defaultSetName, emptyWeave, hasFocal, importFiles, newSet, thumbUrl, weaveSourceName, weavesOf } from './store.js'
-import { Btn, Progress, Sheet, Toast } from './ui.jsx'
+import { Btn, Progress, Sheet, Toasts } from './ui.jsx'
 import { useToast } from './useToast.js'
 import { HelpButton, HelpLayer } from './helpMode.jsx'
 
@@ -35,7 +35,7 @@ function Home({ onOpen }) {
   const [stats, setStats] = useState({})
   const [busy, setBusy] = useState(null)
   const [theme, setTheme] = useState(resolveTheme())
-  const [toast, showToast] = useToast()
+  const [toasts, showToast] = useToast()
   const pick = useRef(null)
 
   const [menu, setMenu] = useState(null) // the set whose actions sheet is open
@@ -219,7 +219,7 @@ function Home({ onOpen }) {
         </button>
       </footer>
       {busy && <Progress {...busy} />}
-      <Toast toast={toast} />
+      <Toasts toasts={toasts} />
     </div>
   )
 }

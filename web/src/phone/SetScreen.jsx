@@ -15,7 +15,7 @@ import PhotoInput from './PhotoInput.jsx'
 import { isVideo } from '../engine/clip.js'
 import { emptyWeave, hasFocal, importFiles, makeStills, mediaBitmap, newWeaveSet, stillsStorageProblem, useSet, weavesOf } from './store.js'
 import { STILLS_MAX, stillPlan, wholeTrim } from '../engine/stills.js'
-import { Btn, Progress, Sheet, Toast } from './ui.jsx'
+import { Btn, Progress, Sheet, Toasts } from './ui.jsx'
 import { useToast } from './useToast.js'
 import { HelpButton } from './helpMode.jsx'
 
@@ -28,7 +28,7 @@ const TABS = [
 const WEAVE_KEY = 'fpa-phone-weave' // the weave set whose Weave screen is open
 
 export default function SetScreen({ setId, onClose, onOpenSet, note }) {
-  const [toast, showToast] = useToast()
+  const [toasts, showToast] = useToast()
   const s = useSet(setId, useCallback((e) => showToast(`Not saved: ${db.whyNotSaved(e)}`), [showToast]))
   const { set, items, updateSet, updateItem, addItems, removeItems, insertStills, applyWeave, flush } = s
   const [weaving, setWeaving] = useState(() => sessionStorage.getItem(WEAVE_KEY) === setId)
@@ -170,7 +170,7 @@ export default function SetScreen({ setId, onClose, onOpenSet, note }) {
       <>
         <WeaveScreen set={set} items={items} updateSet={updateSet} applyWeave={applyWeave} showToast={showToast}
           onClose={(made) => { setWeaving(false); if (made) setTab('arrange') }} />
-        <Toast toast={toast} />
+        <Toasts toasts={toasts} />
       </>
     )
   }
@@ -269,7 +269,7 @@ export default function SetScreen({ setId, onClose, onOpenSet, note }) {
           onClose={(pos) => { setPlaying(false); if (pos != null) go(pos) }} />
       )}
       {busy && <Progress {...busy} />}
-      <Toast toast={toast} />
+      <Toasts toasts={toasts} />
     </div>
   )
 }

@@ -323,6 +323,46 @@ export const scenarios = {
     assert.equal((await order()).length, 3)
   },
 
+  /** Only the person ends an Undo early: its end deletes the files. */
+  async notes_leave_undo({ p, newSet, tab, stored, order, orderIs, undo, choose }) {
+    const cancel = () => p.js("document.querySelector('input[type=file]').dispatchEvent(new Event('cancel')) && 0")
+    const note = (words) => p.until(`[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes(${JSON.stringify(words)}))`, words)
+    await newSet('p1.jpg', 'c1.mp4', 'p2.jpg')
+    const files = (await stored()).files.length
+    // A picture removed: closing the picker, a finished import and a failed save all have something to say.
+    await p.click(byLabel('Remove this photo'))
+    await p.has('.toast-action')
+    const where = await p.box('.toast-action')
+    await cancel()
+    await note('Nothing added')
+    assert.ok(await p.js("!!document.querySelector('.toast-action')"), 'the note ended Undo')
+    assert.deepEqual(await p.box('.toast-action'), where, 'Undo moved')
+    await choose('p3.jpg')
+    await note('Added 1')
+    await p.js('window.__full = true; 0')
+    await tab('Arrange')
+    await p.click(byLabel('Reverse the order'))
+    await note('Not saved')
+    await p.js('window.__full = false; 0')
+    await undo()
+    await orderIs((o) => o.includes('p1.jpg'), 'the picture to come back')
+    assert.ok((await stored()).files.length > files, 'the file of the picture was deleted')
+    assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
+  },
+  async notes_leave_stills_undo({ p, newSet, stored, order, orderIs, undo }) {
+    await newSet('c1.mp4', 'p1.jpg')
+    await p.click(byLabel('More for this clip'))
+    await p.clickText('button', 'Replace with stills')
+    await orderIs((o) => !o.includes('c1.mp4'), 'the clip to leave')
+    await p.js("document.querySelector('input[type=file]').dispatchEvent(new Event('cancel')) && 0")
+    await p.until("[...document.querySelectorAll('.toast')].some((t) => t.textContent.includes('Nothing added'))", 'the note')
+    assert.ok(await p.js("!!document.querySelector('.toast-action')"), 'the note ended Undo')
+    await undo()
+    await orderIs((o) => o.includes('c1.mp4'), 'the clip to come back')
+    assert.deepEqual(await order(), ['c1.mp4', 'p1.jpg'])
+    assert.ok((await stored()).items.some((it) => it.name === 'c1.mp4'))
+  },
+
   /** A set kept by the first version: fewer fields than now. */
   async old_set({ p, newSet, tab, stored, order, reload }) {
     await newSet('p1.jpg', 'p2.jpg')
