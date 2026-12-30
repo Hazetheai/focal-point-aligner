@@ -207,7 +207,7 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
     const sidecar = buildMontageSidecar(all)
     if (sidecar) entries.push({ name: `${folder}/montage.json`, data: jsonText(sidecar, true) })
     const MB = 1048576
-    const blob = await makeZip(entries, (done, total) => total >= MB && progress(done / MB, Math.ceil(total / MB), ' MB'))
+    const blob = await makeZip(entries, (done, total) => total >= MB && progress(Math.round(done / MB), Math.round(total / MB), ' MB'))
     if (alive.current) { setZip(new File([blob], `${folder}.zip`, { type: 'application/zip' })); setZipSent(false) }
   })
 
@@ -328,7 +328,7 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
                   : <>The set is large, so it is saved to Downloads first. Open the Files app and AirDrop it from there.</>}
               </p>
             )}
-            {zipSent && <p className="ok">{large ? 'Saved as a file. On the Mac: Add from phone…' : 'Sent.'}</p>}
+            {zipSent && <p className="ok">{large ? 'Once AirDrop is done, on the Mac: Add from phone…' : 'Sent.'}</p>}
             <button type="button" className={`${zipSent ? 'secondary' : 'primary'} wide`} disabled={!!job} onClick={sendZip}>
               {zipSent ? 'Send it again' : `Send ${zip.name} (${mb(zip)})`}
             </button>
