@@ -2,7 +2,7 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
-## Unreleased
+## 0.8.8 (2026-12-30)
 
 - **Discarding a second picture of the same name no longer deletes the first.** With a folder opened directly, a picture you
   discard goes to `discarded` in that folder. When one of that name was there already, it was replaced. Now the earlier one
