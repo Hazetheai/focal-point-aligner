@@ -144,7 +144,7 @@ def test_a_large_zip_goes_in_parts(tmp_path):
 import {{ writeFileSync }} from 'node:fs';
 const bytes = new Uint8Array(70000).map((_, i) => (i * 31) & 255);
 const zip = await z.makeZip([{{ name: 'Set/IMG_1.jpeg', data: new Blob([bytes]) }}]);
-const now = new Date(2026, 11, 30, 9, 5);
+const now = new Date(2026, 11, 30, 9, 5, 7);
 const files = p.zipParts(zip, '28 Dec', {{ max: 30000, now }});
 for (const f of files) writeFileSync({json.dumps(str(tmp_path))} + '/' + f.name, new Uint8Array(await f.arrayBuffer()));
 const f = (...sizes) => sizes.map((size) => ({{ size }}));
@@ -156,7 +156,7 @@ console.log(JSON.stringify({{
     p.batchSize(f(50, 1), 0, {{ max: 10 }}), p.batchSize(f(1, 50, 1), 0, {{ max: 10 }}), p.batchSize([], 0)],
 }}));
 """, "z=zip.js", "p=parts.js")
-    assert got["names"] == [f"28 Dec at 09.05.zip.00{i}" for i in (1, 2, 3)]
+    assert got["names"] == [f"28 Dec at 2026-12-30 09.05.07.zip.00{i}" for i in (1, 2, 3)]
     assert max(got["sizes"]) == 30000 and sum(got["sizes"]) == got["all"]
     assert got["small"] == ["28 Dec.zip"]
     assert got["batches"] == [20, 6, 2, 1, 1, 0]

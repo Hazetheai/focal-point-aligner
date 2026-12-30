@@ -7,10 +7,10 @@ What changed for the person who uses the Focal Point Aligner, newest first.
 - Phone app: **Send to Mac works for large sets.** With a set of about 1 GB, Send turned the screen white, then black:
   the iPhone's browser engine takes everything that is shared into memory at once, and iOS closed the app. A set over
   200 MB now goes in parts of 200 MB, one after the other, and each can be sent again.
-  Update the computer too: it joins the parts by itself, in **Add from phone…**, and says so when some are missing.
+  Update the computer too: it joins the parts by itself, in **Add from phone…**, and says which one is missing.
 - Phone app: **the progress bar stays in view** while pictures, a video, a collage or a set are made, wherever Save and send
   is scrolled to. It is also larger, and it shows while the share sheet is being opened.
-- Phone app: pictures and clips to Photos also go at most 200 MB at a time, and a share that failed because the phone
+- Phone app: pictures and clips to Photos also go at most 200 MB at a time (a single larger clip still goes whole), and a share that failed because the phone
   could not read the files now says so. Before, it looked as if nothing had happened.
 
 ## 0.8.3 (2026-12-30)

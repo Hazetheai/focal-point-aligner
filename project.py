@@ -247,6 +247,8 @@ class _Joined(io.RawIOBase):
 
 
 class _PartsZip(zipfile.ZipFile):
+    _joined = None
+
     def __init__(self, paths):
         self._joined = io.BufferedReader(_Joined(paths), 1 << 20)
         try:
@@ -257,13 +259,26 @@ class _PartsZip(zipfile.ZipFile):
 
     def close(self):
         super().close()
-        self._joined.close()
+        if self._joined:
+            self._joined.close()
 
 
 def open_archive(path) -> zipfile.ZipFile:
     """A zip, whole or in parts. Parts still missing: BadZipFile, as the list of contents is in the last one."""
     path = archive_first(path)
     return _PartsZip(archive_files(path)) if _ZIP_PART.match(path.name) else zipfile.ZipFile(path)
+
+
+def parts_problem(path) -> str:
+    """What is wrong with a zip in parts that cannot be opened ("" when it can)."""
+    label, n = archive_name(archive_first(path)), len(archive_files(path))
+    try:
+        open_archive(path).close()
+    except zipfile.BadZipFile:
+        return f"{label} is not complete: part {n + 1} is missing. Send it from the phone (again)"
+    except OSError as e:
+        return f"{label} cannot be read now ({e.strerror or e}). Try again in a moment"
+    return ""
 
 
 def _archive_members(zf: zipfile.ZipFile, stem: str, label: str):
@@ -614,9 +629,7 @@ class Project:
             zf = open_archive(path)
         except (zipfile.BadZipFile, OSError) as e:
             if label != path.name:
-                n = len(archive_files(path))
-                raise ValueError(f"{label} is not complete: {n} part{'s are' if n != 1 else ' is'} here. "
-                                 "Send the others from the phone too") from e
+                raise ValueError(parts_problem(path) or f"{label} cannot be read") from e
             raise ValueError(f"{label} is not a zip archive") from e
         with zf:
             base, members, skipped = _archive_members(zf, Path(label).stem, label)

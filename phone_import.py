@@ -32,7 +32,7 @@ from pathlib import Path
 from aligner_core import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from focal_merge import respell
 from project import (ARCHIVE_STATE_FILES, PROJECT_FILE, Project, archive_files, archive_first, archive_name,
-                     open_archive, _archive_members, _archive_set_name, _UNSAFE_NAME,
+                     open_archive, parts_problem, _archive_members, _archive_set_name, _UNSAFE_NAME,
                      rename_when_free)
 from tags import is_online_only
 
@@ -44,7 +44,7 @@ VOICE_EXTENSIONS = {".m4a", ".qta", ".wav", ".aif", ".aiff", ".mp3", ".aac", ".c
 SILENT_EXTENSIONS = {".aae", ".xmp", ".thm", ".lrv", ".ini", ".db", ".json", ".txt", ".ds_store"}
 _HEIC_BRANDS = {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"}
 LEDGER_NAME = "phone_imports.json"
-_SENT_IN_PARTS = re.compile(r" at \d\d\.\d\d\.zip\.001$")   # as the phone app names them
+_SENT_IN_PARTS = re.compile(r" at \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.zip\.001$")   # as the phone app names them
 VOICE_FOLDER_NAME = "Voice for Live"
 MAX_DEPTH = 8                   # how deep the phone folder is searched (some importers make a folder per month)
 DAY_STARTS_AT = timedelta(hours=4)   # a night out counts with the day it began
@@ -413,9 +413,7 @@ def _collect(phone_folder, workdir, voice_folder, downloads, ledger: Ledger, eve
         path, size, at = first, sum(s.st_size for _, s in files), max((s.st_mtime for _, s in files), default=0)
         info = _zip_info(path, size, at) if files else None
         if info is None and _SENT_IN_PARTS.search(path.name):
-            notes["problems"].append(f"{archive_name(path)} is not complete yet: "
-                                     f"{len(files)} part{'s are' if len(files) != 1 else ' is'} here. "
-                                     "Send the others from the phone too.")
+            notes["problems"].append(parts_problem(path) or f"{archive_name(path)} cannot be read")
         if info is None or info["key"] in seen:
             return
         key = info["key"]

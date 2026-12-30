@@ -215,11 +215,9 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
   const sharePart = async (i) => {
     const r = await share([parts[i]])
     if (r !== 'shared' && r !== 'downloaded') return
-    if (i + 1 < parts.length) {
-      setPartsSent(Math.max(partsSent, i + 1))
-      return
-    }
-    setPartsSent(parts.length)
+    const sent = Math.max(partsSent, i + 1)
+    setPartsSent(sent)
+    if (sent < parts.length) return
     showToast(r === 'shared' ? 'Sent. On the Mac: Add from phone…' : 'Zip downloaded')
   }
 
@@ -332,11 +330,11 @@ export default function ExportSheet({ set, items, onClose, showToast }) {
             ) : (
               <p className="ok">{parts.length > 1 ? `All ${parts.length} parts sent.` : 'Sent.'}</p>
             )}
-            {partsSent > 0 && (
-              <button type="button" className="secondary wide" disabled={!!job} onClick={() => sharePart(partsSent - 1)}>
-                {parts.length > 1 ? `Send part ${partsSent} again` : 'Send it again'}
+            {parts.slice(0, partsSent).map((p, i) => (
+              <button key={p.name} type="button" className="secondary wide" disabled={!!job} onClick={() => sharePart(i)}>
+                {parts.length > 1 ? `Send part ${i + 1} again` : 'Send it again'}
               </button>
-            )}
+            ))}
           </>
         )}
       </section>

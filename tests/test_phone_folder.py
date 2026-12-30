@@ -737,7 +737,7 @@ def in_parts(whole: Path, count: int, name: str) -> list[Path]:
 def test_a_set_in_parts_is_one_set(place):
     whole = phone_zip(place.downloads / "Kanal.zip")
     size = whole.stat().st_size
-    parts = in_parts(whole, 5, "Kanal at 13.02")
+    parts = in_parts(whole, 5, "Kanal at 2026-12-30 13.02.05")
     found = place.scan()
     assert [(z["name"], z["path"], z["bytes"], z["media"]) for z in found["zips"]] == [("Kanal", str(parts[0]), size, 1)]
     assert found["problems"] == []
@@ -753,12 +753,12 @@ def test_a_set_in_parts_is_one_set(place):
 
 @pytest.mark.parametrize("missing", [0, 2, 4])
 def test_a_part_that_is_missing_is_said(place, missing):
-    parts = in_parts(phone_zip(place.downloads / "Kanal.zip"), 5, "Kanal at 13.02")
+    parts = in_parts(phone_zip(place.downloads / "Kanal.zip"), 5, "Kanal at 2026-12-30 13.02.05")
     kept = parts[missing].read_bytes()
     parts[missing].unlink()
     found = place.scan()
     assert found["zips"] == []
-    assert len(found["problems"]) == 1 and "Kanal at 13.02.zip is not complete yet" in found["problems"][0]
+    assert len(found["problems"]) == 1 and f"13.02.05.zip is not complete: part {missing + 1} is missing" in found["problems"][0]
     if missing:
         with pytest.raises(ValueError, match="not complete"):
             place.project.import_archive(parts[0])
@@ -766,8 +766,22 @@ def test_a_part_that_is_missing_is_said(place, missing):
     assert [z["name"] for z in place.scan()["zips"]] == ["Kanal"]
 
 
+@pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs file permissions")
+def test_a_part_that_cannot_be_read_is_not_called_missing(place):
+    parts = in_parts(phone_zip(place.downloads / "Kanal.zip"), 3, "Kanal at 2026-12-30 13.02.05")
+    parts[1].chmod(0)
+    try:
+        said = place.scan()["problems"]
+        assert len(said) == 1 and "cannot be read now" in said[0] and "missing" not in said[0]
+        with pytest.raises(ValueError, match="cannot be read now"):
+            place.project.import_archive(parts[0])
+    finally:
+        parts[1].chmod(0o644)
+    assert [z["name"] for z in place.scan()["zips"]] == ["Kanal"]
+
+
 def test_a_wrong_part_leaves_nothing(place):
-    parts = in_parts(phone_zip(place.downloads / "Kanal.zip"), 5, "Kanal at 13.02")
+    parts = in_parts(phone_zip(place.downloads / "Kanal.zip"), 5, "Kanal at 2026-12-30 13.02.05")
     parts[1].write_bytes(bytes(parts[1].stat().st_size))
     r = place.add([], [str(parts[0])])
     assert r["added"] == [] and len(r["failed"]) == 1

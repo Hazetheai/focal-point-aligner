@@ -654,11 +654,15 @@ export const scenarios = {
     const whole = await p.js(`(async () => {
       const files = window.__shared.flat()
       const b = new Uint8Array(await new Blob(files).arrayBuffer())
-      return { names: files.map((f) => f.name.replace(/at \\d\\d\\.\\d\\d/, 'at T')), size: b.length, start: [...b.slice(0, 4)], end: [...b.slice(-22, -18)] }
+      return { names: files.map((f) => f.name.replace(/at \\d{4}-\\d\\d-\\d\\d \\d\\d\\.\\d\\d\\.\\d\\d/, 'at T')), size: b.length, start: [...b.slice(0, 4)], end: [...b.slice(-22, -18)] }
     })()`)
     assert.ok(whole.names.every((n, i) => n.endsWith(` at T.zip.00${i + 1}`)), whole.names.join())
     assert.deepEqual([whole.start, whole.end], [[80, 75, 3, 4], [80, 75, 5, 6]])
     assert.ok(Math.abs(whole.size - size) < 200, 'bytes were lost')
+    await p.js(`${button('Send part 1 again')}.click()`) // any part, not only the last one
+    await p.until(`window.__shared.length === 4 && window.__shared[3][0].name.endsWith('.001')`, 'part 1 a second time')
+    await p.has(`.sheet p.ok`)
+    assert.match(await p.js(`document.querySelector('.sheet p.ok').textContent`), /All 3 parts sent/)
     assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
   },
 
