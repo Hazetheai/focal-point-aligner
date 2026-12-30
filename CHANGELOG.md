@@ -2,7 +2,7 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
-## 0.8.3 (not released yet)
+## 0.8.3 (2026-12-30)
 
 - Phone app: picking photos from the photo library could bring nothing, with no word about it. The likely cause (not
   confirmed on an iPhone yet) is a photo that is still in iCloud: when a single one cannot be loaded, the iPhone hands over
