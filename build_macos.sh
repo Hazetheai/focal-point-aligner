@@ -24,6 +24,9 @@ cp -R docs/user web/public/docs/user
 
 # shellcheck disable=SC1090
 source "$HOME/.cargo/env" 2>/dev/null || true
+# Rust writes where its parts lay on this computer into the program: leave the user name out
+CARGO_ENCODED_RUSTFLAGS="$(printf -- '--remap-path-prefix=%s=cargo\037--remap-path-prefix=%s=app' "${CARGO_HOME:-$HOME/.cargo}" "$ROOT")"
+export CARGO_ENCODED_RUSTFLAGS
 npm run build
 
 APP="$ROOT/src-tauri/target/release/bundle/macos/Focal Point Aligner.app"

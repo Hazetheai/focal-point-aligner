@@ -48,7 +48,9 @@ OTHER_TOP = ("arrangements", "arrangement_reversed", "arrangement_methods", "arr
 
 
 def sample(cid, name) -> Path:
-    return Path(CC.SAMPLES) / cid / name
+    """``name`` may hold a * : td-interop's own copy names some samples after other media."""
+    folder = Path(CC.SAMPLES) / cid
+    return next(iter(sorted(folder.glob(name)))) if "*" in name else folder / name
 
 
 def load(p):
@@ -195,12 +197,12 @@ def test_reads_every_sidecar(tmp_path, name):
 def test_leaves_depthseg_data_files_out(tmp_path):
     td = tmp_path / "touchdesigner"
     td.mkdir()
-    shutil.copy(sample("depthseg.manifest", "video_garden_walk_3.depthseg_manifest.json"), tmp_path / "depthseg_manifest.json")
+    shutil.copy(sample("depthseg.manifest", "video_*.depthseg_manifest.json"), tmp_path / "depthseg_manifest.json")
     is_data = data_file_filter(td)
     assert is_data("distance.mp4") and not is_data("video.mp4") and not is_data("depth.mp4")
     masks = tmp_path / "photos_set" / "touchdesigner" / "masks"
     masks.mkdir(parents=True)
-    shutil.copy(sample("depthseg.manifest", "photo_set_white_room.depthseg_manifest.json"),
+    shutil.copy(sample("depthseg.manifest", "photo_set_*.depthseg_manifest.json"),
                 tmp_path / "photos_set" / "depthseg_manifest.json")
     assert not data_file_filter(masks)("mask_000001.png")          # a matte is media to the Aligner
 
@@ -208,4 +210,4 @@ def test_leaves_depthseg_data_files_out(tmp_path):
 def test_export_paths_resolve(tmp_path):
     rec = load(sample("fpa.export", "aligner.fpa_export.json"))
     assert str(provenance.resolve_stored(rec, "focal_points", tmp_path)).endswith("focal_points.json")
-    assert str(provenance.resolve_stored(rec["files"][0], "source_path", tmp_path)).endswith("garden_dawn.jpg")
+    assert str(provenance.resolve_stored(rec["files"][0], "source_path", tmp_path)).endswith("_dawn.jpg")

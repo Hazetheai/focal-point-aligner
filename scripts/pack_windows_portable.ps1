@@ -43,6 +43,12 @@ if (-not (Test-Path $ExePath)) {
   Write-Error "Missing $ExePath - build first with .\scripts\build_windows.ps1"
 }
 
+# A program built without scripts\build_windows.ps1 holds this computer's user name
+$Inside = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($ExePath))
+if ($Inside.Contains($env:USERPROFILE)) {
+  Write-Error "$ExePath holds paths of this computer ($env:USERPROFILE). Build it with .\scripts\build_windows.ps1"
+}
+
 $PortableName = "FocalPointAligner-portable-v$Version"
 $OutRoot = Join-Path $Root "releases"
 $Dest = Join-Path $OutRoot $PortableName
