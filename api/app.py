@@ -10,6 +10,7 @@ import shutil
 import struct
 import subprocess
 import threading
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Optional
 from urllib.parse import unquote
@@ -988,7 +989,8 @@ def discard(index: Optional[int] = None):
     core = _core()
     if index is not None:
         core.navigate_to(index)
-    core.discard_current()
+    with _clips_let_go():
+        core.discard_current()
     if not core.image_files:
         return {"empty": True, **core.session_snapshot()}
     return core.session_snapshot()
@@ -1208,7 +1210,8 @@ def export_images(body: ExportBody):
         def worker():
             try:
                 if mode == "in_place":
-                    report = core.export_in_place(orientation, progress_callback=progress)
+                    with _clips_let_go():
+                        report = core.export_in_place(orientation, progress_callback=progress)
                     q.put(("done", {
                         **report,
                         "mode": "in_place",
@@ -1290,6 +1293,46 @@ def media_frame(idx: int, frame: Optional[int] = None):
     return _media_file(frame_path, "image/jpeg", cache=False)
 
 
+class _ClipFrames:
+    """Frames of a playing clip. ffmpeg keeps the clip open, and Windows moves, renames and trashes no open
+    file: what does that goes inside ``_clips_let_go()``."""
+
+    playing: set = set()
+    files = threading.Lock()   # held while files are moved: nothing starts to play then
+
+    def __init__(self, frames):
+        self._frames = frames
+        self._turn = threading.Lock()   # one frame is read, or the reading ended, at a time
+        self._started = self._over = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if not self._started:
+            with self.files:
+                self.playing.add(self)
+            self._started = True
+        with self._turn:
+            if self._over:
+                raise StopIteration
+            return next(self._frames)
+
+    def close(self):
+        with self._turn:
+            self._over = True
+            self._frames.close()   # ends ffmpeg and waits for it
+        self.playing.discard(self)
+
+
+@contextmanager
+def _clips_let_go():
+    with _ClipFrames.files:
+        for clip in list(_ClipFrames.playing):
+            clip.close()
+        yield
+
+
 class _FrameStream(StreamingResponse):
     """Ends its generator, and with it ffmpeg, as soon as the page stops listening (Pause)."""
 
@@ -1320,6 +1363,8 @@ def media_play(idx: int, start: int = 0, end: Optional[int] = None):
     fps = float(meta.get("fps") or 30)
 
     def frames():
+        if not path.exists():   # moved while this waited
+            return
         times = video_frame_times(path) or []
         for n, frame in iter_video_frames(path, max(0, start), end, fit=1280):
             if frame is None:
@@ -1329,7 +1374,7 @@ def media_play(idx: int, start: int = 0, end: Optional[int] = None):
                 return
             yield struct.pack(">dI", times[n] if n < len(times) else n / fps, len(jpeg)) + jpeg.tobytes()
 
-    return _FrameStream(frames(), media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
+    return _FrameStream(_ClipFrames(frames()), media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/media/thumb/{idx}")
@@ -1412,8 +1457,9 @@ def video_stills(body: StillsBody):
 
         def worker():
             try:
-                report = core.extract_stills(idx, body.sections, body.keep_clip, progress=progress,
-                                             clip_timing=body.clip_timing)
+                with nullcontext() if body.keep_clip else _clips_let_go():   # it is set aside
+                    report = core.extract_stills(idx, body.sections, body.keep_clip, progress=progress,
+                                                 clip_timing=body.clip_timing)
                 q.put(("done", {**report, "session": core.session_snapshot()}))
             except StillsError as e:
                 q.put(("error", str(e)))
@@ -1574,12 +1620,13 @@ def batch_next():
 
 @app.post("/batch/merge")
 def batch_merge(body: MergeBody):
-    report = merge_folders(
-        [Path(s) for s in body.sources],
-        Path(body.dest),
-        use_aligned=body.use_aligned,
-        delete_sources=body.delete_sources,
-    )
+    with _clips_let_go():
+        report = merge_folders(
+            [Path(s) for s in body.sources],
+            Path(body.dest),
+            use_aligned=body.use_aligned,
+            delete_sources=body.delete_sources,
+        )
     return report
 
 
@@ -1601,12 +1648,13 @@ def media_fix_extensions(body: FixExtensionsBody):
     folder = Path(body.folder).expanduser().resolve()
     if not folder.is_dir():
         raise HTTPException(400, f"Not a directory: {folder}")
-    if body.tree:
-        report = fix_media_extensions_tree(folder, dry_run=body.dry_run)
-        touched = [Path(r["folder"]).resolve() for r in report["folders"] if r.get("renamed")]
-    else:
-        report = fix_media_extensions(folder, dry_run=body.dry_run)
-        touched = [folder] if report.get("renamed") else []
+    with _clips_let_go():
+        if body.tree:
+            report = fix_media_extensions_tree(folder, dry_run=body.dry_run)
+            touched = [Path(r["folder"]).resolve() for r in report["folders"] if r.get("renamed")]
+        else:
+            report = fix_media_extensions(folder, dry_run=body.dry_run)
+            touched = [folder] if report.get("renamed") else []
     # An open session on a renamed folder holds stale paths: drop it (Start reopens it).
     if not body.dry_run and _session is not None and Path(_session.input_folder).resolve() in touched:
         _session = None
@@ -1928,7 +1976,8 @@ def workdir_merge(body: WorkdirMergeBody):
 def workdir_fix_extensions(body: WorkdirFixBody):
     """Fix extensions in in-workdir sets; external folders are never renamed."""
     global _session
-    report = _proj().fix_extensions(dry_run=body.dry_run)
+    with _clips_let_go():
+        report = _proj().fix_extensions(dry_run=body.dry_run)
     if not body.dry_run and report["renamed"]:
         _session = None
     return _workdir_payload({"report": report})
