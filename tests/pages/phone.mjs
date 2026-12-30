@@ -208,13 +208,13 @@ export const scenarios = {
     const undone = await p.js(`(() => { const b = document.querySelector('.toast-action'); b?.click(); return !!b })()`)
     await orderIs((o) => o.includes('p3.jpg') && o.includes('p1.jpg') === undone, 'the added photo in the order')
   },
-  async remove_sort_undo({ p, newSet, tab, order, undo }) {
+  async remove_sort_undo({ p, newSet, tab, order, orderIs, undo }) {
     await newSet('p1.jpg', 'p2.jpg', 'p3.jpg', 'p4.jpg')
     await p.click(byLabel('Remove this photo'))
     await tab('Arrange')
     await p.click(byLabel('Reverse the order'))
-    await undo()
-    assert.ok((await order()).includes('p1.jpg'), 'the removed photo did not come back')
+    await undo() // what is written first can still be the reversed order
+    await orderIs((o) => o.includes('p1.jpg'), 'the removed photo to come back')
     assert.deepEqual((await order()).filter((n) => n !== 'p1.jpg'), ['p4.jpg', 'p3.jpg', 'p2.jpg'], 'Undo also undid the new order')
   },
   async remove_close({ p, newSet, reload, written }) {
