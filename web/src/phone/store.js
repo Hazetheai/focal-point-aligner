@@ -351,6 +351,8 @@ export function useSet(id, onSaveError) {
   const putBack = (list) => {
     for (const it of list) { gone.current.delete(it.id); dirty.current.items.add(it.id) }
   }
+  /** Removed, and not deleted yet: Undo can bring it back. */
+  const isGone = useCallback((id) => gone.current.has(id), [])
   const deleteFiles = (ids) => {
     for (const id of ids) gone.current.delete(id)
     return db.deleteItems(ids)
@@ -451,7 +453,7 @@ export function useSet(id, onSaveError) {
     if (drop.length) db.deleteItems(drop)
   }, [])
 
-  return { set: state?.set, items: state?.items, updateSet, updateItem, addItems, removeItems, insertStills, applyWeave, flush }
+  return { set: state?.set, items: state?.items, updateSet, updateItem, addItems, removeItems, insertStills, applyWeave, isGone, flush }
 }
 
 // ------------------------------------------------------------------ import
@@ -960,8 +962,8 @@ export async function makeStills(clip, set, plan, takenNames, onProgress, cancel
  * once per clip), runs and singles (sharing their source's file). Nothing joins the set here;
  * on a failure or Cancel what was made is deleted again. Returns what useSet.applyWeave takes.
  */
-export async function makeWeave(set, picks, items, sources, onProgress, cancel = { on: false }) {
-  const plan = weavePlan(picks, items, sources, db.newId)
+export async function makeWeave(set, picks, items, sources, onProgress, cancel = { on: false }, isGone) {
+  const plan = weavePlan(picks, items, sources, db.newId, isGone)
   const dropped = new Set(plan.drop)
   const taken = new Set([...items.values()].filter((it) => !dropped.has(it.id)).map((it) => it.name))
   const { stills, runs, singles, masters } = plan.make

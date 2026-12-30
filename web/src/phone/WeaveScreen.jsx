@@ -98,7 +98,7 @@ function useSource(sourceId, items) {
   return { loaded: !!src, source: src?.set || null, sources, library }
 }
 
-export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose, showToast }) {
+export default function WeaveScreen({ set, items, updateSet, applyWeave, isGone, onClose, showToast }) {
   const landscape = useLandscape()
   const { loaded, source, sources, library } = useSource(set.weave.source, items)
   const [picks, setPicks] = useState(() => set.weave.picks || picksFromItems(set.arrangements.original || [], items, set.weave.patterns || {}))
@@ -408,7 +408,7 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
     const cancel = { on: false }
     setBusy({ label: 'Making the weave', done: 0, total: 0, onCancel: () => { cancel.on = true } })
     try {
-      const out = await makeWeave(set, picks, items, sources, (d, t) => setBusy((b) => (b ? { ...b, done: d, total: t } : b)), cancel)
+      const out = await makeWeave(set, picks, items, sources, (d, t) => setBusy((b) => (b ? { ...b, done: d, total: t } : b)), cancel, isGone)
       applyWeave(out)
       setBusy(null)
       onClose(true)
@@ -419,7 +419,7 @@ export default function WeaveScreen({ set, items, updateSet, applyWeave, onClose
   }
 
   // ------------------------------------------------------------------ preview
-  const shownPick = view ? picks.findIndex((p) => p.id === view) : -1
+  const shownPick = view ? picks.findIndex((p, i) => p.id === view && vitems[i]) : -1 // one that was removed has nothing to show
   const previewItem = play ? play.item : (shownPick >= 0 ? vitems[shownPick] : openItem)
   const previewFrame = play ? play.frame : (shownPick >= 0 ? rangeOf(vitems[shownPick]).work : ph)
   const previewTitle = play

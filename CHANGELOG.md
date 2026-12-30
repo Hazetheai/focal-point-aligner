@@ -8,6 +8,8 @@ What changed for the person who uses the Focal Point Aligner, newest first.
   frame, trim and tags of its own. It takes no extra room: a duplicated clip is sent to the computer once, and the copy
   arrives as a link to it (the computer needs Aligner 0.8.6 or newer).
 - Phone app: photos and stills added to a weave you left without **Done** are no longer dropped, and deleted, by the next Done.
+- Phone app: a picture removed from an unfinished weave no longer goes missing when **Done** makes it again within a few
+  seconds, and tapping the empty place of a removed one no longer stops the Weave screen.
 
 ## 0.8.6 (2026-12-30)
 

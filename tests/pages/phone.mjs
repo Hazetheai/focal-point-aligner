@@ -490,7 +490,7 @@ export const scenarios = {
     assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
   },
   /** A weave left without Done has a draft: what joins the set meanwhile is still there after Done. */
-  async duplicate_in_a_weave_with_a_draft({ p, choose, newSet, tab, stored, undo }) {
+  async duplicate_in_a_weave_with_a_draft({ p, choose, newSet, tab, stored, undo, reload }) {
     await newSet('c1.mp4', 'p1.jpg')
     const wide = (w, h) => p.cmd('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: true })
     const weave = async () => (await stored()).sets.find((s) => s.weave)
@@ -532,6 +532,41 @@ export const scenarios = {
     const { items } = await stored()
     const names = (await weave()).order.map((id) => items.find((it) => it.id === id)?.name)
     assert.ok(names[1].includes('__dup') && names[3] === 'p2.jpg', names.join())
+    // A copy that was removed again: its empty place in the draft can be tapped.
+    await p.click(byLabel('Weave'))
+    await take(5)
+    await p.click(byLabel('Leave the weave'))
+    await wide(390, 844)
+    await tab('Focal')
+    await p.click('.film:first-child')
+    await p.still('.stage')
+    await p.click(byLabel('Duplicate'))
+    await p.until(async () => (await weave()).weave.picks.length === 6, 'the copy in the draft')
+    await p.click(byLabel('Remove this photo'))
+    await p.until(async () => (await weave()).order.length === 4, 'the copy to be gone')
+    // A pick that was removed is made again by Done, and is still there when the time for Undo ends.
+    await p.click('.film:first-child')
+    await p.until("document.querySelector('.navrow-pos').textContent === '1/4'", 'the first picture')
+    const first = (await weave()).order[0]
+    await p.click(byLabel('Remove this photo'))
+    await p.until(async () => (await weave()).order.length === 3, 'the first picture to be gone')
+    await wide(844, 390)
+    await tab('Arrange')
+    await p.click(byLabel('Weave'))
+    await p.still('.wv-rtile[data-i="1"]')
+    await p.mouse('.wv-rtile[data-i="1"]', [0.5, 0.5])
+    await p.idle()
+    assert.ok(await p.js("!!document.querySelector('.wv-rtile')"), 'the Weave screen is gone after tapping an empty place')
+    await finish(5)
+    await wide(390, 844)
+    await tab('Focal')
+    await p.click(byLabel('Duplicate')) // its message takes the place of Undo
+    await p.until(async () => !(await stored()).items.some((it) => it.id === first), 'the removed picture to be deleted')
+    await reload()
+    const after = await stored()
+    const made = after.sets.find((s) => s.weave).order
+    assert.equal(made.length, 6)
+    assert.ok(made.every((id) => after.items.some((it) => it.id === id)), 'a picture Done made again was deleted')
     assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
   },
   /** No space left: said, and nothing half made. */

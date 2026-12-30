@@ -30,7 +30,7 @@ const WEAVE_KEY = 'fpa-phone-weave' // the weave set whose Weave screen is open
 export default function SetScreen({ setId, onClose, onOpenSet, note }) {
   const [toasts, showToast] = useToast()
   const s = useSet(setId, useCallback((e) => showToast(`Not saved: ${db.whyNotSaved(e)}`), [showToast]))
-  const { set, items, updateSet, updateItem, addItems, removeItems, insertStills, applyWeave, flush } = s
+  const { set, items, updateSet, updateItem, addItems, removeItems, insertStills, applyWeave, isGone, flush } = s
   const [weaving, setWeaving] = useState(() => sessionStorage.getItem(WEAVE_KEY) === setId)
   const [tab, setTab] = useState(() => sessionStorage.getItem('fpa-phone-tab') || 'focal')
   const [sheet, setSheet] = useState(null) // 'size' | 'export'
@@ -184,7 +184,7 @@ export default function SetScreen({ setId, onClose, onOpenSet, note }) {
   if (weaving && set.weave) {
     return (
       <>
-        <WeaveScreen set={set} items={items} updateSet={updateSet} applyWeave={applyWeave} showToast={showToast}
+        <WeaveScreen set={set} items={items} updateSet={updateSet} applyWeave={applyWeave} isGone={isGone} showToast={showToast}
           onClose={(made) => { setWeaving(false); if (made) setTab('arrange') }} />
         <Toasts toasts={toasts} />
       </>

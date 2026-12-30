@@ -301,11 +301,12 @@ export function stepHold(hold, dir, paceFrames) {
  * `items` = the weave set's items (Map), `sources(id)` = the source clip / photo.
  * A pick whose item no longer stands for it (another kind or frame) is made again under a
  * new id (`newId`), so an item and its file are never overwritten in place.
+ * So does one that was removed and can still be brought back (`isGone`): when that time ends its id is deleted.
  * Returns {make: {stills, runs, singles, masters}, patch: [{id, run?: [a, b], patch?}], drop, order, ids, patterns}.
  * `ids` maps a pick's id to its item's id when they differ. Patterns are made as their pieces
  * (runs); `patterns` keeps their rules by id, so the weave can fold the pieces back into them.
  */
-export function weavePlan(allPicks, items, sources, newId) {
+export function weavePlan(allPicks, items, sources, newId, isGone = () => false) {
   const patterns = Object.fromEntries(allPicks.filter(isPattern).map((p) => [p.id, p]))
   const picks = flattenPicks(allPicks, (id) => sources(id)?.frame_count || 0).flat
   const make = { stills: [], runs: [], singles: [], masters: [] }
@@ -332,8 +333,8 @@ export function weavePlan(allPicks, items, sources, newId) {
       continue
     }
     if (!sources(p.src)) continue // its source is gone and it was never made
-    const np = made ? { ...p, id: newId() } : { ...p, kind }
-    if (made) ids[p.id] = np.id
+    const np = made || isGone(p.id) ? { ...p, id: newId() } : { ...p, kind }
+    if (np.id !== p.id) ids[p.id] = np.id
     order.push(np.id)
     if (kind === 'still') make.stills.push({ ...np, kind })
     else if (kind === 'run') make.runs.push({ ...np, kind })
