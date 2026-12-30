@@ -441,6 +441,7 @@ function SortableThumb({
     >
       <img
         className={aligned && img.focal && isPlace(img) ? 'placed' : undefined}
+        crossOrigin="anonymous"
         src={src}
         alt={img.filename}
         loading="lazy"
@@ -1140,7 +1141,7 @@ function SidePane({ img, label, onOpen }) {
     <button type="button" className="side-thumb" onClick={onOpen} title={`Go to ${img.filename}`}>
       <span className="side-label">{label}</span>
       <span className="side-frame">
-        <img src={src} alt={img.filename} />
+        <img crossOrigin="anonymous" src={src} alt={img.filename} />
       </span>
       <span className="side-name">{img.filename}</span>
     </button>
@@ -1988,6 +1989,7 @@ function FocalStage({
         <img
           ref={imgRef}
           className="full"
+          crossOrigin="anonymous"
           src={stageSrc}
           alt=""
           draggable={false}
@@ -2204,6 +2206,7 @@ function PreviewStage({
         const im = new Image()
         im.onload = () => resolve(im)
         im.onerror = () => reject(new Error(`frame ${f}`))
+        im.crossOrigin = 'anonymous'
         im.src = urlFor(f)
       })
     }
@@ -2999,6 +3002,7 @@ function PreviewStage({
           <img
             ref={imgRef}
             className="preview-source"
+            crossOrigin="anonymous"
             src={sourceSrc}
             alt=""
             draggable={false}
@@ -3016,6 +3020,7 @@ function PreviewStage({
           {neighborSrc && neighborOpacity > 0 && (
             <img
               className="preview-neighbor"
+              crossOrigin="anonymous"
               src={neighborSrc}
               alt=""
               draggable={false}
@@ -3074,7 +3079,7 @@ function NeighborCell({ side, img, session, onGo }) {
       aria-label={`Go to the ${label.toLowerCase()} picture`}
       onClick={onGo}
     >
-      <img src={src} alt="" draggable={false} />
+      <img crossOrigin="anonymous" src={src} alt="" draggable={false} />
       <span className="preview-neighbor-label">{label}</span>
     </button>
   )

@@ -39,6 +39,8 @@ React (Vite) front end, FastAPI back end (`api/app.py`, port **8765**, or a free
 
 The desktop app starts the API (`python -m api.app`) and passes its own process id in `FPA_PARENT_PID`; the API exits as soon as the app is gone, even after a crash or force quit, and the app also stops it on quit. At start, if port 8765 is held by an engine from this same checkout (`GET /health` reports `pid` and `root`), that leftover engine is stopped first. Anything else on the port is left alone, such as the engine of another copy of the app: this copy's engine then gets a free port. The page learns port and owner from `window.fpaEngine` and refuses an engine that another app started (`parent` in `/health`).
 
+The API answers the app's own pages and programs that are not browsers (`curl`, scripts). Requests from any other web page get 403, also for pictures, scripts and frames, which carry no `Origin` (`OwnPagesOnly` in `api/app.py`).
+
 ## Command line
 
 `./focalpoint --help` — the CLI works on plain folders (`fix-extensions <folder> [--tree] [--dry-run]`, export, …).

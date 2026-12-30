@@ -775,6 +775,33 @@ export const scenarios = {
     assert.ok((await p.js('window.__net.log')).every((line) => line.includes(` ${engine}/`)))
     await undo()
   },
+  /** The app's window shows its pictures and clips on every tab; the same address in a page that only names it
+   *  shows nothing (any web page could show the open picture and learn its size). */
+  async app_pictures_only_there({ p, engine, open, at, tab, setFocals, appWindow }) {
+    await setFocals('film', [[0, 100, 100], [1, 160, 90, 5], [2, 200, 200]])
+    const undo = await appWindow()
+    await p.has('.set-row')
+    await open('film')
+    const shown = (where) => p.until(`(() => { const all = [...document.querySelectorAll(${JSON.stringify(where)})]; return all.length && all.every((i) => i.complete && i.naturalWidth) })()`, where)
+    for (const name of ['c1.mp4', 'c2.mp4', 'c3.jpg']) {
+      await at(name)
+      await shown('.stage-photo img')
+      await shown('.side-frame img')
+      if (name !== 'c3.jpg') await p.keys('ArrowRight')
+    }
+    await tab('Preview')
+    await shown('.preview-source')
+    await tab('Arrange')
+    await shown('.thumb img')
+    const strangers = `Promise.all(['original', 'frame', 'thumb', 'preview'].map((kind) => new Promise((done) => {
+      const im = new Image()
+      im.onload = () => done(kind + ' ' + im.naturalWidth)
+      im.onerror = () => done('nothing')
+      im.src = '${engine}/media/' + kind + '/0'
+    })))`
+    assert.deepEqual(await p.js(strangers), Array(4).fill('nothing'))
+    await undo()
+  },
   /** A first start on a slow computer can take longer than the start screen is willing to stay empty. */
   async opener_waits_long({ p, url }) {
     const { identifier } = await p.cmd('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {

@@ -464,5 +464,6 @@ The GUI uses the working directory; these rules still hold for `/batch*` and the
 - Crop/reorder/export logic stays in `aligner_core.py` (no React).
 - Prefer remapping index dicts from filenames after discard/reorder over ad-hoc UI rebuilds.
 - Keep Original / Preview / Arrange on the same `current_idx`.
+- The engine answers its own pages and programs that are not browsers, never a web page from elsewhere (`OwnPagesOnly` in `api/app.py`: `Origin`, `Host`, `Sec-Fetch-Site`). The desktop window is another site than the engine, so an `<img>` or `Image()` with a `mediaUrl` needs `crossOrigin="anonymous"` before its `src`, or it stays empty there (it works in the development page all the same).
 - Preview/media generation must not invent saved focals for unset images.
 - Do not reintroduce a PyQt GUI or PyInstaller packaging.

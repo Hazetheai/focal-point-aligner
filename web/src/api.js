@@ -178,8 +178,11 @@ export const api = {
   videoKeyframeDelete: (body) => req('/video/keyframe/delete', { method: 'POST', body: JSON.stringify(body) }),
 }
 
+/** A picture of the open set. Every <img> and Image() that shows one needs crossOrigin="anonymous": without it the
+ *  engine cannot tell the desktop app's window from a web page elsewhere, and refuses (api/app.py, OwnPagesOnly).
+ *  cors=1: an address of its own, so that a picture kept by the browser from before is not used for it. */
 export function mediaUrl(kind, idx, extra = '') {
-  return `${API_BASE}/media/${kind}/${idx}${extra}`
+  return `${API_BASE}/media/${kind}/${idx}${extra ? `${extra}&` : '?'}cors=1`
 }
 
 export async function pickFolder(title = 'Select folder') {
