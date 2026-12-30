@@ -336,7 +336,8 @@ export const scenarios = {
     await cancel()
     await note('Nothing added')
     assert.ok(await p.js("!!document.querySelector('.toast-action')"), 'the note ended Undo')
-    assert.deepEqual(await p.box('.toast-action'), where, 'Undo moved')
+    const now = await p.box('.toast-action') // (centred text: Windows' font widths round to another 1/128 px)
+    assert.ok(Math.abs(now.x - where.x) < 0.5 && Math.abs(now.y - where.y) < 0.5, `Undo moved from ${where.x}, ${where.y} to ${now.x}, ${now.y}`)
     await choose('p3.jpg')
     await note('Added 1')
     assert.ok(await p.js(`(() => {
