@@ -6,7 +6,7 @@ import { NOTHING_ARRIVED } from '../engine/importNote.js'
 
 export default function PhotoInput({ inputRef, onFiles, showToast }) {
   const nothing = useRef(null)
-  useEffect(() => { nothing.current = () => showToast(NOTHING_ARRIVED, { ms: 10000 }) })
+  useEffect(() => { nothing.current = () => showToast(NOTHING_ARRIVED, { quiet: true, ms: 8000 }) })
   useEffect(() => {
     const el = inputRef.current
     const cancelled = () => nothing.current()

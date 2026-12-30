@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-/** One toast at a time: { text, action?: {label, run}, onGone? }. */
+/** One toast at a time: { text, action?: {label, run}, onGone?, quiet? }. A quiet one also goes with the next tap. */
 export function useToast() {
   const [toast, setToast] = useState(null)
   const timer = useRef(null)
@@ -26,6 +26,12 @@ export function useToast() {
     setToast(null)
     t?.action?.run()
   }, [])
+  const quiet = !!toast?.quiet
+  useEffect(() => {
+    if (!quiet) return undefined
+    document.addEventListener('pointerdown', finish, true)
+    return () => document.removeEventListener('pointerdown', finish, true)
+  }, [quiet, finish])
   useEffect(() => () => { clearTimeout(timer.current); current.current?.onGone?.() }, [])
   return [toast ? { ...toast, act } : null, show]
 }

@@ -1,6 +1,7 @@
 // What to say about picked files that did not make it into a set: which ones, why, what to do.
 
-export const NOTHING_ARRIVED = 'No photos arrived. If you chose some, one may still be in iCloud, and the iPhone then hands over none: open them in Photos first, or save them to Files and choose them there'
+// Also right when the person only closed the picker: the page cannot tell the two apart.
+export const NOTHING_ARRIVED = 'Nothing added. If you did choose photos, one may still be in iCloud: open them in Photos first, or save them to Files'
 
 const NAMES_MAX = 3
 

@@ -4,9 +4,10 @@ What changed for the person who uses the Focal Point Aligner, newest first.
 
 ## 0.8.3 (not released yet)
 
-- Phone app: when no photo arrives from the photo library, the app says so and what to do. The iPhone hands over none of
-  the photos you picked when a single one cannot be loaded, for example because it is still in iCloud; before, nothing
-  happened and nothing was said. Photos and clips that arrive but cannot be read are all named, with what to do.
+- Phone app: picking photos from the photo library could bring nothing, with no word about it. The likely cause (not
+  confirmed on an iPhone yet) is a photo that is still in iCloud: when a single one cannot be loaded, the iPhone hands over
+  none of them. The app cannot change that, but now says that nothing was added and what to do. Photos and clips that
+  arrive but cannot be read are all named, with what to do.
 
 ## 0.8.2 (2026-12-28)
 

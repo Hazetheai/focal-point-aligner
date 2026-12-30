@@ -8,7 +8,7 @@ The phone app frames photos and video clips the same way as the desktop app, on 
 2. Tap **Share**, then **Add to Home Screen**, and open the app from there. Only then does the iPhone keep your photos and focal points for good; in Safari alone it may clear them after a while.
 3. Tap **New set from Photos** and pick photos and clips. The app keeps its own copy; your Photos library is never changed.
 
-If nothing arrives after you picked photos, one of them is probably still in iCloud (**Optimise iPhone Storage**) and could not be loaded; the iPhone then hands over none of them. Open the photos in Photos while you are online, or choose fewer at a time to find the one, then pick them again. Saving them to **Files** and choosing them there works too. Pictures that arrive but cannot be read are named in a message.
+If nothing is added after you picked photos, one of them may still be in iCloud (**Optimise iPhone Storage**): the iPhone hands over none of them when one cannot be loaded. Open the photos in Photos while you are online, or choose fewer at a time to find the one, then pick them again. Saving them to **Files** and choosing them there works too. Pictures that arrive but cannot be read are named in a message.
 
 Your sets are listed on the first screen. Tap a set to open it. Its **⋯** button renames, copies, archives or deletes it:
 

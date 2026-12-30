@@ -57,7 +57,7 @@ export function Sheet({ title, onClose, children, full = false }) {
 export function Toast({ toast }) {
   if (!toast) return null
   return (
-    <div className="toast" role="status">
+    <div className={`toast${toast.quiet ? ' quiet' : ''}`} role="status">
       <span>{toast.text}</span>
       {toast.action && <button type="button" className="toast-action" onClick={toast.act}>{toast.action.label}</button>}
     </div>

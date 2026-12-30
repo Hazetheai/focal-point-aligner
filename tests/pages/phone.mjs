@@ -105,9 +105,11 @@ export const scenarios = {
   /** iOS sends only `cancel` when one photo of a pick cannot be loaded (still in iCloud). */
   async pick_nothing_arrives({ p, newSet, tab }) {
     const cancel = () => p.js(`document.querySelector('input[type=file]').dispatchEvent(new Event('cancel', { bubbles: true })) && 0`)
-    const told = () => p.until(`/No photos arrived.*iCloud.*Files/.test(document.querySelector('.toast')?.textContent || '')`, 'what to do when no photo arrived', 3000)
+    const told = () => p.until(`/Nothing added.*iCloud.*Files/.test(document.querySelector('.toast')?.textContent || '')`, 'what to do when no photo arrived', 3000)
     await cancel()
     await told()
+    await p.mouse('.home', [0.5, 0.3]) // the note is quiet: the next tap takes it away
+    await p.gone('.toast', 2000)
     await newSet('p1.jpg')
     await tab('Arrange')
     await cancel()
