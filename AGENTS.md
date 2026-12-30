@@ -362,7 +362,7 @@ Montage (TouchDesigner player; `MontageEngine.py` `source_rect` / `_fpa_crop` / 
 1. **`apply_arrange_order(order)`** takes `new_position → old_index`, requires `len(order) == len(image_files)`, returns `False` on mismatch.
 2. After a successful reorder, **`current_idx` must follow the same file** (`old_to_new[old_current]`). Silent slot-stay was a bug: Original/Preview showed a different image.
 3. **Export order == `image_files` order.** Slot `i` is `image_files[i]` with `focal_points[i]`.
-4. **Discards** move the file to `<input>/discarded/` and compact all index dicts (no gaps). Nothing there is replaced: a file of that name set aside before is renamed `<stem>_2<ext>`, with its list name, entry and tags (`_make_room_in_discarded`); in `discarded/invalid/` the new one gets the number.
+4. **Discards** move the file to `<input>/discarded/` and compact all index dicts (no gaps). Nothing there is replaced: a file of that name set aside before is renamed `<stem>_2<ext>`, with its list name, entry and tags (`_make_room_in_discarded`; the new name is saved before the file moves). Opening the folder does the same when another picture came in under a discarded one's name (`_part_from_discarded`; not when it is the same picture: a discard still being synced), so what the new one gets is not the old one's; in `discarded/invalid/` the new one gets the number.
 5. Web Arrange uses **filename** as the dnd-kit id (indices remapped 0..n-1 after save). Optimistic reorder then `POST /order`.
 
 ## Keyboard
@@ -422,7 +422,7 @@ The GUI uses the working directory; these rules still hold for `/batch*` and the
 - `tests/test_crop_math.py` — crop / render_aligned.
 - `tests/test_api.py` — FastAPI session, media, export, navigate no-op at ends, `/diagnostics` checks, `/health` pid/root, engine exits with its parent (`FPA_PARENT_PID`).
 - `tests/test_core_io.py` — header probe, EXIF size, filename-keyed cache, confirm does not write full-res.
-- `tests/test_discard_same_name.py` — two files of one name set aside: both kept, listed and brought back (umlauts, capitals, a file in use, damaged files, Undo of stills).
+- `tests/test_discard_same_name.py` — two files of one name set aside: both kept, listed and brought back (umlauts, capitals, a file in use, the app stopped halfway, damaged files, Undo of stills).
 - `tests/test_batch.py` — discovery, merge, move-aligned.
 - `tests/test_arrange_order.py` — discard → reorder → persist; **current_idx follows the file**.
 - `tests/test_presets_import_arrange.py` — size retarget, import SSE, list naming patterns, AutoArrange SSE, reverse lit state.

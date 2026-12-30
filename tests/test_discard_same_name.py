@@ -183,3 +183,99 @@ def test_undo_of_stills_brings_back_its_own_clip(tmp_path):
     assert (folder / "walk.mp4").read_bytes() == clips[1]
     assert (folder / "discarded" / "walk_2.mp4").read_bytes() == clips[0]
     assert core.discarded_names() == ["walk_2.mp4"]
+
+
+def test_what_the_new_picture_gets_is_not_the_discarded_one_s(tmp_path):
+    """The new a.png gets its own focal point and tags, and the app is closed before it is discarded too."""
+    folder = tmp_path / "set"
+    _img(folder / "z.png", 1)
+    _img(folder / "a.png", 100)
+    montage = folder / "montage.json"
+    montage.write_text(json.dumps({"assets": {"a.png": {"tags": ["old"]}}}), encoding="utf-8")
+    core = _open(folder)
+    _focal(core, "a.png", 11)
+    _discard(core, "a.png")
+
+    _img(folder / "a.png", 200)
+    core = _open(folder)
+    assert core.discarded_names() == ["a_2.png"]
+    _focal(core, "a.png", 22)
+    side = json.loads(montage.read_text(encoding="utf-8"))
+    side["assets"]["a.png"]["tags"] = ["new"]
+    montage.write_text(json.dumps(side), encoding="utf-8")
+
+    core = _open(folder)
+    assert core.restore_discarded("a_2.png") == (True, None)   # it need not wait for the new one to go
+    core = _open(folder)
+    assert {f.name: core.focal_points[i][0] for i, f in enumerate(core.image_files) if i in core.focal_points} \
+        == {"a.png": 22, "a_2.png": 11}
+    tags = {n: e["tags"] for n, e in json.loads(montage.read_text(encoding="utf-8"))["assets"].items()}
+    assert tags == {"a.png": ["new"], "a_2.png": ["old"]}
+
+
+def test_a_discard_from_another_computer_half_synced_is_left_alone(tmp_path):
+    """The list and discarded/a.png are here already, a.png is not gone yet: the same picture, not a second one."""
+    folder = tmp_path / "set"
+    _img(folder / "z.png", 1)
+    _img(folder / "a.png", 100)
+    _discard(_open(folder), "a.png")
+    shutil.copy(folder / "discarded" / "a.png", folder / "a.png")
+    assert _open(folder).discarded_names() == ["a.png"]
+
+
+class _Stopped(BaseException):
+    """The app is ended here."""
+
+
+@pytest.mark.parametrize("at", ["before", "after"])
+def test_the_app_stopped_while_the_first_one_gets_its_number(tmp_path, monkeypatch, at):
+    folder = tmp_path / "set"
+    _img(folder / "z.png", 1)
+    _img(folder / "a.png", 50)
+    core = _open(folder)
+    _focal(core, "a.png", 11)
+    _discard(core, "a.png")
+    first = (folder / "discarded" / "a.png").read_bytes()
+    (folder / "a.png").write_bytes(first)   # the same picture: opening does not part them
+    core = _open(folder)
+    real = os.replace
+
+    def stop(src, dest):
+        if os.fspath(dest) == str(folder / "discarded" / "a_2.png"):
+            if at == "after":
+                real(src, dest)
+            raise _Stopped
+        return real(src, dest)
+
+    with monkeypatch.context() as m:
+        m.setattr(aligner_core.os, "replace", stop)
+        with pytest.raises(_Stopped):
+            _discard(core, "a.png")
+    core = _open(folder)
+    assert _shades(folder) == [1, 50, 50]
+    assert core.discarded_names() == [{"before": "a.png", "after": "a_2.png"}[at]]
+    assert core.discarded_entries[core.discarded_names()[0]]["focal_x"] == 11
+
+
+def test_a_first_one_in_use_stays_listed_as_it_was(tmp_path, monkeypatch):
+    """The one set aside before cannot get its number: nothing moves, and opening the folder still works."""
+    folder = tmp_path / "set"
+    _img(folder / "z.png", 1)
+    _img(folder / "a.png", 50)
+    _discard(_open(folder), "a.png")
+    _img(folder / "a.png", 100)
+    real = os.replace
+
+    def busy(src, dest):
+        if os.fspath(src) == str(folder / "discarded" / "a.png"):
+            raise PermissionError(32, "in use")
+        return real(src, dest)
+
+    with monkeypatch.context() as m:
+        m.setattr(aligner_core.os, "replace", busy)
+        core = _open(folder)
+        with pytest.raises(PermissionError):
+            _discard(core, "a.png")
+    assert core.discarded_names() == ["a.png"]
+    assert json.loads((folder / "focal_points.json").read_text(encoding="utf-8"))["discarded"] == ["a.png"]
+    assert _shades(folder / "discarded") == [50] and "a.png" in [f.name for f in core.image_files]

@@ -6,6 +6,7 @@ UI-free; used by the FastAPI backend and CLI.
 
 import copy
 import errno
+import filecmp
 import hashlib
 import json
 import logging
@@ -1831,6 +1832,7 @@ class FocalPointAlignerCore:
             self.arrangement_active = "original"
         else:
             self._sync_arrangements_with_files()
+        self._part_from_discarded()
         
         if self.image_files:
             for idx, img_file in enumerate(self.image_files):
@@ -5620,11 +5622,10 @@ class FocalPointAlignerCore:
             n += 1
         return f"{stem}_{n}{suffix}"
 
-    def _make_room_in_discarded(self, name: str) -> bool:
+    def _make_room_in_discarded(self, name: str) -> None:
         """A file set aside before under ``name`` gets a free one ('a_2.jpg'), in the list too, with its entry and
-        tags: the one that is set aside now keeps the name, which stills, slots and Undo know it by. Returns True
-        when the list changed."""
-        changed = False
+        tags: the one that is set aside now keeps the name, which stills, slots and Undo know it by. The new name
+        is saved before the file gets it and the old one goes after, so a stop in between leaves it in the list."""
         discard_folder = self.input_folder / "discarded"
         for folder in (discard_folder, discard_folder / "invalid"):
             try:
@@ -5636,26 +5637,63 @@ class FocalPointAlignerCore:
                 if listed is None and folder != discard_folder:
                     continue   # nothing goes over a damaged file here
                 new = self._free_name(old, [folder])
-                when_free(lambda: os.replace(folder / old, folder / new))
-                logger.info(f"[ALIGNER discard_current] {old} was set aside before: now {new}")
-                if listed is None:
-                    continue
-                changed = True
-                self.discarded.discard(listed)
-                self.discarded.add(new)
-                entry = self.discarded_entries.pop(listed, None)
-                if entry is not None:
-                    self.discarded_entries[new] = entry
-                    extra = {k: v for k, v in entry.items() if k not in OWN_ENTRY_KEYS}
-                    if extra:
-                        self.foreign_entry[new] = extra
-                if listed in self.original_names:
-                    self.original_names[new] = self.original_names[listed]
+                if listed is not None:
+                    self._list_discarded_as(listed, new)
+                    self.save_focal_points()
                 try:
-                    montage_tags.copy_key(self.input_folder, listed, new)
-                except (montage_tags.SidecarError, OSError) as e:
-                    logger.warning(f"montage.json tags not copied to {new}: {e}")
-        return changed
+                    when_free(lambda: os.replace(folder / old, folder / new))
+                except OSError:
+                    if listed is not None:
+                        self._unlist_discarded(new)
+                        self.save_focal_points()
+                    raise
+                logger.info(f"[ALIGNER discard] {old} was set aside before: now {new}")
+                if listed is not None:
+                    self.discarded.discard(listed)
+                    self.discarded_entries.pop(listed, None)
+                    self.save_focal_points()
+
+    def _list_discarded_as(self, listed: str, new: str) -> None:
+        """Put ``new`` in the list of discarded files with what is known of ``listed``."""
+        self.discarded.add(new)
+        entry = self.discarded_entries.get(listed)
+        if entry is not None:
+            self.discarded_entries[new] = entry
+            extra = {k: v for k, v in entry.items() if k not in OWN_ENTRY_KEYS}
+            if extra:
+                self.foreign_entry[new] = extra
+        if listed in self.original_names:
+            self.original_names[new] = self.original_names[listed]
+        try:
+            montage_tags.copy_key(self.input_folder, listed, new)
+        except (montage_tags.SidecarError, OSError) as e:
+            logger.warning(f"montage.json tags not copied to {new}: {e}")
+
+    def _unlist_discarded(self, name: str) -> None:
+        self.discarded.discard(name)
+        for d in (self.discarded_entries, self.foreign_entry, self.original_names):
+            d.pop(name, None)
+        try:
+            montage_tags.drop_keys(self.input_folder, [name])
+        except (montage_tags.SidecarError, OSError) as e:
+            logger.warning(f"montage.json tags of {name} kept: {e}")
+
+    def _part_from_discarded(self) -> None:
+        """On opening: a picture that came in under the name of a discarded one shares its entry and tags, and what
+        is set for it from now on would be the discarded one's too. So that one gets its own name now."""
+        if self.virtual_media or self.write_refused or self._disk_stamp is None:
+            return
+        here = {folded(f.name): f for f in self.image_files}
+        for name in sorted(self.discarded):
+            live, aside = here.get(folded(name)), self._discarded_file(name)
+            if live is None or aside is None:
+                continue
+            try:
+                # The same picture twice: a discard on another computer that is still being synced.
+                if not filecmp.cmp(live, aside, shallow=False):
+                    self._make_room_in_discarded(name)
+            except OSError as e:
+                logger.warning(f"{name} in discarded keeps the name of a picture in the set: {e}")
 
     def discard_current(self, save=True):
         """Move current image to discarded folder, preserving arrange order."""
@@ -5672,13 +5710,8 @@ class FocalPointAlignerCore:
             dest = discard_folder / current_file.name
             # Windows: a file just read is let go a moment later. (shutil.move would copy it first, and leave that
             # copy behind when the file stays in use.)
-            renamed = self._make_room_in_discarded(current_file.name)
-            try:
-                when_free(lambda: os.replace(current_file, dest))
-            except OSError:
-                if renamed:
-                    self.save_focal_points()
-                raise
+            self._make_room_in_discarded(current_file.name)
+            when_free(lambda: os.replace(current_file, dest))
         self.discarded.add(current_file.name)
         entry = self._entry_for(discarded_idx)
         extra = self.foreign_entry.get(current_file.name)   # another tool's keys stay with it
