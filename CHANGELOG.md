@@ -2,6 +2,16 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
+## Unreleased
+
+- **Discarding a second picture of the same name no longer deletes the first.** With a folder opened directly, a picture you
+  discard goes to `discarded` in that folder. When one of that name was there already, it was replaced. Now the earlier one
+  gets a number (`photo_2.jpg`), and both are under **Discarded** in Arrange. The same for damaged files, which the
+  app moves to `discarded/invalid`.
+- **Merge sets… says what it leaves out.** Runs, duplicates and stills are kept in the app's own folder, not with your
+  originals, so a merge only has them when they are in the set's exports. The bottom line now says how many are left out,
+  and which (the first five of each set).
+
 ## 0.8.7 (2026-12-30)
 
 - Phone app: **Duplicate** in Focal, next to Remove. The copy goes right after the picture, in every order, with a focal point,

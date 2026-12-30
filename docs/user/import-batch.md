@@ -67,5 +67,5 @@ Pictures framed in the phone app come to the computer as one `.zip` file: on the
 
 ## Tools
 
-- **Merge sets…** copies several sets into one new set (file names get the set's name in front). Nothing is deleted.
+- **Merge sets…** copies several sets into one new set (file names get the set's name in front). Nothing is deleted. Runs, duplicates and stills made in the app only come along when they are in the set's exports; the bottom line says how many were left out, and which.
 - **Fix extensions…** fixes files whose type does not match their name (for example a JPEG called `.webp`). It shows the list first and keeps all your work on those files. Normally it only touches sets inside the working directory; when you work in place it fixes every set.
