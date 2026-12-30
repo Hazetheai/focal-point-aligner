@@ -2849,7 +2849,7 @@ class FocalPointAlignerCore:
                 
                 self.discarded_entries = {
                     k: v for k, v in focal_data.items()
-                    if k in self.discarded and k not in existing_files and isinstance(v, dict)
+                    if k in self.discarded and isinstance(v, dict)   # also when another file has its name now
                 }
                 self.foreign_orphans = {
                     k: v for k, v in focal_data.items()
@@ -3040,9 +3040,10 @@ class FocalPointAlignerCore:
                 if idx in unread:
                     continue
                 img_file = self.image_files[idx]
-                dest = invalid_folder / img_file.name
                 if img_file.exists():
-                    shutil.move(str(img_file), str(dest))
+                    # Not over another of its name. (os.replace: shutil.move leaves a copy of a file in use.)
+                    dest = invalid_folder / self._free_name(img_file.name, [invalid_folder])
+                    when_free(lambda: os.replace(img_file, dest))
                     logger.info(f"[VALIDATE] Moved invalid media to: {dest}")
         
         valid = []
@@ -5602,6 +5603,60 @@ class FocalPointAlignerCore:
             except OSError:
                 pass
 
+    def _free_name(self, name: str, folders) -> str:
+        """``name``, or '{stem}_{n}{suffix}' when a file in ``folders`` has it (however it is spelled)."""
+        taken = set()
+        for folder in folders:
+            try:
+                taken.update(map(folded, os.listdir(folder)))
+            except OSError:
+                pass
+        if folded(name) not in taken:
+            return name
+        taken.update(map(folded, [*self._names_here(), *self.discarded, *self.foreign_orphans]))
+        stem, suffix = Path(name).stem, Path(name).suffix
+        n = 2
+        while folded(f"{stem}_{n}{suffix}") in taken:
+            n += 1
+        return f"{stem}_{n}{suffix}"
+
+    def _make_room_in_discarded(self, name: str) -> bool:
+        """A file set aside before under ``name`` gets a free one ('a_2.jpg'), in the list too, with its entry and
+        tags: the one that is set aside now keeps the name, which stills, slots and Undo know it by. Returns True
+        when the list changed."""
+        changed = False
+        discard_folder = self.input_folder / "discarded"
+        for folder in (discard_folder, discard_folder / "invalid"):
+            try:
+                there = [n for n in os.listdir(folder) if folded(n) == folded(name) and (folder / n).is_file()]
+            except OSError:
+                continue
+            for old in there:
+                listed = next((n for n in self.discarded if self._discarded_file(n) == folder / old), None)
+                if listed is None and folder != discard_folder:
+                    continue   # nothing goes over a damaged file here
+                new = self._free_name(old, [folder])
+                when_free(lambda: os.replace(folder / old, folder / new))
+                logger.info(f"[ALIGNER discard_current] {old} was set aside before: now {new}")
+                if listed is None:
+                    continue
+                changed = True
+                self.discarded.discard(listed)
+                self.discarded.add(new)
+                entry = self.discarded_entries.pop(listed, None)
+                if entry is not None:
+                    self.discarded_entries[new] = entry
+                    extra = {k: v for k, v in entry.items() if k not in OWN_ENTRY_KEYS}
+                    if extra:
+                        self.foreign_entry[new] = extra
+                if listed in self.original_names:
+                    self.original_names[new] = self.original_names[listed]
+                try:
+                    montage_tags.copy_key(self.input_folder, listed, new)
+                except (montage_tags.SidecarError, OSError) as e:
+                    logger.warning(f"montage.json tags not copied to {new}: {e}")
+        return changed
+
     def discard_current(self, save=True):
         """Move current image to discarded folder, preserving arrange order."""
         if not (0 <= self.current_idx < len(self.image_files)):
@@ -5617,7 +5672,13 @@ class FocalPointAlignerCore:
             dest = discard_folder / current_file.name
             # Windows: a file just read is let go a moment later. (shutil.move would copy it first, and leave that
             # copy behind when the file stays in use.)
-            when_free(lambda: os.replace(current_file, dest))
+            renamed = self._make_room_in_discarded(current_file.name)
+            try:
+                when_free(lambda: os.replace(current_file, dest))
+            except OSError:
+                if renamed:
+                    self.save_focal_points()
+                raise
         self.discarded.add(current_file.name)
         entry = self._entry_for(discarded_idx)
         extra = self.foreign_entry.get(current_file.name)   # another tool's keys stay with it
@@ -5625,6 +5686,8 @@ class FocalPointAlignerCore:
             entry = {**extra, **(entry or {})}
         if entry is not None:
             self.discarded_entries[current_file.name] = entry
+        else:
+            self.discarded_entries.pop(current_file.name, None)
         
         self._drop_cached(current_file)
         self._drop_index(discarded_idx)

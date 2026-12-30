@@ -145,6 +145,18 @@ def test_a_clip_that_plays_can_be_discarded(engine):
     page.close()
 
 
+def test_a_clip_that_plays_and_one_of_its_name_set_aside_before_are_both_kept(engine):
+    before = engine.folder / "discarded" / "long.mp4"
+    before.parent.mkdir()
+    shutil.copy(engine.folder / "other.mp4", before)
+    first, second = before.read_bytes(), (engine.folder / "long.mp4").read_bytes()
+    page = engine.play()
+    engine.ask("/discard?index=0", {})
+    assert sorted(p.read_bytes() for p in before.parent.glob("*.mp4")) == sorted([first, second])
+    assert not (engine.folder / "long.mp4").exists() and engine.no_readers()
+    page.close()
+
+
 def test_a_set_whose_clip_plays_is_exported_in_place(engine):
     page = engine.play()
     done = engine.ask("/export", {"mode": "in_place"}).decode()
