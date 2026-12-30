@@ -183,3 +183,10 @@ def test_the_desktop_app_calls_the_page_by_its_name():
     """The app's window (src-tauri/src/lib.rs) asks the page to save before it closes; a name that does not match would only lose the save."""
     asked = re.search(r"window\.(\w+)\?\.\(\)", (ROOT / "src-tauri/src/lib.rs").read_text(encoding="utf-8")).group(1)
     assert f"window.{asked} = " in (WEB / "src/api.js").read_text(encoding="utf-8")
+
+
+def test_the_page_reads_the_engine_the_app_names():
+    """The app tells its page the port and owner of its engine; without it the page would take whatever is on 8765."""
+    told = re.search(r'"window\.(\w+) = \{engine\};"', (ROOT / "src-tauri/src/lib.rs").read_text(encoding="utf-8")).group(1)
+    page = (WEB / "src/api.js").read_text(encoding="utf-8")
+    assert f"window.{told})" in page and "ENGINE?.port" in page and "ENGINE.parent" in page

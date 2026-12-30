@@ -288,15 +288,19 @@ def test_diagnostics_reports_checks(tmp_path, monkeypatch):
     assert "Focal Point Aligner" in data["report"]
 
 
-def test_health_identifies_the_engine():
+def test_health_identifies_the_engine(monkeypatch):
     from fastapi.testclient import TestClient
     import api.app as api_app
 
+    monkeypatch.delenv("FPA_PARENT_PID", raising=False)
     data = TestClient(api_app.app).get("/health").json()
     assert data["ok"] is True
     assert data["pid"] == os.getpid()
     assert Path(data["root"]) == Path(__file__).resolve().parent.parent
     assert data["version"]
+    assert data["parent"] is None
+    monkeypatch.setenv("FPA_PARENT_PID", "4711")   # the desktop app's page works with the engine of its own app only
+    assert TestClient(api_app.app).get("/health").json()["parent"] == 4711
 
 
 def test_engine_exits_when_its_parent_ends(tmp_path):
@@ -371,6 +375,36 @@ def test_a_web_page_from_elsewhere_cannot_use_the_engine(client, tmp_path):
         assert client.options("/export", headers={"origin": origin, "access-control-request-method": "POST",
                                                   "access-control-request-headers": "content-type"}).status_code == 200
     assert client.get("/health", headers={"host": "localhost:5173"}).status_code == 200
+
+
+def test_a_web_page_from_elsewhere_cannot_show_the_pictures(client, tmp_path):
+    """<img src="http://127.0.0.1:8765/media/original/0"> on any site showed the open picture and told its size: a
+    browser sends no Origin with it, only where it comes from (Sec-Fetch-Site)."""
+    folder = _imgs(tmp_path)
+    assert client.post("/session", json={"input_folder": str(folder)}).status_code == 200
+    host = {"host": "127.0.0.1:8765"}
+    addresses = [r.path.replace("{idx}", "0") for r in app.routes if "GET" in getattr(r, "methods", ())]
+    assert {"/media/original/0", "/media/preview/0", "/session", "/workdir/phone", "/openapi.json"} <= set(addresses)
+    for address in addresses:   # as a picture, a script, a frame, a download link
+        for dest, mode in (("image", "no-cors"), ("script", "no-cors"), ("iframe", "navigate"), ("document", "navigate")):
+            r = client.get(address, headers={**host, "sec-fetch-site": "cross-site", "sec-fetch-dest": dest, "sec-fetch-mode": mode})
+            assert r.status_code == 403, (address, dest)
+            assert r.headers["cross-origin-resource-policy"] == "same-origin"
+
+    def picture(**headers):
+        r = client.get("/media/original/0", headers={**host, **headers})
+        assert r.status_code in (200, 206), headers
+        assert r.headers["cross-origin-resource-policy"] == "same-origin", "for browsers without Sec-Fetch-Site"
+        return r
+
+    for origin in ("tauri://localhost", "http://tauri.localhost"):   # the desktop window: another site, with its Origin
+        r = picture(**{"origin": origin, "sec-fetch-site": "cross-site", "sec-fetch-dest": "image", "sec-fetch-mode": "cors"})
+        assert r.headers["access-control-allow-origin"] == origin
+    picture(**{"sec-fetch-site": "same-origin", "sec-fetch-dest": "image"})   # the development page
+    picture(**{"sec-fetch-site": "none", "sec-fetch-dest": "document"})       # typed into the address bar
+    whole = picture()                                                         # a program that is no browser
+    part = picture(range="bytes=2-9")
+    assert part.status_code == 206 and part.content == whole.content[2:10]
 
 
 def test_dialog_text_stays_text(client, monkeypatch):

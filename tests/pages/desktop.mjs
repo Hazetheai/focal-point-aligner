@@ -60,7 +60,17 @@ export async function setup({ browser, config, url, engine }) {
     await p.has('.hold-control input')
     await p.js(`(() => { const el = document.querySelector('.hold-control input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 2); el.dispatchEvent(new Event('input', { bubbles: true })) })()`)
   }
-  return { p, url, call, open, at, tab, saved, setFocals, pan, pick, setHold }
+  /** The page as in the desktop app's window: another origin than its engine, which it has to itself. */
+  const appWindow = async (own = {}) => {
+    const { parent } = await call('/health')
+    const { identifier } = await p.cmd('Page.addScriptToEvaluateOnNewDocument', { source: `
+      window.fpaEngine = ${JSON.stringify({ port: Number(new URL(engine).port), parent, ...own })}
+      window.__TAURI_INTERNALS__ = { invoke: async () => 0, transformCallback: () => 0, metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } } }
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} }` })
+    await p.go(url.replace('127.0.0.1', 'localhost'))
+    return () => p.cmd('Page.removeScriptToEvaluateOnNewDocument', { identifier })
+  }
+  return { p, url, engine, call, open, at, tab, saved, setFocals, pan, pick, setHold, appWindow }
 }
 
 const STAGE = '.stage-overlay'
@@ -749,6 +759,48 @@ export const scenarios = {
     await p.js(`[...document.querySelectorAll('label')].filter((l) => /^(one|two)/.test(l.textContent)).forEach((l) => l.querySelector('input').click())`)
     await p.clickText('button', 'Merge 2')
     await p.until(`/^Merged 10 file.*Could not copy a2\\.jpg from one/.test(document.querySelector('.statusbar').textContent)`, 'what was left out of the merged set')
+  },
+  /** The app's window works with the engine the app started, on the port it was given, and with no other: another
+   *  copy's (an old one does not even say whose it is) was used silently, with its settings. */
+  async app_own_engine_only({ p, engine, appWindow }) {
+    for (const own of [{ parent: 1 }, { parent: undefined }]) {
+      const undo = await appWindow(own)
+      await p.until(`/Another Focal Point Aligner/.test(document.querySelector('.statusbar')?.textContent)`, 'whose engine it is')
+      assert.deepEqual(await p.js(`[...new Set(window.__net.log)]`), [`GET ${engine}/health`])
+      assert.equal(await p.js(`document.querySelectorAll('.set-row').length`), 0)
+      await undo()
+    }
+    const undo = await appWindow()
+    await p.has('.set-row')
+    assert.ok((await p.js('window.__net.log')).every((line) => line.includes(` ${engine}/`)))
+    await undo()
+  },
+  /** The app's window shows its pictures and clips on every tab; the same address in a page that only names it
+   *  shows nothing (any web page could show the open picture and learn its size). */
+  async app_pictures_only_there({ p, engine, open, at, tab, setFocals, appWindow }) {
+    await setFocals('film', [[0, 100, 100], [1, 160, 90, 5], [2, 200, 200]])
+    const undo = await appWindow()
+    await p.has('.set-row')
+    await open('film')
+    const shown = (where) => p.until(`(() => { const all = [...document.querySelectorAll(${JSON.stringify(where)})]; return all.length && all.every((i) => i.complete && i.naturalWidth) })()`, where)
+    for (const name of ['c1.mp4', 'c2.mp4', 'c3.jpg']) {
+      await at(name)
+      await shown('.stage-photo img')
+      await shown('.side-frame img')
+      if (name !== 'c3.jpg') await p.keys('ArrowRight')
+    }
+    await tab('Preview')
+    await shown('.preview-source')
+    await tab('Arrange')
+    await shown('.thumb img')
+    const strangers = `Promise.all(['original', 'frame', 'thumb', 'preview'].map((kind) => new Promise((done) => {
+      const im = new Image()
+      im.onload = () => done(kind + ' ' + im.naturalWidth)
+      im.onerror = () => done('nothing')
+      im.src = '${engine}/media/' + kind + '/0'
+    })))`
+    assert.deepEqual(await p.js(strangers), Array(4).fill('nothing'))
+    await undo()
   },
   /** A first start on a slow computer can take longer than the start screen is willing to stay empty. */
   async opener_waits_long({ p, url }) {

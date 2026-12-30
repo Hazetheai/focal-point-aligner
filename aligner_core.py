@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -127,6 +128,23 @@ def is_video_path(path) -> bool:
 
 def is_image_path(path) -> bool:
     return Path(path).suffix.lower() in IMAGE_EXTENSIONS
+
+
+# Where Homebrew puts its programs (Apple silicon, Intel).
+MAC_PROGRAM_FOLDERS = ("/opt/homebrew/bin", "/usr/local/bin")
+
+
+def add_mac_program_folders():
+    """macOS gives an app opened from Finder or the Dock only the system's own folders as PATH, without
+    Homebrew's: ffmpeg and ffprobe were "not found". Added at the end: a program that is on PATH stays the one used."""
+    if sys.platform != "darwin":
+        return
+    path = os.environ.get("PATH") or os.defpath
+    have = path.split(os.pathsep)
+    os.environ["PATH"] = os.pathsep.join([path, *(d for d in MAC_PROGRAM_FOLDERS if d not in have)])
+
+
+add_mac_program_folders()
 
 
 def ffmpeg_available() -> bool:
@@ -1156,6 +1174,10 @@ def _yuv_matrix(width, height) -> str:
     return "bt709" if width >= 1280 or height > 576 else "smpte170m"
 
 
+# ffmpeg's own choice rounds down on both ways between a clip's colours and RGB: a grey 2 of 255 too dark each time.
+_EXACT = "flags=accurate_rnd+full_chroma_int+bicubic"
+
+
 def iter_video_frames_ffmpeg(path, start, end):
     """Yield BGR frames start..end inclusive (decode index) from one ffmpeg pipe.
 
@@ -1179,12 +1201,12 @@ def iter_video_frames_ffmpeg(path, start, end):
         cmd += ["-i", str(path), "-map", "0:v:0"]
         filters.append(f"select=gte(n\\,{start})")
     facts = _stream_facts(path)
-    if facts and facts.get("color_space") in (None, "unknown") \
-            and _yuv_matrix(facts.get("width") or 0, facts.get("height") or 0) == "bt709":
-        filters.append("scale=in_color_matrix=bt709")   # ffmpeg itself would take it for SD
-    if filters:
-        cmd += ["-vf", ",".join(filters)]
+    untagged_hd = facts and facts.get("color_space") in (None, "unknown") \
+        and _yuv_matrix(facts.get("width") or 0, facts.get("height") or 0) == "bt709"
+    # ffmpeg itself would take an HD clip that does not say for SD
+    filters.append(f"scale={'in_color_matrix=bt709:' if untagged_hd else ''}{_EXACT}")
     cmd += [
+        "-vf", ",".join(filters),
         "-fps_mode", "passthrough",
         "-frames:v", str(count),
         "-pix_fmt", "rgb24",   # 10-bit clips (iPhone HDR, ProRes) would come as 16-bit PPM
@@ -5032,7 +5054,10 @@ class FocalPointAlignerCore:
                 "-r", f"{fps:.6f}",
                 "-i", "pipe:0",
                 "-an",
-                "-vf", f"scale=out_color_matrix={matrix}:out_range=tv",
+                # setparams: the frames say their primaries and transfer; ffmpeg 7 takes these from the frames
+                # and drops the options below.
+                "-vf", f"scale=out_color_matrix={matrix}:out_range=tv:{_EXACT},format=yuv420p,"
+                       "setparams=color_primaries=bt709:color_trc=bt709",
                 "-c:v", "libx264",
                 "-pix_fmt", "yuv420p",
                 "-colorspace", matrix, "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",

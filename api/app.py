@@ -85,21 +85,31 @@ _OWN_HOST = re.compile(r"(localhost|127\.0\.0\.1|\[::1\]|tauri\.localhost|testse
 class OwnPagesOnly:
     """Refuse requests a web page from elsewhere makes. The engine reads, moves and trashes files, and any
     site open in a browser can send requests to 127.0.0.1: those carry its Origin, or (a site whose
-    name was pointed at this computer) its Host."""
+    name was pointed at this computer) its Host. A picture, script, frame or link on a page carries no Origin, only
+    Sec-Fetch-Site: cross-site. The desktop window is another site as well, so its pictures ask with crossOrigin,
+    which sends the Origin. Programs that are not browsers send none of these and are let in. For browsers
+    without Sec-Fetch-Site, Cross-Origin-Resource-Policy keeps the answer from the page."""
 
     def __init__(self, app):
         self.app = app
 
     async def __call__(self, scope, receive, send):
         if scope["type"] in ("http", "websocket"):
-            headers = {k: v.decode("latin-1") for k, v in scope["headers"] if k in (b"origin", b"host")}
+            headers = {k: v.decode("latin-1") for k, v in scope["headers"] if k in (b"origin", b"host", b"sec-fetch-site")}
             origin, host = headers.get(b"origin"), headers.get(b"host")
-            if (origin is not None and not _OWN_ORIGIN.fullmatch(origin)) or (
-                    host and not _OWN_HOST.fullmatch(host)):
-                await JSONResponse({"detail": "Only the app's own pages may use this engine"}, 403)(
-                    scope, receive, send)
+            foreign = not _OWN_ORIGIN.fullmatch(origin) if origin is not None else (
+                headers.get(b"sec-fetch-site") == "cross-site")
+            if foreign or (host and not _OWN_HOST.fullmatch(host)):
+                await JSONResponse({"detail": "Only the app's own pages may use this engine"}, 403,
+                                   {"Cross-Origin-Resource-Policy": "same-origin"})(scope, receive, send)
                 return
-        await self.app(scope, receive, send)
+
+        async def answer(message):
+            if message["type"] == "http.response.start":
+                message["headers"] = [*message.get("headers", []), (b"cross-origin-resource-policy", b"same-origin")]
+            await send(message)
+
+        await self.app(scope, receive, answer)
 
 
 class SameSet:
@@ -444,13 +454,16 @@ def pick_file_dialog(
 @app.get("/health")
 def health():
     # pid + root let the desktop shell recognise (and replace) an engine left over from an
-    # earlier run of this same checkout instead of silently talking to old code.
+    # earlier run of this same checkout instead of silently talking to old code. parent: the desktop
+    # app that started this engine; its page works with no other (web/src/api.js).
+    parent = os.environ.get("FPA_PARENT_PID", "").strip()
     return {
         "ok": True,
         "has_session": _session is not None,
         "version": _app_version(),
         "pid": os.getpid(),
         "root": str(ROOT.resolve()),
+        "parent": int(parent) if parent.isdigit() else None,
     }
 
 
