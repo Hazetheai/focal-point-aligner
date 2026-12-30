@@ -23,7 +23,9 @@ What changed for the person who uses the Focal Point Aligner, newest first.
 - **Mac: clips work when the app is opened from Finder or the Dock.** There it did not find an ffmpeg installed with Homebrew
   ("ffmpeg not found on PATH"), nor did **Check setup**.
 - **Colours of clips:** exported clips were still slightly too dark (up to 5 of 255), and Preview showed them about 2 too
-  dark. Both now match the original. Exported MP4s also say that their colours are BT.709; before, players had to guess.
+  dark. Both now match the original. Not yet for the iPhone's HDR clips: their colours are not converted, so they still look
+  different. Exported MP4s now also say how to read their colours (BT.709; in small SD sizes with the BT.601 matrix, as
+  before); until now players had to guess.
 
 ## 0.8.2 (2026-12-28)
 

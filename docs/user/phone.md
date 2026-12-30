@@ -36,7 +36,7 @@ The whole photo, with the frame the picture will use.
 
 A clip shows one frame at a time, the one at the **playhead** (the white line on the bar under the picture). Its square in the strips has a ▶.
 
-- **Drag along the bar** to move the playhead; the picture follows. It snaps to In, Out and keyframes.
+- **Drag along the bar** to move the playhead; the picture follows. It snaps to In, Out and keyframes, unless the frames are far enough apart to aim at a single one (zoomed in, or in a short clip).
 - **Zoom** for a tiny part of a long clip: pinch the bar, or tap the magnifier buttons, down to single frames. The thin line under the bar shows which part you see. Hold your finger at an end of the bar and it moves on.
 - The two **frame** buttons on the right move the playhead by one frame. For three frames: go to the first, tap **In**, step forward twice, tap **Out**.
 - The box in the middle shows how long the part between In and Out is. Tap it to fit that part on the bar.
