@@ -209,7 +209,7 @@ export function picksFromItems(ids, items, patterns = {}) {
     const it = items.get(id)
     if (!it || it.weave_master) continue
     const w = it.weave
-    if (!w) { out.push({ id, kind: 'item', src: null, a: 0, b: 0, hold: normalizeHold(it.hold_frames) }); continue }
+    if (!w) { out.push(itemPick(it)); continue }
     if (w.pattern && patterns[w.pattern]) {
       if (!seen.has(w.pattern)) { seen.add(w.pattern); out.push(patterns[w.pattern]) }
       continue
@@ -222,6 +222,26 @@ export function picksFromItems(ids, items, patterns = {}) {
     }
   }
   return out
+}
+
+const itemPick = (it) => ({ id: it.id, kind: 'item', src: null, a: 0, b: 0, hold: normalizeHold(it.hold_frames) })
+
+/**
+ * A weave left without Done keeps its picks as a draft, and Done drops every item that is not among them.
+ * So what joins the set outside the Weave screen joins the draft too: behind the pick `afterId`, else at the end.
+ */
+export function withPicked(set, added, afterId = null) {
+  const picks = set.weave?.picks
+  if (!picks) return set
+  const i = picks.findIndex((p) => p.id === afterId)
+  const at = i < 0 ? picks.length : i + 1
+  return { ...set, weave: { ...set.weave, picks: [...picks.slice(0, at), ...added.map(itemPick), ...picks.slice(at)] } }
+}
+
+/** The draft without the picks of these items (Undo). */
+export function withoutPicked(set, ids) {
+  const picks = set.weave?.picks
+  return picks ? { ...set, weave: { ...set.weave, picks: picks.filter((p) => !ids.includes(p.id)) } } : set
 }
 
 /** Seconds a clip's frames a..b last. */

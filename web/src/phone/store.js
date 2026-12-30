@@ -10,7 +10,7 @@ import { arrived } from '../engine/importNote.js'
 import { isVideo, itemAt, rangeOf, withRange } from '../engine/clip.js'
 import { clipReader, defaultRange, isVideoFile, probeClip } from '../engine/videoMedia.js'
 import { placeStills, stemOf as stillStem, stillFields, stillName } from '../engine/stills.js'
-import { copyFields, runFields, runName, weavePlan } from '../engine/weave.js'
+import { copyFields, runFields, runName, weavePlan, withoutPicked, withPicked } from '../engine/weave.js'
 import { normalizeHold } from '../hold.js'
 
 export const SLOTS = ['original', '1', '2', '3', '4', '5', '6']
@@ -341,7 +341,7 @@ export function useSet(id, onSaveError) {
       if (!s) return s
       const map = new Map(s.items)
       for (const it of items) map.set(it.id, it)
-      return { set: withAdded(s.set, items.map((it) => it.id)), items: map }
+      return { set: withPicked(withAdded(s.set, items.map((it) => it.id)), items), items: map }
     })
   }, [])
 
@@ -400,7 +400,7 @@ export function useSet(id, onSaveError) {
       const items = new Map(cur.items)
       for (const it of stills) items.set(it.id, it)
       if (!keepClip) items.delete(clipId)
-      return { set: stilled(cur.set), items }
+      return { set: withPicked(stilled(cur.set), stills, clipId), items }
     })
     return {
       undo: () => {
@@ -410,7 +410,7 @@ export function useSet(id, onSaveError) {
           const items = new Map(cur.items)
           for (const id of ids) items.delete(id)
           for (const it of out) items.set(it.id, it)
-          return { set: undone(cur.set, before, after, out.map((it) => it.id), ids), items }
+          return { set: withoutPicked(undone(cur.set, before, after, out.map((it) => it.id), ids), ids), items }
         })
         db.deleteItems(ids)
       },

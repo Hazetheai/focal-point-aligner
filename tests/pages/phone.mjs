@@ -489,6 +489,51 @@ export const scenarios = {
     assert.deepEqual(await order(), ['p2.jpg', 'c1.mp4', 'c1__dup.mp4', 'p1__dup.jpg'])
     assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
   },
+  /** A weave left without Done has a draft: what joins the set meanwhile is still there after Done. */
+  async duplicate_in_a_weave_with_a_draft({ p, choose, newSet, tab, stored, undo }) {
+    await newSet('c1.mp4', 'p1.jpg')
+    const wide = (w, h) => p.cmd('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: true })
+    const weave = async () => (await stored()).sets.find((s) => s.weave)
+    const take = async (n) => {
+      await p.still(byLabel('Take the frame'))
+      await p.click(byLabel('Take the frame'))
+      await p.until(`document.querySelectorAll('.wv-rtile').length === ${n}`, 'the pick in the row')
+      await p.until(async () => (await weave()).weave.picks?.length === n, 'the draft in storage')
+    }
+    const finish = async (n) => {
+      await p.still(byLabel('Done'))
+      await p.click(byLabel('Done'))
+      await p.has('.tabbar')
+      await p.until(async () => { const w = await weave(); return !w.weave.picks && w.order.length === n }, `a weave of ${n}`)
+    }
+    await wide(844, 390)
+    await tab('Arrange')
+    await p.click(byLabel('Weave'))
+    await take(1)
+    await finish(1)
+    await p.click(byLabel('Weave'))
+    await take(2)
+    await p.click(byLabel('Leave the weave'))
+    await wide(390, 844)
+    await tab('Focal')
+    await p.still('.stage')
+    await p.click(byLabel('Duplicate'))
+    await p.until(async () => (await weave()).weave.picks.length === 3, 'the copy in the draft')
+    await undo()
+    await p.until(async () => (await weave()).weave.picks.length === 2, 'the copy out of the draft')
+    await p.click(byLabel('Duplicate'))
+    await p.until(async () => (await weave()).weave.picks.map((x) => x.kind).join() === 'still,item,still', 'the copy behind its picture')
+    await choose('p2.jpg')
+    await p.until(async () => (await weave()).weave.picks.length === 4, 'the added photo in the draft')
+    await wide(844, 390)
+    await tab('Arrange')
+    await p.click(byLabel('Weave'))
+    await finish(4)
+    const { items } = await stored()
+    const names = (await weave()).order.map((id) => items.find((it) => it.id === id)?.name)
+    assert.ok(names[1].includes('__dup') && names[3] === 'p2.jpg', names.join())
+    assert.equal(p.errors.length, 0, JSON.stringify(p.errors))
+  },
   /** No space left: said, and nothing half made. */
   async duplicate_full({ p, newSet, stored }) {
     await newSet('p1.jpg')
