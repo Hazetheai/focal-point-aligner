@@ -4184,7 +4184,7 @@ class FocalPointAlignerCore:
         return groups
 
     def _link_runs(self):
-        """Runs without a file: a set from the phone added by 0.8.3 or older, or one whose links did not come along
+        """Runs without a file: a set from the phone added by 0.8.5 or older, or one whose links did not come along
         from another computer."""
         try:
             data = json.loads(read_when_free(self.state_folder / "focal_points.json").decode("utf-8"))

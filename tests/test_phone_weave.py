@@ -126,7 +126,7 @@ def test_a_weave_arrives_whole(tmp_path):
 
 
 def test_a_weave_in_parts_waits_for_the_last_one(tmp_path):
-    """0.8.4 sends a large set in parts, 0.8.5 brings a weave's runs: together, whatever order the parts arrive in."""
+    """0.8.4 sends a large set in parts, 0.8.6 brings a weave's runs: together, whatever order the parts arrive in."""
     whole = weave_zip(tmp_path)
     data, name = whole.read_bytes(), "Weave at 2026-12-30 13.02.05.zip"
     whole.unlink()
