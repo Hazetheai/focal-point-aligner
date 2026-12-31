@@ -2,6 +2,18 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
+## 0.8.10 (2026-12-31)
+
+- **Arrange: after a drag, a thumbnail no longer shows another picture**, which made it look as if one was there twice. The
+  page asked for a picture by its place, and the engine could still have the order from before the drag. Now it asks by name.
+  The same goes for the pictures in Original and Preview, and for clips. Only the picture on screen was wrong: the files and
+  their focal points moved as they should.
+- **Several quick drags end in the order you made.** When the engine was slower than you, a later drag could be applied to an
+  order you no longer saw. The order shown and saved was then a different one from yours, so check a set you arranged very
+  quickly. A picture you discarded or clicked right after a drag could also be the wrong one; a discarded one is still in the
+  list of discarded pictures.
+- A drag while a sort (Color, Depth, Lead, Faces) is running no longer mixes up its result.
+
 ## 0.8.9 (2026-12-31)
 
 - **A ready-made app for the Mac.** Like the Windows zip, it needs no Python, Node, Rust or Homebrew on the other computer.

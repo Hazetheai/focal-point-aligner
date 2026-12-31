@@ -345,7 +345,7 @@ Montage-facing pieces besides `focal_points.json` / `montage.json`. Both tools s
 - Format version (v0.6.4, `file_versions.check("fpa.focal", data)`, the td-interop contracts' rule, same as `contract_check.version_check`): read on load and again when another program changed the file. A newer minor (`2.3`) is read, its version kept on save (`_file_version`), `version_note` in the snapshot; another major version / not a version: read as far as it goes but never written (`write_refused` in the snapshot, Aligner header **Read-only** badge + note; saves are skipped, `export_in_place` refuses, `batch.focal_json_refusal` stops Fix extensions for that folder, `Project._refresh_from_source` leaves the working copy, the CLI's writing commands exit 2 with the reason).
 - Data files are left out of a folder (v0.6.1, `data_files.py`): names matching the folder's `montage.json` `skip` globs, and assets of a `depthseg_manifest.json` (up to three folders up) whose `role` is not `picture` or `matte` (DepthSeg's `distance.mp4`, `velocity_*.mp4`).
 - AutoArrange Depth: Depth-Anything-V2 gives inverse depth (higher = nearer), so near → far sorts descending (fixed in v0.6.1; it ran backwards before).
-- Thumbs/previews: `<input>/.fpa_cache/` keyed by **filename** with its ending, date and size (`_cache_name`), not index (reorder must not reuse the wrong JPEG); a preview's name also carries a hash of all it is made from (`preview_path`), so one from before an edit is never shown. Media URLs should cache-bust with `?n=<filename>`.
+- Thumbs/previews: `<input>/.fpa_cache/` keyed by **filename** with its ending, date and size (`_cache_name`), not index (reorder must not reuse the wrong JPEG); a preview's name also carries a hash of all it is made from (`preview_path`), so one from before an edit is never shown. Media URLs carry `n=<filename>` and the engine answers by it (`_asked_for`, 0.8.10): the position in the address counts only without `n`, and a name that is not in the set gets a 404, never another picture. What draws a picture takes the file (`thumbnail_of`, `frame_jpeg_of`, `preview_of`), not a position: items can move meanwhile.
 ### Montage reads `focal_points.json`
 
 Montage (TouchDesigner player; `MontageEngine.py` `source_rect` / `_fpa_crop` / `focal_at`, tests in `bridge/tests/test_engine.py`) rebuilds the crop at play time. Keep these stable or change Montage too:
@@ -365,7 +365,9 @@ Montage (TouchDesigner player; `MontageEngine.py` `source_rect` / `_fpa_crop` / 
 2. After a successful reorder, **`current_idx` must follow the same file** (`old_to_new[old_current]`). Silent slot-stay was a bug: Original/Preview showed a different image.
 3. **Export order == `image_files` order.** Slot `i` is `image_files[i]` with `focal_points[i]`.
 4. **Discards** move the file to `<input>/discarded/` and compact all index dicts (no gaps). Nothing there is replaced: a file of that name set aside before is renamed `<stem>_2<ext>`, with its list name, entry and tags (`_make_room_in_discarded`; the new name is saved before the file moves). Opening the folder does the same when another picture came in under a discarded one's name (`_part_from_discarded`; not when it is the same picture: a discard still being synced), so what the new one gets is not the old one's; in `discarded/invalid/` the new one gets the number.
-5. Web Arrange uses **filename** as the dnd-kit id (indices remapped 0..n-1 after save). Optimistic reorder then `POST /order`.
+5. Web Arrange uses **filename** as the dnd-kit id (indices remapped 0..n-1 after save). Optimistic reorder then `POST /order {names}` (409 when the set holds pictures the page does not name; a discarded one is left out; `{order: [positions]}` still works for other callers).
+6. **No change overtakes a new order** (`web/src/api.js`, 0.8.10): most changes name a picture by position, so `api.order` waits for the changes before it and every later one waits for the order; those with an `index` are refused when it failed. While `ordering()`, `setSession` / `apply` ignore other answers (they can hold the older order): the last order's answer has everything.
+7. A sort (`auto_arrange`) ends by names too: a drag or discard during it moves the positions it began with.
 
 ## Keyboard
 
@@ -427,6 +429,7 @@ The GUI uses the working directory; these rules still hold for `/batch*` and the
 - `tests/test_discard_same_name.py` — two files of one name set aside: both kept, listed and brought back (umlauts, capitals, a file in use, the app stopped halfway, damaged files, Undo of stills).
 - `tests/test_batch.py` — discovery, merge, move-aligned.
 - `tests/test_arrange_order.py` — discard → reorder → persist; **current_idx follows the file**.
+- `tests/test_right_picture.py` — pictures asked for by name after a new order (every media route, clips too), a name that is gone, orders by name, a sort that ends after a drag, a new order while a thumbnail / preview is drawn. In the page: `one_drag`, `fast_drags`, `click_then_drag`, `drag_*`, `order_changed_elsewhere` in `tests/pages/desktop.mjs` (they compare the pixels of each place).
 - `tests/test_presets_import_arrange.py` — size retarget, import SSE, list naming patterns, AutoArrange SSE, reverse lit state.
 - `tests/test_video_media.py` — mixed discovery, video JSON fields, frame extract, trim/split, MP4 export (skips when ffmpeg missing).
 - `tests/test_keyframes.py` — ease/lerp, keyframe seed/persist, trim clamp, AutoArrange uses `in_frame`, `.hap` extension.
