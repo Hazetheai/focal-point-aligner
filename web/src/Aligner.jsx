@@ -8,7 +8,7 @@ import {
 } from '@dnd-kit/core'
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { api, mediaUrl, onClosing, onSet, readSse } from './api.js'
+import { api, mediaUrl, onClosing, onSet, ordering, readSse } from './api.js'
 import { blit, playClip } from './clipPlay.js'
 import {
   computeCrop,
@@ -3624,11 +3624,12 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
 
   const setSession = (next) => {
     if (typeof next === 'function') show((s) => s && next(s))
-    else if (next.input_folder === setHere.current) show(next) // not the answer for a set left meanwhile
+    // Not the answer for a set left meanwhile; nor one from before a new order still on its way (that one's has it all).
+    else if (next.input_folder === setHere.current && !ordering()) show(next)
   }
 
   const apply = (next) => {
-    if (next.input_folder !== setHere.current) return
+    if (next.input_folder !== setHere.current || ordering()) return
     setSession(next)
     setPending(null)
     pendingRef.current = null
@@ -3859,7 +3860,7 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
       if (!next || next.phase === 'error' || next.error) {
         throw new Error(next?.error || 'AutoArrange failed')
       }
-      apply(next)
+      apply(ordering() ? await api.sessionOrdered() : next) // a drag meanwhile: which came last?
       const slot = next.auto_result?.slot
       const labels = next.auto_result?.labels
       const labelHint = Array.isArray(labels) && labels.length
@@ -4358,17 +4359,16 @@ export default function Aligner({ session, setSession: show, batchMode, onFinish
     const nextNames = reorderMulti(names, selected, active.id, over.id)
     if (nextNames.every((n, i) => n === names[i])) return
     const nameToOldIndex = Object.fromEntries(names.map((n, i) => [n, i]))
-    const order = nextNames.map((n) => nameToOldIndex[n])
     const currentName = session.images[session.current_idx]?.filename
     const optimistic = nextNames.map((n) => session.images[nameToOldIndex[n]]).map((im, i) => ({ ...im, id: i }))
     const newCurrent = Math.max(0, optimistic.findIndex((im) => im.filename === currentName))
-    setSession({ ...session, images: optimistic, current_idx: newCurrent })
+    show({ ...session, images: optimistic, current_idx: newCurrent })
     setArrangeSelected(new Set(selected))
     try {
-      apply(await api.order(order))
+      apply(await api.order(nextNames))
     } catch (err) {
       setError(err.message)
-      apply(await api.session())
+      if (!ordering()) apply(await api.session()) // the next drag's order holds every picture, this one's too
     }
   }
 

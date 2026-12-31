@@ -26,14 +26,57 @@ export function onSet(folder) { setHere = folder || null }
 
 const changes = new Set() // requests that change something, on their way
 
-function req(path, opts = {}) {
-  const job = send(path, opts)
-  if (opts.method) {
-    changes.add(job)
-    const done = () => changes.delete(job)
-    job.then(done, done)
-  }
+/** The set a change is meant for, also when it has to wait. */
+const forSet = (opts) => ({ ...opts, headers: { ...(setHere && { 'X-Set': encodeURIComponent(setHere) }), ...opts.headers } })
+
+function track(job) {
+  changes.add(job)
+  const done = () => changes.delete(job)
+  job.then(done, done)
   return job
+}
+
+function req(path, opts) {
+  if (!opts?.method) return send(path, opts)
+  return track(orders ? afterOrder(path, forSet(opts)) : send(path, forSet(opts)))
+}
+
+/** Most changes name a picture by its position, so none may overtake a new order of the pictures: an order waits
+ *  for the changes before it, and the changes after it wait for the order. */
+let orders = 0 // new orders on their way
+let lastOrder = null // resolves to whether the engine took the last of them
+const ORDER_WAIT_MS = 10000
+const inTime = (job) => Promise.race([job, new Promise((_, no) => { setTimeout(() => no(new Error('the engine does not answer')), ORDER_WAIT_MS) })])
+const BY_POSITION = /index"?[=:]/ // in the address or the body
+
+/** Is a new order on its way? What the engine answers meanwhile can still have the order before it. */
+export const ordering = () => orders > 0
+
+function newOrder(names) {
+  const opts = forSet({ method: 'POST', body: JSON.stringify({ names }) }) // by name: right whatever order the engine has
+  const before = [...changes]
+  orders += 1
+  const job = track((async () => {
+    try {
+      if (before.length) await inTime(Promise.allSettled(before)).catch(() => {})
+      return await inTime(send('/order', opts))
+    } finally { orders -= 1 }
+  })())
+  lastOrder = job.then(() => true, () => false)
+  return job
+}
+
+async function afterOrder(path, opts) {
+  if (!await lastOrder && BY_POSITION.test(path + (opts.body || ''))) {
+    throw new Error('Not done: the new order of the pictures could not be saved')
+  }
+  return send(path, opts)
+}
+
+/** The open set once the engine has every new order. */
+async function sessionOrdered() {
+  while (orders) await lastOrder
+  return req('/session')
 }
 
 let lastChange = null
@@ -53,11 +96,11 @@ if (typeof window !== 'undefined') {
   }
 }
 
-async function send(path, opts) {
+async function send(path, opts = {}) {
   if (!ownEngine) await checkEngine()
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(opts.method && setHere && { 'X-Set': encodeURIComponent(setHere) }), ...(opts.headers || {}) },
     ...opts,
+    headers: { 'Content-Type': 'application/json', ...opts.headers },
   })
   if (!res.ok) {
     let detail = res.statusText
@@ -118,6 +161,7 @@ export const api = {
   savePrefs: (body) => req('/prefs', { method: 'POST', body: JSON.stringify(body) }),
   openSession: (body) => req('/session', { method: 'POST', body: JSON.stringify(body) }),
   session: () => req('/session'),
+  sessionOrdered,
   closeSession: () => req('/session', { method: 'DELETE' }),
   setTarget: (body) => req('/session/target', { method: 'POST', body: JSON.stringify(body) }),
   setFocal: (body, opts) => req('/focal', { method: 'POST', body: JSON.stringify(body), ...opts }),
@@ -130,7 +174,7 @@ export const api = {
   editTags: (body) => req('/tags', { method: 'POST', body: JSON.stringify(body) }),
   montage: () => req('/montage'),
   montageOpen: (body = {}) => req('/montage/open', { method: 'POST', body: JSON.stringify(body) }),
-  order: (order) => req('/order', { method: 'POST', body: JSON.stringify({ order }) }),
+  order: newOrder,
   shift: (direction) => req(`/shift?direction=${direction}`, { method: 'POST' }),
   setMode: (mode) => req('/mode', { method: 'POST', body: JSON.stringify({ mode }) }),
   crop: (idx, orientation) => req(`/crop/${idx}${orientation ? `?orientation=${orientation}` : ''}`),
@@ -180,9 +224,11 @@ export const api = {
 
 /** A picture of the open set. Every <img> and Image() that shows one needs crossOrigin="anonymous": without it the
  *  engine cannot tell the desktop app's window from a web page elsewhere, and refuses (api/app.py, OwnPagesOnly).
- *  cors=1: an address of its own, so that a picture kept by the browser from before is not used for it. */
+ *  The engine answers by the name in `n`, not by the position (a drag may be on its way).
+ *  cors=2: an address of its own, so that a picture kept by the browser from before is not used for it (up to
+ *  0.8.9 that could be another one). */
 export function mediaUrl(kind, idx, extra = '') {
-  return `${API_BASE}/media/${kind}/${idx}${extra ? `${extra}&` : '?'}cors=1`
+  return `${API_BASE}/media/${kind}/${idx}${extra ? `${extra}&` : '?'}cors=2`
 }
 
 export async function pickFolder(title = 'Select folder') {

@@ -99,6 +99,33 @@ const CUT = `(() => {
   return bad.join(', ')
 })()`
 
+const COLORS = { 'a1.jpg': [200, 60, 60], 'a2.jpg': [60, 200, 60], 'a3.jpg': [60, 60, 200], 'a4.jpg': [200, 200, 60], 'a5.jpg': [60, 200, 200] }
+/** Arrange: for every place [the name it stands for, the picture seen there]. */
+const cells = async (p) => {
+  await p.until(`[...document.querySelectorAll('.thumb img')].every((i) => i.complete)`, 'the thumbnails')
+  const seen = await p.js(`[...document.querySelectorAll('.thumb img')].map((im) => {
+    const c = document.createElement('canvas'); c.width = c.height = 1
+    const g = c.getContext('2d'); if (im.naturalWidth) g.drawImage(im, im.naturalWidth / 2, im.naturalHeight / 2, 1, 1, 0, 0, 1, 1)
+    return [im.alt, [...g.getImageData(0, 0, 1, 1).data]]
+  })`)
+  const off = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])
+  return seen.map(([alt, px]) => [alt, px[3] ? Object.keys(COLORS).sort((a, b) => off(px, COLORS[a]) - off(px, COLORS[b]))[0] : 'nothing'])
+}
+/** Drag one thumbnail onto another, as fast as the page takes it. */
+const dragThumb = async (p, from, to) => {
+  const [a, b] = await p.js(`[${JSON.stringify(from)}, ${JSON.stringify(to)}].map((n) => { const r = document.querySelector('.thumb img[alt="' + n + '"]').closest('.thumb').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })`)
+  const mouse = (type, at, buttons) => p.cmd('Input.dispatchMouseEvent', { type, ...at, button: buttons === undefined ? 'none' : 'left', buttons: buttons || 0, clickCount: 1 })
+  await mouse('mouseMoved', a)
+  await mouse('mousePressed', a, 1)
+  for (let i = 1; i <= 6; i += 1) await mouse('mouseMoved', { x: a.x + ((b.x - a.x) * i) / 6, y: a.y + ((b.y - a.y) * i) / 6 }, 1)
+  await p.js('new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))')
+  await mouse('mouseReleased', b, 0)
+  await p.js('new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))')
+}
+const GRID = `[...document.querySelectorAll('.thumb img')].map((i) => i.alt)`
+/** Notes every order the grid shows. */
+const WATCH = `(() => { window.__orders = [${GRID}.join()]; new MutationObserver(() => { const now = ${GRID}.join(); if (now !== window.__orders.at(-1)) window.__orders.push(now) }).observe(document.querySelector('.grid'), { childList: true, subtree: true }) })()`
+
 export const scenarios = {
   // ---- popovers stay inside the window
   async popovers_in_view({ p, open, tab }) {
@@ -710,6 +737,116 @@ export const scenarios = {
     await p.keys('x')
     await p.idle()
     assert.ok(!names(await call('/session')).includes(shown), `X on ${shown} discarded another picture`)
+  },
+
+  /** One drag, and an engine that takes a moment: no picture is shown twice. */
+  async one_drag({ p, open, tab }) {
+    await open('one')
+    await tab('Arrange')
+    await p.idle()
+    await p.net({ slow: 500, match: '/order' })
+    await dragThumb(p, 'a1.jpg', 'a4.jpg')
+    await p.idle()
+    assert.deepEqual(await cells(p), ['a2.jpg', 'a3.jpg', 'a4.jpg', 'a1.jpg', 'a5.jpg'].map((n) => [n, n]))
+  },
+  /** Drags faster than the engine answers: every place shows its own picture, and the order shown last is the one saved. */
+  async fast_drags({ p, open, tab, saved, setFocals }) {
+    await setFocals('one', [[0, 300, 200], [1, 300, 200], [2, 300, 200], [3, 300, 200], [4, 300, 200]])
+    await p.go(await p.js('location.href'))
+    await p.has('.set-row')
+    await open('one')
+    await tab('Arrange')
+    let order = ['a1.jpg', 'a2.jpg', 'a3.jpg', 'a4.jpg', 'a5.jpg']
+    for (const view of ['Original view', 'Aligned view']) {
+      await p.click(`[aria-label="${view}"]`)
+      await p.idle()
+      await p.js(WATCH)
+      await p.net({ slow: 500, match: '/order' })
+      const steps = [order.join()]
+      for (const [from, to] of [[0, 4], [1, 3], [4, 0], [2, 1]]) {
+        const [a, b] = [order[from], order[to]]
+        await dragThumb(p, a, b)
+        order = order.filter((n) => n !== a)
+        order.splice(to, 0, a)
+        steps.push(order.join())
+      }
+      await p.idle()
+      assert.deepEqual(await cells(p), order.map((n) => [n, n]), view)
+      assert.deepEqual(await p.js('window.__orders'), steps, `${view}: an older order came back for a moment`)
+    }
+    assert.deepEqual(names(await saved('one')), order)
+  },
+  /** The order an answer brings is older than the one shown: a picture was chosen just before the drag. */
+  async click_then_drag({ p, call, open, tab, saved }) {
+    await open('one')
+    await tab('Arrange')
+    await p.js(WATCH)
+    await p.net({ slow: 400, match: '/navigate' })
+    await p.click('.thumb:nth-child(3)')
+    await dragThumb(p, 'a1.jpg', 'a5.jpg')
+    await p.idle()
+    assert.equal(await p.text('.header-meta h2'), 'a3.jpg')
+    assert.deepEqual(await p.js('window.__orders'), ['a1.jpg,a2.jpg,a3.jpg,a4.jpg,a5.jpg', 'a2.jpg,a3.jpg,a4.jpg,a5.jpg,a1.jpg'])
+    assert.equal((await call('/session')).current_idx, 1)
+    assert.deepEqual(names(await saved('one')), ['a2.jpg', 'a3.jpg', 'a4.jpg', 'a5.jpg', 'a1.jpg'])
+  },
+  /** Discards go by position: the one pointed at goes, also before the engine has the new order. */
+  async drag_then_discard({ p, open, tab, saved }) {
+    await open('one')
+    await tab('Arrange')
+    await p.net({ slow: 500, match: '/order' })
+    await dragThumb(p, 'a1.jpg', 'a5.jpg')
+    await p.js(`document.querySelector('.thumb img[alt="a3.jpg"]').dispatchEvent(new PointerEvent('pointerdown', { button: 1, shiftKey: true, bubbles: true, cancelable: true }))`)
+    await p.idle()
+    assert.deepEqual(names(await saved('one')), ['a2.jpg', 'a4.jpg', 'a5.jpg', 'a1.jpg'])
+  },
+  /** The new order is not saved: the page shows the saved one again, and what was asked by position meanwhile is not done. */
+  async drag_not_saved({ p, open, tab, saved }) {
+    await open('one')
+    await tab('Arrange')
+    await p.net({ slow: 300, match: '/order', fail: '/order' })
+    await dragThumb(p, 'a1.jpg', 'a5.jpg')
+    await p.js(`document.querySelector('.thumb img[alt="a3.jpg"]').dispatchEvent(new PointerEvent('pointerdown', { button: 1, shiftKey: true, bubbles: true, cancelable: true }))`)
+    await p.has('.toast')
+    await p.idle()
+    const all = ['a1.jpg', 'a2.jpg', 'a3.jpg', 'a4.jpg', 'a5.jpg']
+    assert.deepEqual(await cells(p), all.map((n) => [n, n]))
+    assert.deepEqual(names(await saved('one')), all)
+  },
+  /** An order that is never answered keeps nobody in the set. */
+  async drag_hangs({ p, open, tab }) {
+    await p.timers({ 10000: 500 })
+    await open('one')
+    await tab('Arrange')
+    await p.net({ hang: '/order' })
+    await dragThumb(p, 'a1.jpg', 'a5.jpg')
+    await p.keys('Escape') // (a click right after a drag is taken for its end)
+    await p.has('.set-row')
+  },
+  /** A drag while a sort runs: what is shown at the end is what is saved, each place with its own picture. */
+  async drag_while_sorting({ p, open, tab, saved }) {
+    await open('one')
+    await tab('Arrange')
+    await p.net({ slow: 300, match: '/order' })
+    await p.click('.arrange-action-cluster [title="Color"]')
+    await dragThumb(p, 'a1.jpg', 'a5.jpg')
+    await p.gone('.arrange-progress-float.busy')
+    await p.idle()
+    const shown = await cells(p)
+    for (const [name, picture] of shown) assert.equal(picture, name)
+    assert.deepEqual(names(await saved('one')), shown.map(([n]) => n))
+  },
+  /** Another window changed the order meanwhile: the pictures here stay the ones they stand for. */
+  async order_changed_elsewhere({ p, call, open, tab, saved }) {
+    await open('one')
+    await call('/order', { order: [4, 3, 2, 1, 0] })
+    await tab('Arrange')
+    for (const [name, picture] of await cells(p)) assert.equal(picture, name)
+    await dragThumb(p, 'a1.jpg', 'a2.jpg')
+    await p.idle()
+    const shown = await cells(p)
+    for (const [name, picture] of shown) assert.equal(picture, name)
+    assert.deepEqual(names(await saved('one')), shown.map(([n]) => n))
   },
 
   // ---- clips
