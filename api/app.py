@@ -33,6 +33,7 @@ from aligner_core import (
     FocalPointAlignerCore,
     StillsError,
     ffmpeg_help,
+    is_video_path,
     iter_video_frames,
     missing_video_tools,
     video_frame_times,
@@ -222,7 +223,8 @@ class NavigateBody(BaseModel):
 
 
 class OrderBody(BaseModel):
-    order: list[int]
+    names: Optional[list[str]] = None   # the pictures in their new order
+    order: Optional[list[int]] = None   # older callers: new position -> position now
 
 
 class ExportBody(BaseModel):
@@ -1136,14 +1138,23 @@ def _same_path(a, b) -> bool:
         return False
 
 
+_order_lock = threading.Lock()   # names are turned into positions, and those used, before the next order
+
+
 @app.post("/order")
 def apply_order(body: OrderBody):
     core = _core()
-    if not core.apply_arrange_order(body.order):
-        raise HTTPException(400, "Order length mismatch")
-    core.keep_arrange_draft()
-    core.save_focal_points()
-    return core.session_snapshot()
+    with _order_lock:
+        order = body.order
+        if body.names is not None:
+            order = [i for i in core.positions_of(body.names) if i is not None]   # (one was discarded meanwhile)
+            if sorted(order) != list(range(core.total_images)):
+                raise HTTPException(409, "Not moved: the pictures of this set changed meanwhile")
+        if order is None or not core.apply_arrange_order(order):
+            raise HTTPException(400, "Order length mismatch")
+        core.keep_arrange_draft()
+        core.save_focal_points()
+        return core.session_snapshot()
 
 
 @app.post("/shift")
@@ -1268,14 +1279,25 @@ def _media_file(path: Path, media_type: str = "image/jpeg", cache: bool = True):
     return FileResponse(path, media_type=media_type, headers=headers)
 
 
-@app.get("/media/original/{idx}")
-def media_original(idx: int):
-    core = _core()
-    if not (0 <= idx < core.total_images):
+def _asked_for(core, idx: int, name: Optional[str]) -> Path:
+    """The file of a picture a page asks for: the one called ``name`` (``n`` in the address). Its position on the
+    page can already be, or still be, another one's here. By position only for callers that give no name."""
+    if name is not None:
+        idx = core.position_of(name)
+        if idx is None:
+            raise HTTPException(404, f"Not in this set: {name}")
+    files = core.image_files
+    if not (0 <= idx < len(files)):
         raise HTTPException(404, "Index out of range")
-    path = core.image_files[idx]
-    if core.is_video(idx):
-        frame_path = core.ensure_frame_jpeg(idx)
+    return files[idx]
+
+
+@app.get("/media/original/{idx}")
+def media_original(idx: int, n: Optional[str] = None):
+    core = _core()
+    path = _asked_for(core, idx, n)
+    if is_video_path(path):
+        frame_path = core.frame_jpeg_of(path)
         if frame_path is None:
             raise HTTPException(404, "Could not extract video frame")
         return _media_file(frame_path, "image/jpeg", cache=False)
@@ -1291,16 +1313,14 @@ def media_original(idx: int):
 
 
 @app.get("/media/frame/{idx}")
-def media_frame(idx: int, frame: Optional[int] = None):
+def media_frame(idx: int, frame: Optional[int] = None, n: Optional[str] = None):
     """JPEG of a specific video frame (defaults to work_frame)."""
     core = _core()
-    if not (0 <= idx < core.total_images):
-        raise HTTPException(404, "Index out of range")
-    if not core.is_video(idx):
+    path = _asked_for(core, idx, n)
+    if not is_video_path(path):
         # Images: ignore frame and return the original file as JPEG-ish.
-        path = core.image_files[idx]
         return _media_file(path, "image/jpeg", cache=False)
-    frame_path = core.ensure_frame_jpeg(idx, frame_idx=frame)
+    frame_path = core.frame_jpeg_of(path, frame)
     if frame_path is None:
         raise HTTPException(404, "Could not extract video frame")
     return _media_file(frame_path, "image/jpeg", cache=False)
@@ -1361,16 +1381,16 @@ class _FrameStream(StreamingResponse):
 
 
 @app.get("/media/play/{idx}")
-def media_play(idx: int, start: int = 0, end: Optional[int] = None):
+def media_play(idx: int, start: int = 0, end: Optional[int] = None, n: Optional[str] = None):
     """A clip's frames start..end for playing, decoded in one go: for each its time in seconds
     (float64), the length (uint32, both big-endian) and a JPEG of at most 1280 pixels a side."""
     core = _core()
-    if not (0 <= idx < core.total_images) or not core.is_video(idx):
+    path = _asked_for(core, idx, n)
+    if not is_video_path(path):
         raise HTTPException(404, "Not a clip")
-    path = core.image_files[idx]
     if not path.exists():
         raise HTTPException(404, f"Missing: {path.name}")
-    meta = core.video_meta.get(idx, {})
+    meta = core.video_meta.get(core.position_of(path.name), {})
     last = max(0, int(meta.get("frame_count") or 1) - 1)
     end = last if end is None else min(end, last)
     fps = float(meta.get("fps") or 30)
@@ -1391,21 +1411,20 @@ def media_play(idx: int, start: int = 0, end: Optional[int] = None):
 
 
 @app.get("/media/thumb/{idx}")
-def media_thumb(idx: int):
+def media_thumb(idx: int, n: Optional[str] = None):
     core = _core()
-    path = core.ensure_thumbnail(idx)
+    path = core.thumbnail_of(_asked_for(core, idx, n))
     if path is None:
         raise HTTPException(404, "No thumbnail")
     return _media_file(path, cache=False)
 
 
 @app.get("/media/preview/{idx}")
-def media_preview(idx: int, orientation: str = "landscape"):
+def media_preview(idx: int, orientation: str = "landscape", n: Optional[str] = None):
     core = _core()
-    if not (0 <= idx < core.total_images):
-        raise HTTPException(404, "Index out of range")
-    core.ensure_preview(idx, orientation)   # by index: other requests act on current_idx meanwhile
-    path = core.preview_path(core.image_files[idx], orientation)
+    path = core.preview_of(_asked_for(core, idx, n), orientation)
+    if path is None:
+        raise HTTPException(404, "No preview")
     return _media_file(path, cache=False)
 
 

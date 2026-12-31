@@ -1941,15 +1941,34 @@ class FocalPointAlignerCore:
                     except OSError:
                         pass   # being shown on Windows: the next time
 
+    def positions_of(self, names) -> list:
+        """Where the pictures called ``names`` are now; None for one that is not in the set."""
+        here = {f.name: i for i, f in enumerate(self.image_files)}
+        spelled = spelled_as(here)
+        return [here.get(spelled(name)) for name in names]
+
+    def position_of(self, name):
+        for i, f in enumerate(self.image_files):
+            if f.name == name:
+                return i
+        return self.positions_of([name])[0]   # as another computer spells it
+
+    def _work_frame_of(self, img_file) -> int:
+        idx = self.position_of(Path(img_file).name)
+        return 0 if idx is None else int(self.work_frame_for(idx))
+
     def ensure_frame_jpeg(self, idx, frame_idx=None):
         """Return a cached JPEG path for a video frame (or image itself)."""
         if not (0 <= idx < len(self.image_files)):
             return None
-        img_file = self.image_files[idx]
+        return self.frame_jpeg_of(self.image_files[idx], frame_idx)
+
+    def frame_jpeg_of(self, img_file, frame_idx=None):
+        """``ensure_frame_jpeg`` for a file: its place may change meanwhile."""
         if not is_video_path(img_file):
             return img_file
         if frame_idx is None:
-            frame_idx = self.work_frame_for(idx)
+            frame_idx = self._work_frame_of(img_file)
         frame_idx = int(frame_idx)
         path = self.frame_cache_path(img_file, frame_idx)
         if path.exists():
@@ -3581,6 +3600,8 @@ class FocalPointAlignerCore:
             )
         else:
             return False, f"Unknown mode: {mode}"
+        # Positions of when the sort began: a drag or a discard since then has moved them.
+        order = self._names_to_order([paths[i].name for i in order])
         if not self.apply_arrange_order(order, mark_draft=False):
             return False, "apply_arrange_order failed"
         slot = str(options.get("slot") or self._allocate_arrangement_slot())
@@ -3688,17 +3709,11 @@ class FocalPointAlignerCore:
             stamp = ""
         return f"{name}_{hashlib.sha256(stamp.encode()).hexdigest()[:8]}"
 
-    def thumb_path(self, img_file):
+    def thumb_path(self, img_file, work_frame=None):
         stem = self._cache_name(img_file)
         if is_video_path(img_file):
             # Include work frame in the name so scrubbing regenerates thumbs.
-            idx = None
-            name = Path(img_file).name
-            for i, f in enumerate(self.image_files):
-                if f.name == name:
-                    idx = i
-                    break
-            wf = self.work_frame_for(idx) if idx is not None else 0
+            wf = self._work_frame_of(img_file) if work_frame is None else work_frame
             return self.thumb_folder / f"{stem}_ve{wf}.jpg"
         return self.thumb_folder / f"{stem}.jpg"
 
@@ -3727,6 +3742,8 @@ class FocalPointAlignerCore:
         img_file = self.image_files[idx]
         dest = self.preview_path(img_file, orientation)
         focal = self.focal_points.get(idx)
+        if self.image_files[idx:idx + 1] != [img_file]:
+            return False   # items moved: that may be another one's focal point (preview_of asks again)
         if focal is None:   # display-only centre; do not persist a focal the user never set
             dims = self._ensure_dims(idx)
             if not dims:
@@ -3749,13 +3766,18 @@ class FocalPointAlignerCore:
         """Write a ~512px JPEG thumb for idx if missing. Returns path or None."""
         if not (0 <= idx < len(self.image_files)):
             return None
-        img_file = self.image_files[idx]
-        path = self.thumb_path(img_file)
+        return self.thumbnail_of(self.image_files[idx])
+
+    def thumbnail_of(self, img_file):
+        """``ensure_thumbnail`` for a file. Nothing here goes by position: items can move meanwhile (a drag in
+        Arrange), and another clip's picture would stay in the cache under this one's name."""
+        work = self._work_frame_of(img_file) if is_video_path(img_file) else None
+        path = self.thumb_path(img_file, work)
         if path.exists():
             return path
         path.parent.mkdir(parents=True, exist_ok=True)
         if is_video_path(img_file):
-            img = self.load_media_bgr(idx)
+            img = extract_video_frame(img_file, work)
             if img is None:
                 return None
             h, w = img.shape[:2]
@@ -5065,13 +5087,18 @@ class FocalPointAlignerCore:
         
         try:
             # Before the slow load: items can move meanwhile (a drag in Arrange, a discard), and
-            # ``idx`` would then give another picture's settings.
-            fh = bool(self.flip_h.get(idx, False))
-            fv = bool(self.flip_v.get(idx, False))
-            fr = self.framing_for(idx)
-            crop_scale = self.crop_scales.get(idx, DEFAULT_CROP_SCALE)
-            work = self.work_frame_for(idx) if is_video_path(img_file) else None
-            px, py = self.place_at(idx, work)
+            # ``idx`` would then give another picture's settings. Again if they moved while these were read.
+            for _ in range(5):
+                now = self.position_of(img_file.name)
+                idx = idx if now is None else now
+                fh = bool(self.flip_h.get(idx, False))
+                fv = bool(self.flip_v.get(idx, False))
+                fr = self.framing_for(idx)
+                crop_scale = self.crop_scales.get(idx, DEFAULT_CROP_SCALE)
+                work = self.work_frame_for(idx) if is_video_path(img_file) else None
+                px, py = self.place_at(idx, work)
+                if now is None or self.position_of(img_file.name) == now:
+                    break
             if is_video_path(img_file):
                 img = extract_video_frame(img_file, work)
                 load_method = "video"
@@ -5357,6 +5384,21 @@ class FocalPointAlignerCore:
         with self._preview_generation_lock:
             self.preview_dirty.discard(idx)
         return success
+
+    def preview_of(self, img_file, orientation="landscape"):
+        """The path of a file's preview, drawn if needed; None when the file left the set or cannot be drawn."""
+        for _ in range(5):   # again when its place or settings changed while it was drawn
+            idx = self.position_of(img_file.name)
+            if idx is None:
+                return None
+            asked = self.preview_path(img_file, orientation)
+            drawn = self.ensure_preview(idx, orientation)
+            path = self.preview_path(img_file, orientation)
+            if drawn and path.exists():
+                return path
+            if (idx, asked) == (self.position_of(img_file.name), path):
+                return None
+        return None
     
     def navigate(self, direction):
         """Navigate to previous/next image."""
