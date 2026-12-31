@@ -7,6 +7,7 @@ dev | tests/test_contracts.py | home() / "Dev | where the test looks for td-inte
 name | interop_registry.py | Jake | shared file, kept the same in every tool
 name | tests/contracts/contract_check.py | Jake | shared file, kept the same in every tool
 name | src-tauri/tauri.conf.json | ceangailte | the app's identifier; another one would lose people's settings
+name | docs/DEVELOPING.md | ceangailte | the same identifier: the Mac app's settings folder is called that
 media | docs/user/img/* | * | screenshots of pictures drawn by scripts/make_help_demo.py
 media | web/public/docs/user/img/* | * | the same screenshots
 media | src-tauri/icons/* | * | the app's own icon
