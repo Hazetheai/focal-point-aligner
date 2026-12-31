@@ -13,7 +13,7 @@ Focal Point Aligner itself is under the [MIT licence](LICENSE). It is built with
 | Tauri and its dialog, fs and shell plugins | the desktop window | MIT or Apache-2.0 | [tauri-apps/tauri](https://github.com/tauri-apps/tauri), [plugins-workspace](https://github.com/tauri-apps/plugins-workspace) |
 | Serde, serde_json | the desktop window | MIT or Apache-2.0 | [serde-rs](https://github.com/serde-rs) |
 
-Tauri brings about 250 smaller Rust parts. Nearly all are MIT, Apache-2.0, BSD, Zlib or Unicode-3.0. Five are MPL-2.0 and used unchanged: `cssparser`, `cssparser-macros`, `dtoa-short`, `selectors` and `option-ext` (source on [crates.io](https://crates.io)). `python scripts/license_texts.py <file>` writes the licence texts of all web and Rust parts into one file. The Windows zip has it as `THIRD_PARTY_LICENSES.txt`.
+Tauri brings about 250 smaller Rust parts. Nearly all are MIT, Apache-2.0, BSD, Zlib or Unicode-3.0. Five are MPL-2.0 and used unchanged: `cssparser`, `cssparser-macros`, `dtoa-short`, `selectors` and `option-ext` (source on [crates.io](https://crates.io)). `python scripts/license_texts.py <file>` writes the licence texts of all web and Rust parts into one file. The Windows zip and the Mac download have it as `THIRD_PARTY_LICENSES.txt`.
 
 ## Python packages (`requirements.txt`)
 
@@ -31,16 +31,17 @@ Tauri brings about 250 smaller Rust parts. Nearly all are MIT, Apache-2.0, BSD, 
 | pillow-heif | iPhone photos (HEIC) | BSD-3-Clause; **its ready-made packages are GPLv2** | [bigcat88/pillow_heif](https://github.com/bigcat88/pillow_heif) |
 
 - These bring smaller packages with them, under MIT, BSD, Apache-2.0, PSF-2.0 or, for `certifi`, MPL-2.0.
-- The ready-made OpenCV package contains parts of FFmpeg under the LGPL-2.1 as a separate file. Its `LICENSE-3RD-PARTY.txt` says more.
-- The ready-made pillow-heif packages contain x265 (GPLv2), libheif and libde265 (LGPLv3). That is why the Windows zip comes without pillow-heif: **Add HEIC photos.bat** in the folder gets it from pypi.org.
+- The ready-made OpenCV package contains parts of FFmpeg under the LGPL-2.1 as a separate file. Its `LICENSE-3RD-PARTY.txt` says more. On the Mac that is so from OpenCV 5.1.0.95 on, which needs macOS 15: the packages before it contain x264 and x265 (GPLv2), and the Mac download is never made with those.
+- The ready-made pillow-heif packages contain x265 (GPLv2), libheif and libde265 (LGPLv3). That is why the ready-made downloads come without pillow-heif. On Windows, **Add HEIC photos.bat** in the folder gets it from pypi.org; on the Mac, `add-heic.sh` inside the app does (**Check setup** shows the line to paste into Terminal).
 
-## Only in the Windows zip
+## Only in the ready-made downloads
 
 | Part | Licence | Source |
 |---|---|---|
-| Python | PSF-2.0; the parts inside it are listed in `python\LICENSE.txt` | [python.org](https://docs.python.org/3/license.html) |
+| Python (Windows) | PSF-2.0; the parts inside it are listed in `python\LICENSE.txt` | [python.org](https://docs.python.org/3/license.html) |
+| Python (Mac) | PSF-2.0, in `python/lib/python3.13/LICENSE.txt`; the parts inside it (OpenSSL, SQLite, Tcl/Tk and others) in `LICENSE-PARTS.txt` beside it | [python-build-standalone](https://github.com/astral-sh/python-build-standalone) |
 
-Each Python package there has its licence text in `python\Lib\site-packages\<name>.dist-info`; ONNX Runtime has it in `python\Lib\site-packages\onnxruntime`.
+Each Python package there has its licence text in `site-packages`, in `<name>.dist-info`; ONNX Runtime has it in `onnxruntime`. `site-packages` is in `python\Lib` on Windows and in `python/lib/python3.13` on the Mac. There, `python` is inside the app: right-click it, **Show Package Contents**, then `Contents/Resources/app`.
 
 ## Not included; you or the app get them
 

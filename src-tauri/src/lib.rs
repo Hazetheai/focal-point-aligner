@@ -161,11 +161,18 @@ fn stop_leftover_api(root: &Path, port: u16) {
     }
 }
 
+/// Where the ready-made Mac app has the engine and its Python, in Contents.
+const INSIDE_MAC_APP: &str = "Resources/app";
+
 fn looks_like_project_root(dir: &Path) -> bool {
     dir.join("aligner_core.py").is_file() && dir.join("api").is_dir()
 }
 
 fn project_root() -> PathBuf {
+    find_project_root(std::env::current_exe().ok())
+}
+
+fn find_project_root(exe: Option<PathBuf>) -> PathBuf {
     if let Ok(p) = std::env::var("FPA_ROOT") {
         let root = PathBuf::from(p);
         if looks_like_project_root(&root) {
@@ -178,7 +185,7 @@ fn project_root() -> PathBuf {
     }
 
     // Walk up from the running executable (Finder / Explorer launches have a useless cwd).
-    if let Ok(exe) = std::env::current_exe() {
+    if let Some(exe) = exe {
         let mut cur = exe.parent().map(Path::to_path_buf);
         for _ in 0..10 {
             let Some(dir) = cur else { break };
@@ -188,6 +195,11 @@ fn project_root() -> PathBuf {
             // Inside .app: .../Contents/MacOS → walk up looking for checkout next to the .app
             if dir.ends_with("MacOS") {
                 if let Some(contents) = dir.parent() {
+                    // The ready-made Mac app carries the engine inside (scripts/pack_macos_portable.sh).
+                    let inside = contents.join(INSIDE_MAC_APP);
+                    if looks_like_project_root(&inside) {
+                        return inside;
+                    }
                     if let Some(app_bundle) = contents.parent() {
                         if let Some(parent) = app_bundle.parent() {
                             if looks_like_project_root(parent) {
@@ -226,6 +238,13 @@ fn project_root() -> PathBuf {
     cwd
 }
 
+/// The portable Windows folder and the ready-made Mac app bring their own Python
+/// (scripts/pack_windows_portable.ps1, scripts/pack_macos_portable.sh).
+fn bundled_python(root: &Path) -> Option<PathBuf> {
+    let bundled = root.join(if cfg!(windows) { "python/python.exe" } else { "python/bin/python3" });
+    bundled.is_file().then_some(bundled)
+}
+
 fn python_bin(root: &Path) -> Result<PathBuf, String> {
     if let Ok(p) = std::env::var("FPA_PYTHON") {
         let bin = PathBuf::from(p);
@@ -234,9 +253,7 @@ fn python_bin(root: &Path) -> Result<PathBuf, String> {
         }
         return Err(format!("FPA_PYTHON={} is not a file", bin.display()));
     }
-    // The portable Windows folder brings its own Python (scripts/pack_windows_portable.ps1).
-    let bundled = root.join("python/python.exe");
-    if cfg!(windows) && bundled.is_file() {
+    if let Some(bundled) = bundled_python(root) {
         return Ok(bundled);
     }
     let venv = if cfg!(windows) {
@@ -259,7 +276,7 @@ fn python_bin(root: &Path) -> Result<PathBuf, String> {
     }
 }
 
-fn spawn_api(port: u16) -> Result<Child, String> {
+fn spawn_api(port: u16, data: Option<PathBuf>) -> Result<Child, String> {
     let root = project_root();
     if !looks_like_project_root(&root) {
         return Err(format!(
@@ -275,6 +292,13 @@ fn spawn_api(port: u16) -> Result<Child, String> {
     );
 
     let mut cmd = Command::new(&py);
+    // Before "-m": these are for Python itself.
+    #[cfg(target_os = "macos")]
+    if let (Some(_), Some(data)) = (bundled_python(&root), data) {
+        write_outside_the_app(&data, &mut cmd)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = data;
     cmd.current_dir(&root)
         .args(["-m", "api.app"])
         .env("FPA_API_PORT", port.to_string())
@@ -288,6 +312,23 @@ fn spawn_api(port: u16) -> Result<Child, String> {
 
     cmd.spawn()
         .map_err(|e| format!("failed to start API: {e}"))
+}
+
+/// The ready-made Mac app: nothing is written into the .app (macOS calls a changed one damaged, and one started
+/// from Downloads lies on a read-only disk). `data` gets the settings, the sorting models and the engine's log.
+/// Its Python looks at nothing of another Python: no PYTHON... variables, no packages in the user's folder.
+#[cfg(target_os = "macos")]
+fn write_outside_the_app(data: &Path, cmd: &mut Command) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("failed to write in {}: {e}", data.display());
+    fs::create_dir_all(data).map_err(failed)?;
+    let log = fs::File::create(data.join("fpa-api.log")).map_err(failed)?;
+    cmd.args(["-E", "-s", "-B", "-u"])
+        .env("FPA_DATA", data)
+        // ONNX Runtime reports its use to Microsoft unless told not to, and keeps an id for that elsewhere.
+        .env("ORT_DISABLE_TELEMETRY", "1")
+        .stdout(log.try_clone().map_err(failed)?)
+        .stderr(log);
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -430,7 +471,7 @@ pub fn run() {
             if let Err(e) = install_help_menu(app.handle()) {
                 eprintln!("Focal Point Aligner: failed to install Help menu: {e}");
             }
-            match spawn_api(port) {
+            match spawn_api(port, app.path().app_data_dir().ok()) {
                 Ok(child) => {
                     app.manage(ApiChild(Mutex::new(Some(child))));
                 }
@@ -507,6 +548,45 @@ mod tests {
         }
         let free = TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
         assert_eq!(choose_port(free), free);
+    }
+
+    /// The ready-made Mac app starts its own Python and writes outside itself; one without an engine inside
+    /// still takes the checkout it lies in, with that one's venv.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_ready_made_mac_app_uses_what_it_carries() {
+        let top = std::env::temp_dir().join(format!("fpa test {}", std::process::id()));
+        let _ = fs::remove_dir_all(&top);
+        let engine = |root: &Path| {
+            fs::create_dir_all(root.join("api")).unwrap();
+            fs::write(root.join("aligner_core.py"), "").unwrap();
+        };
+        let python = |file: PathBuf| {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, "").unwrap();
+            file
+        };
+        let exe = python(top.join("The App.app/Contents/MacOS/app"));
+        engine(&top);
+        let venv = python(top.join("venv/bin/python"));
+        let root = find_project_root(Some(exe.clone()));
+        assert_eq!(root, top);
+        assert_eq!(python_bin(&root).unwrap(), venv);
+
+        let inside = top.join("The App.app/Contents/Resources/app");
+        engine(&inside);
+        let own = python(inside.join("python/bin/python3"));
+        let root = find_project_root(Some(exe));
+        assert_eq!(root, inside);
+        assert_eq!(python_bin(&root).unwrap(), own);
+
+        let data = top.join("Application Support/the app");
+        let mut cmd = Command::new(&own);
+        write_outside_the_app(&data, &mut cmd).unwrap();
+        assert!(cmd.get_args().eq(["-E", "-s", "-B", "-u"]));
+        assert!(cmd.get_envs().any(|(k, v)| k == "FPA_DATA" && v == Some(data.as_os_str())));
+        assert!(data.join("fpa-api.log").is_file());
+        fs::remove_dir_all(&top).unwrap();
     }
 
     #[test]

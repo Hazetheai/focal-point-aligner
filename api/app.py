@@ -6,9 +6,11 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import struct
 import subprocess
+import sys
 import threading
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
@@ -49,10 +51,16 @@ from project import Project  # noqa: E402
 from api import win_dialogs
 
 ROOT = Path(__file__).resolve().parent.parent
+# FPA_DATA: where the ready-made Mac app writes, since nothing may change inside it (src-tauri/src/lib.rs).
+DATA = Path(os.environ["FPA_DATA"]) if os.environ.get("FPA_DATA") else ROOT
 # FPA_PREFS points a second copy (tests, previews) at its own prefs file.
-PREFS_PATH = Path(os.environ["FPA_PREFS"]) if os.environ.get("FPA_PREFS") else ROOT / "config.json"
+PREFS_PATH = Path(os.environ["FPA_PREFS"]) if os.environ.get("FPA_PREFS") else DATA / "config.json"
 
-HEIC_BAT = "Add HEIC photos.bat"     # in the portable Windows folder, which comes without the HEIC reader
+# The ready-made downloads come without the HEIC reader; these get it.
+HEIC_BAT = "Add HEIC photos.bat"     # in the portable Windows folder
+HEIC_SH = "add-heic.sh"              # inside the Mac app; it installs into DATA / "packages"
+if DATA != ROOT:
+    sys.path.append(str(DATA / "packages"))
 
 _session: Optional[FocalPointAlignerCore] = None
 _batch: Optional[BatchManager] = None
@@ -493,7 +501,6 @@ def diagnostics():
     Each check: {id, label, status: ok|warn|error, detail, fix}. Never raises.
     """
     import importlib
-    import sys
 
     checks = []
 
@@ -516,13 +523,16 @@ def diagnostics():
             add(mod, label, "ok", f"Version {getattr(m, '__version__', '?')}")
         except Exception as e:  # noqa: BLE001
             add(mod, label, "error" if required else "warn", f"Not available ({e.__class__.__name__}). {note}".strip(),
-                f"Reinstall the app's Python packages: {sys.executable} -m pip install -r requirements.txt")
+                "Download the app again and replace this one." if DATA != ROOT
+                else f"Reinstall the app's Python packages: {sys.executable} -m pip install -r requirements.txt")
 
     heic = phone_import.heic_available()
     add("heic", "iPhone photos (HEIC)", "ok" if heic else "warn",
         "Converted to JPEG when added from the phone" if heic
         else "Not available. HEIC photos are left out of Add from phone; JPEG photos and clips still work.",
         "" if heic else "Close the app and run \"Add HEIC photos.bat\" in its folder." if (ROOT / HEIC_BAT).is_file()
+        else f"Paste this into Terminal, press Enter, then close the app and open it again:  sh {shlex.quote(str(ROOT / HEIC_SH))}"
+        if (ROOT / HEIC_SH).is_file()
         else f"Install the app's Python packages: {sys.executable} -m pip install -r requirements.txt")
 
     ffmpeg = shutil.which("ffmpeg")

@@ -484,7 +484,13 @@ def _spell(value, form):
 
 def _to_the_other_computer(folder: Path, form) -> None:
     """Dropbox spells every file name as the other computer does; what is written in the files stays."""
-    for path in sorted(folder.rglob("*"), key=lambda p: -len(p.parts)):
+    def below(at):      # not rglob: Python 3.13's goes past exact_names
+        for path in at.iterdir():
+            yield path
+            if path.is_dir():
+                yield from below(path)
+
+    for path in sorted(below(folder), key=lambda p: -len(p.parts)):
         if form(path.name) != path.name:
             aside = path.with_name("on its way")
             path.rename(aside)

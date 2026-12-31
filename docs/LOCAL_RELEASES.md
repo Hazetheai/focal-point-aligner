@@ -48,6 +48,11 @@ Open:
 If Gatekeeper blocks the first open: System Settings → **Privacy & Security** → **Open Anyway**.
 The app still needs this checkout + `./venv`.
 
+### Ready-made app for someone else's Mac
+
+`./scripts/pack_macos_portable.sh` makes `releases/FocalPointAligner-mac-vX.Y.Z.zip`, which needs nothing of this
+computer: see [DEVELOPING.md](DEVELOPING.md). `release.sh` doesn't make it.
+
 ## Ship a Windows build
 
 On a Windows machine with MSVC Build Tools, WebView2, Rust, Node, and Python:

@@ -11,7 +11,7 @@ and <out-dir>/photos/* (the added folders). Safe to re-run: <out-dir> is replace
 
     ./venv/bin/python scripts/make_help_demo.py --samples <new-dir>
 
-Only a set to try the app with (12 pictures and a clip), free to give away: it goes into the portable Windows zip.
+Only a set to try the app with (12 pictures and a clip), free to give away: it goes into the ready-made downloads.
 """
 
 from __future__ import annotations

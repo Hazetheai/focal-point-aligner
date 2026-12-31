@@ -6,6 +6,12 @@ Start with **Check setup** above: it tests what the app needs and tells you what
 
 The app is not signed by Apple, so the first time macOS may say it *cannot be opened*. Close that message, open **System Settings** → **Privacy & Security**, scroll down and press **Open Anyway** next to the app's name. After that it opens normally.
 
+If the window opens but the start screen stays empty, or macOS asks about one file after the other, close the app and paste this line into **Terminal**. It takes the "downloaded" mark off this one app. Then open it again.
+
+`xattr -dr com.apple.quarantine "/Applications/Focal Point Aligner.app"`
+
+The ready-made Mac app needs Apple silicon (M1 or newer) and macOS 15 or newer.
+
 ## Windows says "Windows protected your PC"
 
 Click **More info** → **Run anyway**. This appears once because the app is not signed.
@@ -25,7 +31,7 @@ Then close the app and open it again. **Check setup** shows whether it is found.
 
 ## HEIC photos are left out
 
-iPhone photos in the HEIC format need one extra Python package. **Check setup** shows whether it is there, on the line *iPhone photos (HEIC)*, with what installs it. In the ready-made Windows folder: close the app and double-click **Add HEIC photos.bat**, once and online. `npm run dev` installs it by itself when you are online. Photos left out are offered again by **Add from phone…** afterwards.
+iPhone photos in the HEIC format need one extra Python package. **Check setup** shows whether it is there, on the line *iPhone photos (HEIC)*, with what installs it. In the ready-made Windows folder: close the app and double-click **Add HEIC photos.bat**, once and online. In the ready-made Mac app: paste the line that **Check setup** shows into **Terminal**, once and online, then close the app and open it again. `npm run dev` installs it by itself when you are online. Photos left out are offered again by **Add from phone…** afterwards.
 
 ## Add from phone does not find anything
 

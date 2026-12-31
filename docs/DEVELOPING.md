@@ -57,6 +57,21 @@ Output: `src-tauri/target/release/bundle/macos/Focal Point Aligner.app`
 - **Unsigned:** if macOS blocks the first launch, allow it in System Settings → **Privacy & Security** → **Open Anyway** (Gatekeeper).
 - Dev window without a full release build: `npm run desktop`.
 
+#### Share a ready-made app (no repo, Python or Homebrew for the recipient)
+
+```bash
+uv python install 3.13    # once: a Python that works from any folder
+./scripts/pack_macos_portable.sh
+```
+
+Creates `releases/FocalPointAligner-mac-vX.Y.Z/` and a matching `.zip`: the `.app`, a `README.txt`, `Samples/`, the licence and the licence texts. The app carries the Python code and a Python with the dependencies in `Contents/Resources/app`.
+
+- For Apple silicon and macOS 15 or newer: OpenCV's packages for older versions contain GPL parts ([THIRD_PARTY.md](../THIRD_PARTY.md)). The script stops when such a part, a path of this computer or something for a newer macOS gets in.
+- Nothing is written into the app, or macOS would call it damaged. Settings (`config.json`, `phone_imports.json`), sorting models, the HEIC reader and the engine's log (`fpa-api.log`) go to `~/Library/Application Support/com.ceangailte.focalpointaligner`.
+- It has an ad-hoc signature and is not notarised: a downloaded copy has to be allowed in System Settings once, as its `README.txt` says.
+- `PIP_CONSTRAINT=<file>` pins the packages, for example to the versions in the Windows zip.
+- ffmpeg and the HEIC reader are left out, as on Windows. `add-heic.sh` inside the app gets the reader.
+
 ### Windows
 
 ```powershell
@@ -160,6 +175,7 @@ Windows: `venv\Scripts\python cli.py init --input C:\path\to\images --output C:\
 | `scripts/release.ps1` | Local unsigned Windows NSIS copy into `releases/` |
 | `build_macos.sh` | Unsigned Tauri macOS build |
 | `scripts/build_windows.ps1` | Unsigned Tauri Windows NSIS build |
+| `scripts/pack_windows_portable.ps1` / `scripts/pack_macos_portable.sh` | Ready-made zip for another Windows computer / Mac |
 | `docs/user/` | End-user Help guides + screenshots in `img/` (bundled with the app) |
 | `scripts/make_help_demo.py` / `scripts/capture_help_screens.mjs` | Demo working directory + Help screenshots |
 | `api/app.py` | FastAPI |
@@ -179,7 +195,7 @@ Windows: `venv\Scripts\python cli.py init --input C:\path\to\images --output C:\
 | `file_versions.py` | Format versions of shared files: a newer minor is kept, another major version is read but never written over (the set shows **Read-only**) |
 | `interop_registry.py` | Vendored copy of the shared tools' registry (keep unchanged) |
 | `cli.py` | CLI |
-| `scripts/license_texts.py` | Licence texts of the web packages and Rust crates, for the portable zip |
+| `scripts/license_texts.py` | Licence texts of the web packages and Rust crates, for the ready-made downloads |
 | `src-tauri/` | Tauri 2 shell (macOS + Windows) |
 
 ## Local desktop releases

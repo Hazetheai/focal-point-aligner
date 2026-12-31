@@ -29,7 +29,7 @@ CARGO_ENCODED_RUSTFLAGS="$(printf -- '--remap-path-prefix=%s=cargo\037--remap-pa
 export CARGO_ENCODED_RUSTFLAGS
 npm run build
 
-APP="$ROOT/src-tauri/target/release/bundle/macos/Focal Point Aligner.app"
+APP="${CARGO_TARGET_DIR:-$ROOT/src-tauri/target}/release/bundle/macos/Focal Point Aligner.app"
 echo ""
 echo "App bundle: $APP"
 echo "Unsigned: if macOS blocks the first open, System Settings → Privacy & Security → Open Anyway."

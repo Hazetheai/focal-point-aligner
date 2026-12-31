@@ -39,6 +39,8 @@ The Tauri shell embeds the web UI and starts the Python API from this checkout�
 
 If Gatekeeper blocks the first open: System Settings → **Privacy & Security** → **Open Anyway**.
 
+**Ready-made app for someone else (no repo needed):** run `./scripts/pack_macos_portable.sh` on a Mac with Apple silicon and send the zip from `releases/`. Python is inside. It runs on Apple silicon with macOS 15 or newer. They follow its `README.txt`.
+
 ### Windows
 
 ```powershell

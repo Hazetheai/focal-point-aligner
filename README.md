@@ -22,7 +22,10 @@ You click one point per picture: a face, a window, the horizon. The app crops an
 3. If Windows says *Windows protected your PC*, choose **More info**, then **Run anyway**. The app isn't signed.
 
 **Mac**
-There is no ready download yet. You can build the app yourself: [docs/DEVELOPING.md](docs/DEVELOPING.md).
+For Macs with Apple silicon (M1 or newer) and macOS 15 or newer. On an older one you can [build the app yourself](docs/DEVELOPING.md).
+1. Download `FocalPointAligner-mac-v….zip` from [Releases](https://github.com/Hazetheai/focal-point-aligner/releases). If there is none yet, build the app.
+2. Unzip it, drag **Focal Point Aligner** into your **Applications** folder and open it. You don't need Python or anything else.
+3. The first time, macOS says it could not verify the app, because it isn't registered with Apple. Choose **Done**, then open **System Settings** → **Privacy & Security**, scroll down and choose **Open Anyway**.
 
 **For clips** you also need [ffmpeg](https://ffmpeg.org/download.html), which is free and doesn't come with the app. Photos work without it.
 - Windows: type `winget install Gyan.FFmpeg` in Terminal.
@@ -33,7 +36,7 @@ Then open the app again. While ffmpeg is missing, the start screen says so.
 ## First steps
 
 1. Choose an empty folder as **working directory**. Everything you make goes there.
-2. **Add folders**. In the Windows download, `Samples\Balloons` has made-up pictures to try.
+2. **Add folders**. In the download, `Samples/Balloons` has made-up pictures to try.
 3. Open the set. Click the focal point in each picture and press **Enter** for the next one.
 4. Look at **Preview**, put the pictures in order in **Arrange**, and press **E** to export.
 

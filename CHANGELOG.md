@@ -2,6 +2,18 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
+## 0.8.9 (2026-12-31)
+
+- **A ready-made app for the Mac.** Like the Windows zip, it needs no Python, Node, Rust or Homebrew on the other computer.
+  Unzip it and drag the app into Applications. For Macs with Apple silicon (M1 or newer) and macOS 15 or newer. It isn't
+  registered with Apple, so the first time you have to allow it in System Settings; the `README.txt` beside it says how.
+  Clips still need ffmpeg.
+- That app keeps its settings and sorting models in your Library folder, not beside its code, so you can replace it with a
+  newer one and keep them. An app you built yourself works as before. The two don't share settings: choose your working
+  directory once in the new one, and your sets are there.
+- iPhone photos in the HEIC format need a reader that isn't in the download because of its licence. **Check setup** shows the
+  line that gets it.
+
 ## 0.8.8 (2026-12-30)
 
 - **Discarding a second picture of the same name no longer deletes the first.** With a folder opened directly (by the command

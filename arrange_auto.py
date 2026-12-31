@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent
-MODEL_CACHE = ROOT / ".fpa_models"
+MODEL_CACHE = Path(os.environ.get("FPA_DATA") or ROOT) / ".fpa_models"   # FPA_DATA: see api/app.py
 DEPTH_MODEL_NAME = "depth_anything_v2_vits_uint8.onnx"
 # Public Depth-Anything-V2 small ONNX (uint8) — not gated.
 DEPTH_MODEL_URLS = (
