@@ -20,7 +20,8 @@ pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg
 
 
 @pytest.fixture
-def client(tmp_path):
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(api_app, "PREFS_PATH", tmp_path / "prefs.json")     # not the settings of whoever runs this
     folder = tmp_path / "set"
     folder.mkdir()
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-frames:v", "20",
@@ -60,6 +61,10 @@ def test_stops_at_the_end_of_the_clip(client):
     clip = index_of(client, "clip.mp4")
     assert len(frames(client.get(f"/media/play/{clip}?start=15&end=99").content)) == 5
     assert len(frames(client.get(f"/media/play/{clip}").content)) == 20
+
+
+def test_the_tests_leave_the_settings_alone(client, tmp_path):
+    assert str(tmp_path / "set") in json.loads((tmp_path / "prefs.json").read_text(encoding="utf-8"))["last_input_dir"]
 
 
 def test_a_picture_does_not_play(client):
