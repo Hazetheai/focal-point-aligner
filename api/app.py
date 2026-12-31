@@ -50,6 +50,9 @@ from focal_merge import read_when_free, replace_when_free, respell, same_path, s
 from project import Project  # noqa: E402
 from api import win_dialogs
 
+# ONNX Runtime (Check setup and sorting load it) reports its use to Microsoft on the Mac unless told not to first.
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
+
 ROOT = Path(__file__).resolve().parent.parent
 # FPA_DATA: where the ready-made Mac app writes, since nothing may change inside it (src-tauri/src/lib.rs).
 DATA = Path(os.environ["FPA_DATA"]) if os.environ.get("FPA_DATA") else ROOT

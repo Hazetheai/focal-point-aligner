@@ -10,6 +10,9 @@ from typing import Optional
 import cv2
 import numpy as np
 
+# ONNX Runtime for the Mac (1.32) reports its use to Microsoft unless told not to before it loads (its Privacy.md).
+os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
+
 ROOT = Path(__file__).resolve().parent
 MODEL_CACHE = Path(os.environ.get("FPA_DATA") or ROOT) / ".fpa_models"   # FPA_DATA: see api/app.py
 DEPTH_MODEL_NAME = "depth_anything_v2_vits_uint8.onnx"

@@ -11,6 +11,9 @@ What changed for the person who uses the Focal Point Aligner, newest first.
 - That app keeps its settings and sorting models in your Library folder, not beside its code, so you can replace it with a
   newer one and keep them. An app you built yourself works as before. The two don't share settings: choose your working
   directory once in the new one, and your sets are there.
+- **On the Mac, nothing is reported to Microsoft.** ONNX Runtime, the part behind Depth sorting, sends data about its use to
+  Microsoft in its newest Mac version, unless it is told not to. The app switches that off now, also in one you built
+  yourself. The part in the Windows download doesn't have that sender.
 - iPhone photos in the HEIC format need a reader that isn't in the download because of its licence. **Check setup** shows the
   line that gets it.
 
