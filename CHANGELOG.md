@@ -2,7 +2,7 @@
 
 What changed for the person who uses the Focal Point Aligner, newest first.
 
-## 0.8.10 (2026-12-31)
+## 0.8.10 (2027-01-02)
 
 - **Arrange: after a drag, a thumbnail no longer shows another picture**, which made it look as if one was there twice. The
   page asked for a picture by its place, and the engine could still have the order from before the drag. Now it asks by name.
