@@ -36,9 +36,14 @@ function track(job) {
   return job
 }
 
+/** Starts Montage, up to 10 s, and changes nothing in the set: a new order does not wait for it. */
+const APART = '/montage/open'
+
 function req(path, opts) {
   if (!opts?.method) return send(path, opts)
-  return track(orders ? afterOrder(path, forSet(opts)) : send(path, forSet(opts)))
+  const job = track(orders ? afterOrder(path, forSet(opts)) : send(path, forSet(opts)))
+  job.apart = path === APART
+  return job
 }
 
 /** Most changes name a picture by its position, so none may overtake a new order of the pictures: an order waits
@@ -54,7 +59,7 @@ export const ordering = () => orders > 0
 
 function newOrder(names) {
   const opts = forSet({ method: 'POST', body: JSON.stringify({ names }) }) // by name: right whatever order the engine has
-  const before = [...changes]
+  const before = [...changes].filter((job) => !job.apart)
   orders += 1
   const job = track((async () => {
     try {

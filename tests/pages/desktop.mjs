@@ -823,6 +823,19 @@ export const scenarios = {
     await p.keys('Escape') // (a click right after a drag is taken for its end)
     await p.has('.set-row')
   },
+  /** Montage takes up to 10 s to start: a new order is sent and saved meanwhile. */
+  async drag_while_montage_starts({ p, open, tab, saved }) {
+    await p.js(`(() => { const f = window.fetch; window.fetch = async (u, o) => (String(u).endsWith('/montage') ? new Response('{"available":true}', { headers: { 'content-type': 'application/json' } }) : f(u, o)) })()`)
+    await open('one')
+    await tab('Arrange')
+    await p.has('[aria-label="Open in Montage"]')
+    await p.net({ hang: '/montage/open' })
+    await p.click('[aria-label="Open in Montage"]')
+    await dragThumb(p, 'a1.jpg', 'a5.jpg')
+    const order = ['a2.jpg', 'a3.jpg', 'a4.jpg', 'a5.jpg', 'a1.jpg']
+    for (let i = 0; i < 30 && names(await saved('one')).join() !== order.join(); i += 1) await p.after(100)
+    assert.deepEqual(names(await saved('one')), order)
+  },
   /** A drag while a sort runs: what is shown at the end is what is saved, each place with its own picture. */
   async drag_while_sorting({ p, open, tab, saved }) {
     await open('one')
